@@ -1,0 +1,340 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Small root-side helpers: running commands, mounts, attaching to containers."""
+import ctypes
+import ctypes.util
+import glob
+import hashlib
+import http.client
+import logging
+import os
+import shutil
+import socket
+import stat
+import subprocess
+import urllib.request
+
+from .. import paths, stock
+
+log = logging.getLogger("waydroid-manager")
+
+MS_BIND = 4096
+MNT_DETACH = 2
+_libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
+
+
+class CommandError(RuntimeError):
+    pass
+
+
+def run(cmd, check=True, env=None, input=None, timeout=300):
+    """Run a command, capture output, log it. Returns CompletedProcess."""
+    log.debug("run: %s", " ".join(cmd))
+    full_env = None
+    if env:
+        full_env = dict(os.environ)
+        full_env.update(env)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, env=full_env, input=input,
+                           timeout=timeout, stdin=None if input is not None else subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as e:
+        raise CommandError("{} timed out".format(cmd[0])) from e
+    if r.stdout.strip():
+        log.debug("  out: %s", r.stdout.strip()[-2000:])
+    if r.stderr.strip():
+        log.debug("  err: %s", r.stderr.strip()[-2000:])
+    if check and r.returncode != 0:
+        raise CommandError("{} failed ({}): {}".format(" ".join(cmd[:3]), r.returncode,
+                                                     (r.stderr or r.stdout).strip()[-500:]))
+    return r
+
+
+def download(url, sha256, dest, what, attempts=5):
+    """Fetch url to dest unless dest already has the expected sha256; returns dest. An
+    interrupted download resumes (also on the next call) from a part file named by the hash:
+    one of another build is dropped, never extended.
+    Callers serialize calls for the same dest (they share its part files)."""
+    if os.path.isfile(dest) and sha256_file(dest) == sha256:
+        return dest
+    log.info("downloading %s", what)
+    part = "{}.{}.part".format(dest, sha256[:16])
+    for old in glob.glob(glob.escape(dest) + ".*.part"):
+        if old != part:
+            os.unlink(old)
+    if os.path.isfile(part) and sha256_file(part) == sha256:
+        attempts = 0          # finished before (a range past the end would fail)
+    for attempt in range(attempts):
+        have = os.path.getsize(part) if os.path.exists(part) else 0
+        req = urllib.request.Request(mirror(url), headers={"Range": "bytes={}-".format(have)} if have else {})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r, open(part, "ab" if r.status == 206 else "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 20)
+                # a server closing the connection early ends the copy as if it were complete
+                size = r.headers.get("Content-Range", "").rpartition("/")[2] if r.status == 206 \
+                    else r.headers.get("Content-Length") or ""
+                if size.isdigit() and f.tell() < int(size):
+                    raise OSError("the connection closed at {} of {} bytes".format(f.tell(), size))
+            break
+        except (OSError, http.client.HTTPException) as e:   # IncompleteRead: a chunked transfer cut short
+            if attempt == attempts - 1:
+                raise CommandError("cannot download {}: {}".format(what, e))
+            log.info("download of %s interrupted (%s); resuming", what, e)
+    if sha256_file(part) != sha256:
+        os.unlink(part)
+        raise CommandError("the downloaded {} does not match the expected checksum".format(what))
+    os.replace(part, dest)
+    return dest
+
+
+def mirror(url):
+    """SourceForge's automatic mirrors can crawl at ~100 KB/s: use its master server."""
+    prefix = "https://sourceforge.net/projects/"
+    if url.startswith(prefix) and "/files/" in url:
+        project, _, path = url[len(prefix):].partition("/files/")
+        return "https://master.dl.sourceforge.net/project/{}/{}".format(project, path.rsplit("/download", 1)[0])
+    return url
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def bind_mount(src, dst):
+    if _libc.mount(src.encode(), dst.encode(), None, MS_BIND, None) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, "bind mount {} -> {} failed: {}".format(src, dst, os.strerror(e)))
+
+
+def umount(path, lazy=False):
+    if _libc.umount2(path.encode(), MNT_DETACH if lazy else 0) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, "umount {} failed: {}".format(path, os.strerror(e)))
+
+
+def mounts_under(path):
+    """Mount points equal to or below path (deepest first)."""
+    path = os.path.realpath(path)
+    found = []
+    with open("/proc/self/mountinfo") as f:
+        for line in f:
+            mp = line.split()[4].replace("\\040", " ")
+            if mp == path or mp.startswith(path + "/"):
+                found.append(mp)
+    return sorted(set(found), key=lambda p: p.count("/"), reverse=True)
+
+
+def is_mount(path):
+    return os.path.realpath(path) in mounts_under(path)
+
+
+def umount_tree(path):
+    """Unmount everything at or below path (trailing-slash safe, unlike stock)."""
+    for _ in range(3):
+        mps = mounts_under(path)
+        if not mps:
+            return
+        for mp in mps:
+            try:
+                umount(mp)
+            except OSError as e:
+                log.debug("umount %s: %s", mp, e)
+    for mp in mounts_under(path):
+        log.warning("lazy-unmounting busy mount %s", mp)
+        try:
+            umount(mp, lazy=True)
+        except OSError:
+            pass
+
+
+# Our own mount helpers. Stock tools.helpers.mount runs commands through
+# run_core.foreground_pipe, which leaks a pipe and an epoll fd per call.
+
+def mount_image(image, target):
+    os.makedirs(target, exist_ok=True)
+    run(["mount", "-o", "ro", image, target])
+    if not is_mount(target):
+        raise RuntimeError("mount failed: {} -> {}".format(image, target))
+
+
+def overlay_opts(lowers, upper, work, writable):
+    if writable:
+        return ",".join(["lowerdir=" + ":".join(lowers), "upperdir=" + upper, "workdir=" + work, "xino=off"])
+    # The upper layer becomes the top read-only lower: earlier changes stay visible, nothing new is written.
+    return "ro,lowerdir=" + ":".join([upper] + list(lowers)) + ",xino=off"
+
+
+def mount_overlay(lowers, target, upper, work, writable=False):
+    for d in (upper, work):
+        os.makedirs(d, exist_ok=True)
+    run(["mount", "-t", "overlay", "-o", overlay_opts(lowers, upper, work, writable), "overlay", target])
+
+
+def bind(src, dst):
+    if is_mount(dst):
+        return
+    os.makedirs(dst, exist_ok=True)
+    bind_mount(src, dst)
+
+
+def bind_file(src, dst):
+    if is_mount(dst):
+        return
+    if not os.path.exists(dst):
+        with open(dst, "a"):
+            pass
+    bind_mount(src, dst)
+
+
+def apparmor_profile_loaded(name):
+    try:
+        with open("/sys/kernel/security/apparmor/profiles") as f:
+            return any(line.split(" ")[0] == name for line in f)
+    except OSError:
+        return False
+
+
+def _open_user_path(src_path, uid, flags, is_kind, kind):
+    """O_PATH fd of a user's src_path: a real (non-symlink) kind owned by uid, under
+    /run/user/<uid>. Binding it through /proc/self/fd mounts exactly the checked inode."""
+    # shortcut: only logind's (or elogind's) runtime dirs are trusted; widen this check if a host
+    # without a logind (XDG_RUNTIME_DIR elsewhere) is to be supported
+    runtime = "/run/user/{}/".format(uid)
+    norm = os.path.normpath(src_path)
+    if not norm.startswith(runtime):
+        raise PermissionError("{} {} is not under {}".format(kind, src_path, runtime))
+    fd = os.open(norm, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | flags)
+    st = os.fstat(fd)
+    if not is_kind(st.st_mode) or st.st_uid != uid:
+        os.close(fd)
+        raise PermissionError("{} is not a {} owned by uid {}".format(src_path, kind, uid))
+    return fd
+
+
+def stage_socket(src_path, dst_path, uid):
+    """Validate a user's socket and bind it at a root-owned path."""
+    fd = _open_user_path(src_path, uid, 0, stat.S_ISSOCK, "socket")
+    try:
+        os.makedirs(os.path.dirname(dst_path), mode=0o755, exist_ok=True)
+        if is_mount(dst_path):
+            umount_tree(dst_path)
+        if not os.path.exists(dst_path):
+            with open(dst_path, "w"):
+                pass
+        bind_mount("/proc/self/fd/{}".format(fd), dst_path)
+    finally:
+        os.close(fd)
+
+
+def stage_dir(src_path, dst_path, uid):
+    """Validate a user's directory and bind it at a root-owned path. A socket made anew in it
+    (a restarted renderer) shows up there too, which a bind of the socket itself would miss."""
+    fd = _open_user_path(src_path, uid, os.O_DIRECTORY, stat.S_ISDIR, "directory")
+    try:
+        if is_mount(dst_path):
+            umount_tree(dst_path)
+        os.makedirs(dst_path, mode=0o755, exist_ok=True)
+        bind_mount("/proc/self/fd/{}".format(fd), dst_path)
+    finally:
+        os.close(fd)
+
+
+def chown_tree_top(path, uid, gid, mode):
+    os.makedirs(path, exist_ok=True)
+    os.chown(path, uid, gid)
+    os.chmod(path, mode)
+
+
+def open_in_container(pid, rel, flags, mode=0o600):
+    """Open rel inside a running container's root without following symlinks:
+    an absolute link planted inside would otherwise resolve against the host."""
+    return open_beneath("/proc/{}/root".format(int(pid)), rel, flags, mode)
+
+
+def open_beneath(root, rel, flags, mode=0o600):
+    """Open root/rel without following a symlink in rel: its components are written by
+    Android or by the instance's owner, either of whom could point them at host files."""
+    fd = os.open(root, os.O_PATH | os.O_DIRECTORY)
+    try:
+        parts = rel.split("/")
+        for part in parts[:-1]:
+            nfd = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        return os.open(parts[-1], flags | os.O_NOFOLLOW, mode, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+# -- LXC ---------------------------------------------------------------------
+
+def active_ids():
+    """Ids of the instances whose container isn't stopped (one lxc-ls for all)."""
+    r = run(["lxc-ls", "-P", paths.LXC_PATH, "--active", "-1"], check=False)
+    return {n[len(paths.container_name("")):] for n in r.stdout.split()
+            if n.startswith(paths.container_name(""))}
+
+
+def adb_disconnect(serial):
+    """Drop an `adb connect` device from the local adb server while adbd still answers. Once the
+    container is gone, adb keeps it in its reconnect loop as offline and ignores `adb disconnect`."""
+    cmd = "host:disconnect:" + serial
+    try:
+        # ponytail: the default server port; a user's ANDROID_ADB_SERVER_PORT isn't seen here
+        with socket.create_connection(("127.0.0.1", 5037), timeout=2) as s:
+            s.sendall(b"%04x%s" % (len(cmd), cmd.encode()))
+            s.recv(4)   # OKAY once the device is dropped
+    except OSError:
+        pass        # no adb server running
+
+
+def container_pid(iid):
+    """The container's init pid, or None when it isn't running."""
+    r = run(["lxc-info", "-P", paths.LXC_PATH, "-n", paths.container_name(iid), "-pH"], check=False)
+    pid = r.stdout.strip()
+    return int(pid) if pid.isdigit() else None
+
+
+def lxc_state(iid):
+    r = run(["lxc-info", "-P", paths.LXC_PATH, "-n", paths.container_name(iid), "-sH"], check=False)
+    s = r.stdout.strip()
+    return s if s in ("RUNNING", "FROZEN", "STOPPED", "STARTING", "STOPPING", "FREEZING", "ABORTING") else "STOPPED"
+
+
+_classpath_cache = {}   # id -> (its container's cgroup inode, new at each start; classpath variables)
+
+
+def android_attach_env(iid):
+    env = stock.android_env()
+    try:
+        ino = os.stat("/sys/fs/cgroup/lxc.payload." + paths.container_name(iid)).st_ino
+    except OSError:
+        ino = None
+    cached = _classpath_cache.get(iid)
+    if ino and cached and cached[0] == ino:     # saves an lxc-attach on every attach()
+        env.update(cached[1])
+        return env
+    r = run(["lxc-attach", "-P", paths.LXC_PATH, "-n", paths.container_name(iid), "--clear-env",
+             "--", "/system/bin/cat", "/data/system/environ/classpath"], check=False)
+    found = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) == 3 and any(p in parts[1] for p in ("CLASSPATH", "SYSTEMSERVER")):
+            found[parts[1]] = parts[2]
+    if ino and found:       # early in boot Android hasn't written it yet
+        _classpath_cache[iid] = (ino, found)
+    env.update(found)
+    return env
+
+
+def attach(iid, argv, check=True, timeout=300, env=None):
+    """Run argv inside the container as root with the Android environment."""
+    env = env or android_attach_env(iid)
+    cmd = ["lxc-attach", "-P", paths.LXC_PATH, "-n", paths.container_name(iid), "--clear-env"]
+    for k, v in env.items():
+        cmd += ["--set-var", "{}={}".format(k, v)]
+    cmd += ["--"] + list(argv)
+    # Output goes through pipes: lxc-attach chmods its stdout otherwise
+    return run(cmd, check=check, timeout=timeout)

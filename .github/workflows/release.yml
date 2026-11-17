@@ -1,0 +1,67 @@
+# Publish a GitHub release when a version tag is pushed (see CONTRIBUTING.md, "Releasing").
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check tag, version and branch
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' waydroid_manager/__init__.py)"
+          [ "$tag" = "v$version" ] || { echo "::error::tag $tag does not match __version__ $version"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "::error::$tag is not on main (release from main only)"; exit 1; }
+          grep -q "^## \[$version\]" CHANGELOG.md ||
+            { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Unit tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-gi python3-gi-cairo python3-cairo python3-dbus gir1.2-rsvg-2.0 gir1.2-pango-1.0
+          /usr/bin/python3 -m unittest discover -s tests/unit -t .
+
+      - name: Build the .deb
+        run: |
+          sudo apt-get install -y -qq git make gcc pkg-config libglib2.0-dev
+          packaging/deb/build.sh
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/waydroid-manager/waydroid_manager/daemon/main.py'
+          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/waydroid-manager/lib/libgbinder.so.1'
+          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/waydroid-manager/lib/libgbinder.LICENSE'
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}' CHANGELOG.md > notes.md
+          cat >> notes.md <<'NOTES'
+
+          ### Install (Ubuntu 24.04+ / Debian 13+)
+          First set up Waydroid as [its install guide](https://docs.waydro.id/usage/install-on-desktops)
+          says: its package repository has `waydroid` and `python3-gbinder`, which this package needs.
+          Then download the `.deb` below and install it (apt installs the rest):
+          ```sh
+          sudo apt install ./waydroid-manager_*_amd64.deb
+          ```
+          Other distributions: install from source, see the README.
+          NOTES
+          cat notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --title "waydroid-manager $VERSION" --notes-file notes.md --verify-tag
