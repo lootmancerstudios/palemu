@@ -12,6 +12,7 @@ instance's "waydroid.<pkg>.desktop" files.
 """
 import functools
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -28,12 +29,24 @@ def _exec_prefix():
     return ["env", "PYTHONPATH=" + pp, sys.executable, "-m", "waydroid_manager"]
 
 
+# Android's package name format. Names come from the guest, which may be compromised: anything
+# else could break out of a file name or an Exec= line, so such apps get no entry.
+PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def valid_package(pkg):
+    return isinstance(pkg, str) and len(pkg) <= 255 and bool(PACKAGE_RE.match(pkg))
+
+
 def _cmd(*args):
-    return " ".join(shlex.quote(a) for a in list(_exec_prefix()) + list(args))
+    # '%' starts a field code in Exec= and must be doubled
+    return " ".join(shlex.quote(a) for a in list(_exec_prefix()) + list(args)).replace("%", "%%")
 
 
 def _escape(v):
-    return v.replace("\\", "\\\\").replace("\n", " ").replace("\r", " ")
+    """A value for a localestring key: no control characters (a newline would start a new key)."""
+    return _CONTROL_RE.sub(" ", str(v).replace("\\", "\\\\"))
 
 
 def _write_entry(p, text, since=0):
@@ -139,7 +152,9 @@ def app_entries(iid):
 
 
 def write_app_entry(iid, inst_name, app, icons_dir):
-    pkg = app["packageName"]
+    pkg = app.get("packageName")
+    if not valid_package(pkg):
+        return
     if not any(c.strip() == "android.intent.category.LAUNCHER" for c in app.get("categories", [])):
         remove_app_entry(iid, pkg)
         return
@@ -164,6 +179,8 @@ def write_app_entry(iid, inst_name, app, icons_dir):
 
 
 def remove_app_entry(iid, pkg):
+    if not valid_package(pkg):
+        return
     p = os.path.join(paths.user_applications_dir(), "waydroid-manager.{}.{}.desktop".format(iid, pkg))
     try:
         os.unlink(p)

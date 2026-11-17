@@ -587,7 +587,7 @@ class Manager(dbus.service.Object):
                 else:
                     props.pop(k[5:], None)
             else:
-                settings[k] = validate_setting(k, v)
+                settings[k] = validate_setting(k, v, trusted=uid == 0)
         # a directory left by a delete that failed half-way still holds its number
         used = [int(n) for n in os.listdir(paths.INSTANCES_DIR) if n.isdigit()]
         index = allocate_index(used)
@@ -627,6 +627,7 @@ class Manager(dbus.service.Object):
                         inst.cfg["instance"]["pending_id_reset"] = "true"
                     inst.cfg["instance"]["cloned_from"] = clone_from
                     inst.save()
+                container.guard_data(inst)
             except Exception:
                 storage.delete_instance_files(inst)
                 raise
@@ -770,7 +771,7 @@ class Manager(dbus.service.Object):
                     elif k in CREATE_ONLY:
                         raise ValueError("{} is chosen when an instance is created".format(k))
                     else:
-                        cur.set(k, v)
+                        cur.set(k, v, trusted=uid == 0)
                 self.check_android(container.android_of(cur), {k: cur.get(k) for k in SETTINGS})
             except ValueError as e:
                 raise Error(e, "InvalidArgs")
@@ -1136,6 +1137,10 @@ class Manager(dbus.service.Object):
                         log.warning("%s: stock Waydroid isn't held back: %s", inst.id, e)
             else:
                 container.cleanup(inst)
+            try:
+                container.guard_data(inst)
+            except OSError as e:
+                log.warning("%s: data isn't guarded (nosuid,nodev): %s", inst.id, e)
         if active:
             try:
                 self.net.ensure_up(self.hosts())

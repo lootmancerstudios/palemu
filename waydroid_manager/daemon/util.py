@@ -18,6 +18,9 @@ from .. import paths, stock
 log = logging.getLogger("waydroid-manager")
 
 MS_BIND = 4096
+MS_NOSUID = 2
+MS_NODEV = 4
+MS_REMOUNT = 32
 MNT_DETACH = 2
 _libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
 
@@ -106,6 +109,19 @@ def bind_mount(src, dst):
     if _libc.mount(src.encode(), dst.encode(), None, MS_BIND, None) != 0:
         e = ctypes.get_errno()
         raise OSError(e, "bind mount {} -> {} failed: {}".format(src, dst, os.strerror(e)))
+
+
+def guard_mount(path):
+    """Bind path onto itself and make that mount nosuid,nodev. For trees Android writes as root
+    that the host user can also reach: a setuid binary or device node planted there must not
+    work from the host. Bind mounts copy their source's flags, so the container's own bind of
+    path is nosuid,nodev too (as Android mounts /data itself). Idempotent."""
+    if not is_mount(path):
+        bind_mount(path, path)
+    flags = MS_REMOUNT | MS_BIND | MS_NOSUID | MS_NODEV
+    if _libc.mount(None, path.encode(), None, flags, None) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, "remount {} nosuid,nodev failed: {}".format(path, os.strerror(e)))
 
 
 def umount(path, lazy=False):
@@ -251,6 +267,38 @@ def open_in_container(pid, rel, flags, mode=0o600):
     """Open rel inside a running container's root without following symlinks:
     an absolute link planted inside would otherwise resolve against the host."""
     return open_beneath("/proc/{}/root".format(int(pid)), rel, flags, mode)
+
+
+def beneath(root, rel, create_dir=True):
+    """root/rel, checked to contain no symlink below root: each component must be a real
+    directory (made if missing and create_dir) or, for the last, a real non-directory file.
+    For mount targets in a rootfs whose overlays Android writes: a planted /vendor -> /etc
+    would otherwise make the daemon mount over host files. Run while the container is
+    stopped, so nothing can swap a component between this check and the mount."""
+    parts = [p for p in rel.split("/") if p]
+    fd = os.open(root, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            try:
+                st = os.stat(part, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                if not create_dir:
+                    if last:
+                        break
+                    raise
+                os.mkdir(part, 0o755, dir_fd=fd)
+                st = os.stat(part, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISLNK(st.st_mode):
+                raise PermissionError("refusing {}/{}: {} is a symlink".format(root, rel, "/".join(parts[:i + 1])))
+            if last and not stat.S_ISDIR(st.st_mode):
+                break
+            nfd = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+    finally:
+        os.close(fd)
+    return os.path.join(root, *parts)
 
 
 def open_beneath(root, rel, flags, mode=0o600):

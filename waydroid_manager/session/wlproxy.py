@@ -1387,11 +1387,13 @@ class Session:
     def _keyboard_event(self, kid, op, r):
         if op == P.WL_KEYBOARD_EV_ENTER:
             self.last_serial, self.kbd_focus = r.u(), r.o()
+            self.emit("focus 1")                          # the session gates clipboard reads on it
             if self.cfg.nested and self.data_device:
                 self._offer_x11_clipboard()
         elif op == 2:                                     # leave
             self.last_serial = r.u()
             self.kbd_focus = None
+            self.emit("focus 0")
         elif op == 4:                                     # modifiers
             self.last_serial = r.u()
         elif op == P.WL_KEYBOARD_EV_KEY:

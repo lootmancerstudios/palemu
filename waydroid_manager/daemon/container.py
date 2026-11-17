@@ -25,8 +25,8 @@ import dbus.service
 from .. import catalog, devices, gpu, lxcconfig, paths, stock, stockctl
 from ..instance import PROTECTED_PROP_RE, Instance
 from . import armtrans, binder, images, magisk, nvidia, storage, webview
-from .util import (CommandError, apparmor_profile_loaded, attach, bind, bind_file, bind_mount, chown_tree_top,
-                   container_pid, is_mount, log, lxc_state, mount_image, mount_overlay, open_beneath,
+from .util import (CommandError, apparmor_profile_loaded, attach, beneath, bind, bind_file, bind_mount, chown_tree_top,
+                   container_pid, guard_mount, is_mount, log, lxc_state, mount_image, mount_overlay, open_beneath,
                    open_in_container, run, stage_dir, stage_socket, umount_tree)
 
 DEVICE_NODES = [
@@ -221,6 +221,7 @@ def mount_stock_data(inst):
         bind_mount("/proc/self/fd/{}".format(fd), inst.data_dir)
     finally:
         os.close(fd)
+    guard_mount(inst.data_dir)
 
 
 def release_stock():
@@ -257,6 +258,13 @@ def ensure_dirs(inst):
     os.makedirs(inst.lxc_dir, exist_ok=True)
     if not os.path.isdir(inst.data_dir):
         chown_tree_top(inst.data_dir, inst.owner_uid, pw.pw_gid, 0o771)
+
+
+def guard_data(inst):
+    """nosuid,nodev on the host's view of the instance's data (see util.guard_mount). #0's is
+    stock Waydroid's, mounted by mount_stock_data."""
+    if inst.index != 0 and os.path.isdir(inst.data_dir):
+        guard_mount(inst.data_dir)
 
 
 def wipe_overlay_rw(inst):
@@ -1016,7 +1024,8 @@ def mount_rootfs(inst, images_dir, gpu_layers=()):
     mount_overlay(lowers + [rootfs], rootfs, os.path.join(inst.dir, "overlay_rw/system"),
                   os.path.join(inst.dir, "overlay_work/system"),
                   writable=inst.getbool("system_writable"))
-    mount_image(os.path.join(images_dir, "vendor.img"), rootfs + "/vendor")
+    # rootfs/vendor comes from the system overlay, whose upper layer Android writes
+    mount_image(os.path.join(images_dir, "vendor.img"), beneath(rootfs, "vendor"))
     vlowers = [d + "/vendor" for d in [os.path.join(inst.dir, "overlay")] + shared if os.path.isdir(d + "/vendor")]
     mount_overlay(vlowers + [rootfs + "/vendor"], rootfs + "/vendor",
                   os.path.join(inst.dir, "overlay_rw/vendor"), os.path.join(inst.dir, "overlay_work/vendor"),
@@ -1031,11 +1040,11 @@ def mount_rootfs(inst, images_dir, gpu_layers=()):
         fix_angle(inst)
     for egl_path in ("/vendor/lib/egl", "/vendor/lib64/egl"):
         if os.path.isdir(egl_path):
-            bind(egl_path, rootfs + egl_path)
+            bind(egl_path, beneath(rootfs, egl_path))
     if is_mount("/odm"):
-        bind("/odm", rootfs + "/odm_extra")
+        bind("/odm", beneath(rootfs, "odm_extra"))
     elif os.path.isdir("/vendor/odm"):
-        bind("/vendor/odm", rootfs + "/odm_extra")
+        bind("/vendor/odm", beneath(rootfs, "odm_extra"))
     return arm
 
 
@@ -1189,7 +1198,7 @@ def write_props(inst, session, arm, render=("gpu", None)):
     with open(full) as f:
         lines = f.read().splitlines()
     _write(full, "\n".join(one_per_key(lines + extra)) + "\n")
-    bind_file(full, inst.rootfs + "/vendor/waydroid.prop")
+    bind_file(full, beneath(inst.rootfs, "vendor/waydroid.prop", create_dir=False))
 
 
 # The renderers #0 shares with stock Waydroid's own rendering (its pick of GPU, or software)
@@ -1251,6 +1260,8 @@ def start(inst, net, hosts, session_in, uid, in_use, cpus_busy=list):
 
         if inst.index == 0:
             mount_stock_data(inst)
+        else:
+            guard_data(inst)
         # Shader caches of another renderer crash Android 13's apps (storage.clear_shader_caches).
         # #0's data is also stock Waydroid's: unless it renders as stock does, they go each time
         key = graphics_key(inst, render[0])

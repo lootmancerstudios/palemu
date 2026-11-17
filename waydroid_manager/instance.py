@@ -31,6 +31,7 @@ MAX_INDEX = 240
 ADB_KEY_RE = re.compile(r"^[A-Za-z0-9+/]{100,4096}={0,2}( [A-Za-z0-9@._+-]{1,128})?$")   # adbkey.pub: base64 user@host
 ACTIONS = ("stop", "freeze", "none")
 ARM = ("houdini", "libndk", "none")
+CLIPBOARD = ("focus", "always", "off")
 
 
 def validate_id(iid):
@@ -166,6 +167,8 @@ SETTINGS = {
     "root": (_bool, "false", "Root: Magisk in the instance (restart)"),
     "system_writable": (_bool, "false", "Android system partition is writable (restart)"),
     "arm_translation": (_choice(ARM), "houdini", "runs ARM apps: houdini|libndk|none (restart)"),
+    "clipboard": (_choice(CLIPBOARD), "focus", "host clipboard for Android: focus (readable only while "
+                  "its window has focus)|always|off (restart)"),
     "android": (_choice(tuple(catalog.VERSIONS)), catalog.DEFAULT,
                 "Android version: " + "|".join(catalog.VERSIONS) + " (chosen at creation)"),
     "gpu": (_gpu, "auto", "graphics: auto (the GPU that shows the desktop, if usable; NVIDIA if none does) | "
@@ -176,9 +179,14 @@ SETTINGS = {
 # Settings fixed when the instance is created: Android data can't move to another version
 CREATE_ONLY = {"android"}
 
+# Settings only root may turn on. Each gives Android root (Magisk) or a writable system
+# partition, and Android runs in a privileged container, so either is close to host root.
+# Turning them off stays open to the owner.
+ADMIN_SETTINGS = {"root", "system_writable"}
+
 # Settings that only take effect at the next start
 RESTART_SETTINGS = {"width", "height", "dpi", "cpus", "cpuset", "memory", "device_model",
-                    "system_writable", "root", "arm_translation", "gpu"}
+                    "system_writable", "root", "arm_translation", "gpu", "clipboard"}
 
 
 def setting_default(key):
@@ -186,10 +194,14 @@ def setting_default(key):
     return d() if callable(d) else d
 
 
-def validate_setting(key, value):
+def validate_setting(key, value, trusted=True):
+    """trusted: the caller is root (may turn on ADMIN_SETTINGS)."""
     if key not in SETTINGS:
         raise ValueError("unknown setting '{}' (known: {})".format(key, ", ".join(sorted(SETTINGS))))
-    return SETTINGS[key][0](value)
+    value = SETTINGS[key][0](value)
+    if not trusted and key in ADMIN_SETTINGS and value == "true":
+        raise ValueError("'{}' can only be turned on by root".format(key))
+    return value
 
 
 def validate_adb_key(key):
@@ -204,7 +216,8 @@ def validate_prop(key, value, trusted=False):
     """trusted: the caller is root (may set protected properties)."""
     if not PROP_KEY_RE.match(key):
         raise ValueError("invalid property name '{}'".format(key))
-    if not trusted and PROTECTED_PROP_RE.match(key):
+    # lowercased: the config file stores keys lowercased, so RO.DEBUGGABLE would become ro.debuggable
+    if not trusted and PROTECTED_PROP_RE.match(key.lower()):
         raise ValueError("property '{}' can only be set by root".format(key))
     # no '%': stock Waydroid's config parser would read it as an interpolation
     if any(c in value for c in "\n\r\0%"):
@@ -297,8 +310,8 @@ class Instance:
     def getbool(self, key):
         return self.get(key) == "true"
 
-    def set(self, key, value):
-        self.cfg["instance"][key] = validate_setting(key, value)
+    def set(self, key, value, trusted=True):
+        self.cfg["instance"][key] = validate_setting(key, value, trusted)
 
     def settings(self):
         return {k: self.get(k) for k in SETTINGS}

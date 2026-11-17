@@ -51,7 +51,7 @@ class SetConfigTest(unittest.TestCase):
             self.assertFalse(done.wait(0.2))
             self.m.ConfigChanged.assert_not_called()
         self.assertTrue(done.wait(5))
-        self.cur.set.assert_called_once_with("zoom", "80")
+        self.cur.set.assert_called_once_with("zoom", "80", trusted=False)
         self.cur.save.assert_called_once()
         self.m.ConfigChanged.assert_called_once_with("1")
 

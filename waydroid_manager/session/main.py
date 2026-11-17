@@ -96,6 +96,7 @@ class Session:
     def __init__(self, iid, background=False):
         self.iid = iid
         self.background = background
+        self.focused = False        # the window has keyboard focus (proxy "focus" events)
         self.inst = Instance.load(iid)
         self.loop = GLib.MainLoop()
         self.proxy = None
@@ -259,7 +260,9 @@ class Session:
             self.handle_proxy_event(line.decode("utf-8", "replace").strip())
 
     def handle_proxy_event(self, ev):
-        if ev == "close" and self.started:
+        if ev in ("focus 0", "focus 1"):
+            self.focused = ev == "focus 1"
+        elif ev == "close" and self.started:
             log.info("window closed")
             if Instance.load(self.iid).get("close_action") == "stop":
                 self.confirm_close()
@@ -544,7 +547,8 @@ class Session:
         w = inst.cfg["waydroid"]
         sm = gbinder.ServiceManager("/dev/" + w["binder"], w["service_manager_protocol"], w["binder_protocol"])
         self.sm = sm
-        clip = services.clipboard_service(sm, x11=getattr(self, "weston", None) is not None)
+        clip = services.clipboard_service(sm, x11=getattr(self, "weston", None) is not None,
+                                          mode=inst.get("clipboard"), focused=lambda: self.focused)
         if clip:
             self.services.append(clip)
         self.services.append(services.Notifications(sm, self.iid, inst.name))

@@ -58,9 +58,16 @@ class BinderService:
 
 # -- clipboard ------------------------------------------------------------------
 
-def clipboard_service(sm, x11=False):
+def clipboard_service(sm, x11=False, mode="focus", focused=lambda: True):
     """x11: the desktop is X11 (the device's window is a Weston of its own, whose clipboard
-    wl-copy would reach): share X11's clipboard through xclip."""
+    wl-copy would reach): share X11's clipboard through xclip.
+    mode (the instance's clipboard setting): "focus" answers Android's reads of the host
+    clipboard only while the device's window has keyboard focus, so a background app can't
+    silently read what was copied on the host (passwords); "always" answers them any time;
+    "off" shares nothing either way. focused() says whether the window has focus."""
+    if mode == "off":
+        log.info("clipboard sharing is off")
+        return None
     if x11:
         copy = ["xclip", "-selection", "clipboard", "-in", "-target", "UTF8_STRING"]
         paste = ["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"]
@@ -86,11 +93,13 @@ def clipboard_service(sm, x11=False):
             reply.append_int32(0)
             return True
         if code == I.TRANSACTION_getClipboardData:
-            try:
-                r = subprocess.run(paste, capture_output=True, timeout=2)
-                text = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
-            except subprocess.TimeoutExpired:
-                text = ""
+            text = ""
+            if mode == "always" or focused():
+                try:
+                    r = subprocess.run(paste, capture_output=True, timeout=2)
+                    text = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+                except subprocess.TimeoutExpired:
+                    pass
             reply.append_int32(0)
             reply.append_string16(text)
             return True
