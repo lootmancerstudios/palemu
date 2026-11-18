@@ -78,6 +78,7 @@ def color_scheme():
 
 # Android is normally up in 10-20 s; a first boot that compiles apps takes a few minutes at most
 BOOT_TIMEOUT = 180
+SETTINGS_SYSTEM = 1     # Android's Settings.System, in the platform service's settingsPut*
 BOOT_RESTARTS = 1
 
 
@@ -297,6 +298,8 @@ class Session:
             open_settings(self.iid)
         elif ev == "action restart":
             open_settings(self.iid, restart=True)
+        elif ev in ("action rotate 0", "action rotate 1"):
+            threading.Thread(target=self.rotate, args=(int(ev[-1]),), daemon=True, name="rotate").start()
         elif ev.startswith("install "):           # an APK dropped on the window
             self.install_apk(ev[len("install "):])
         elif ev == "fullscreen":
@@ -723,6 +726,18 @@ class Session:
         notify("{} is drawing without a GPU".format(self.inst.name),
                "No usable GPU was found, so Android draws on the CPU and games will be slow. "
                "Run 'waydroid-manager doctor' to see why.", "dialog-warning-symbolic")
+
+    def rotate(self, rotation):
+        """Turn Android's display: 0 portrait, 1 landscape. Apps that fix their orientation (most
+        games) keep theirs; the rest turn with it."""
+        from ..client import platform_service
+        try:
+            p = platform_service(self.iid, timeout=10)
+            # the platform service's tables: 0 Secure, 1 System, 2 Global
+            p.settingsPutString(SETTINGS_SYSTEM, "accelerometer_rotation", "0")
+            p.settingsPutString(SETTINGS_SYSTEM, "user_rotation", str(rotation))
+        except Exception as e:  # noqa: BLE001
+            log.warning("rotate: %s", e)
 
     def adb_prepare(self):
         """In a thread: the adb server's first start creates our key, which takes seconds."""

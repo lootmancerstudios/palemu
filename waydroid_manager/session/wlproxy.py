@@ -2565,6 +2565,9 @@ class Session:
             self.emit("action " + action)
         elif action == "fullscreen":
             self.toggle_fullscreen()
+        elif action == "rotate":
+            # Android turns, then its rotation comes back on stdin and the window follows (rotated)
+            self.emit("action rotate {}".format(0 if self.cfg.rotation & 1 else 1))
         elif action in ("zoom_in", "zoom_out"):
             self.pinch_by(1.3 if action == "zoom_in" else 1 / 1.3)
         elif action == "minimize" and w:

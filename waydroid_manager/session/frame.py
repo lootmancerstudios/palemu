@@ -26,6 +26,7 @@ TOOLBAR = [
     ("zoom_in", "zoom-in-symbolic"),
     ("zoom_out", "zoom-out-symbolic"),
     None,
+    ("rotate", "object-rotate-right-symbolic"),
     ("screenshot", "camera-photo-symbolic"),
     ("install", None),
     ("fullscreen", "view-fullscreen-symbolic"),
@@ -34,7 +35,8 @@ NAV = ["back", "home", "recents"]   # at the toolbar's bottom, like Android's na
 TOOLTIPS = {"settings": "Settings", "restart": "Restart", "back": "Back", "home": "Home", "recents": "Recent apps",
             "volume_up": "Volume up", "volume_down": "Volume down", "screenshot": "Screenshot",
             "install": "Install APK", "fullscreen": "Fullscreen (F11)",
-            "zoom_in": "Zoom in (Ctrl+wheel)", "zoom_out": "Zoom out (Ctrl+wheel)"}
+            "zoom_in": "Zoom in (Ctrl+wheel)", "zoom_out": "Zoom out (Ctrl+wheel)",
+            "rotate": "Portrait / landscape"}
 SEPARATOR_H = 9
 
 THEMES = {

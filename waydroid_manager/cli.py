@@ -218,8 +218,11 @@ def show_full_ui(iid, timeout=60):
     sb = statusbar_service(iid)
     if sb:  # refresh display contents, as stock does
         sb.expand()
-        time.sleep(0.5)
-        sb.collapse()
+        # Right after boot SystemUI is still animating and can drop the first collapse, leaving
+        # the shade down over whatever opens: collapse again once it has settled
+        for wait in (0.5, 1.0, 1.5):
+            time.sleep(wait)
+            sb.collapse()
 
 
 def ensure_running(d, iid, background=False):

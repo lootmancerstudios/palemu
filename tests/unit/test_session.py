@@ -214,3 +214,15 @@ class BootWatchTest(unittest.TestCase):
         s.boot_stalled()
         self.assertEqual(s.calls, [])
         s.proxy.send_signal.assert_not_called()
+
+
+class RotateTest(unittest.TestCase):
+    def test_rotation_goes_to_the_system_table(self):
+        from unittest import mock
+        s = main.Session.__new__(main.Session)
+        s.iid = "1"
+        p = mock.Mock()
+        with mock.patch("waydroid_manager.client.platform_service", return_value=p):
+            s.rotate(1)
+        self.assertEqual([c.args for c in p.settingsPutString.call_args_list],
+                         [(1, "accelerometer_rotation", "0"), (1, "user_rotation", "1")])

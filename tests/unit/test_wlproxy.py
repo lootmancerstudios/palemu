@@ -607,11 +607,11 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(wp.fr.hit_toolbar(20, 20, height), "settings")
         self.assertNotEqual(h.s._hit("toolbar", 20, y), "fullscreen")
         h.ev(msg(PTR, P.WL_POINTER_EV_ENTER, "uoff", 9, f["toolbar"], fixed(20.0), fixed(y)),
-             *[msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 10, 0, fixed(15.0))] * 20)
+             *[msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 10, 0, fixed(15.0))] * 40)
         self.assertEqual(h.s.tb_scroll, wp.fr.toolbar_scroll_max(height))   # down to the last entry
         self.assertEqual(h.s.hover["toolbar"], "fullscreen")
         self.assertEqual(h.s._hit("toolbar", 20, height - 20), "recents")  # the navigation stays put
-        h.ev(*[msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 11, 0, fixed(-15.0))] * 20)
+        h.ev(*[msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 11, 0, fixed(-15.0))] * 40)
         self.assertEqual(h.s.tb_scroll, 0)
         # a touchpad scrolls by fractions of a pixel: the tooltip still goes up
         h.ev(msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 12, 0, fixed(3.3)))
@@ -1616,3 +1616,16 @@ class PingTest(unittest.TestCase):
         self.assertEqual(out, [])                                   # the HWC never sees it
         self.assertEqual([(o, op, args(p, "u")) for o, op, p in h.server_out()],
                          [(WM, P.XDG_WM_BASE_PONG, [77])])
+
+
+class RotateButtonTest(unittest.TestCase):
+    def test_rotate_asks_for_the_other_orientation(self):
+        h = Harness()
+        h.s.do_action("rotate")
+        self.assertEqual(h.events[-1], "action rotate 1")       # portrait -> landscape
+        h.s.cfg.rotation = 1
+        h.s.do_action("rotate")
+        self.assertEqual(h.events[-1], "action rotate 0")
+        h.s.cfg.rotation = 3                                    # turned the other way: back to portrait
+        h.s.do_action("rotate")
+        self.assertEqual(h.events[-1], "action rotate 0")
