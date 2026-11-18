@@ -321,6 +321,7 @@ class Translator:
         self.top = 2                          # next never-used compositor id
         self.free = []                        # compositor ids released by delete_id
         self.hidden = set()                   # hidden global names
+        self.dead = set()                     # client ids destroyed, until the compositor's delete_id
         self.log = log or (lambda m: None)
 
     def _alloc(self):
@@ -362,6 +363,11 @@ class Translator:
         if sobj is None or iface is None or op >= len(iface.requests):
             self.log("dropping request {}.{} on unknown object {}".format(self.iface.get(obj), op, obj))
             return None
+        if obj in self.dead:
+            # destroyed already (the compositor's delete_id is on its way): forwarded, this would
+            # name a dead object, a fatal protocol error for the whole connection
+            self.log("dropping {}.{} on destroyed object {}".format(iface.name, iface.request_names[op], obj))
+            return None
         p = bytearray(data)
         struct.pack_into("=I", p, 0, sobj)
         off = 8
@@ -375,8 +381,9 @@ class Translator:
                     (cid,) = struct.unpack_from("=I", p, off)
                     if cid:
                         sid = self.c2s.get(cid)
-                        if sid is None:
-                            self.log("dropping {}.{}: unknown object argument {}".format(iface.name, op, cid))
+                        if sid is None or cid in self.dead:
+                            self.log("dropping {}.{}: {} object argument {}".format(
+                                iface.name, op, "destroyed" if sid is not None else "unknown", cid))
                             return None
                         struct.pack_into("=I", p, off, sid)
                 elif t == "new_id":
@@ -394,7 +401,24 @@ class Translator:
             return None
         for off, cid, name in binds:
             struct.pack_into("=I", p, off, self._bind_new(cid, name))
+        if op in iface.destructors and obj < SERVER_ID_START:
+            self.dead.add(obj)                  # until delete_id frees the id
+        if TRACE:
+            self._trace_request(iface, op, sobj, bytes(p))
         return bytes(p)
+
+    def _trace_request(self, iface, op, sobj, p):
+        """WDM_PROXY_TRACE: a request as the compositor gets it, with its object arguments."""
+        objs, off = [], 8
+        try:
+            for i, arg in enumerate(iface.requests[op]):
+                if arg.type in ("object", "new_id") and arg.interface is not None:
+                    (v,) = struct.unpack_from("=I", p, off)
+                    objs.append("{}{}:{}={}".format("+" if arg.type == "new_id" else "", i, arg.interface, v))
+                off = self._skip(p, off, arg.type)
+        except struct.error:
+            pass
+        sys.stderr.write("c2s {}@{}.{} {}\n".format(iface.name, sobj, iface.request_names[op], " ".join(objs)))
 
     def event(self, obj, op, payload):
         """Compositor-space event -> (client obj, client payload), or None to drop."""
@@ -406,8 +430,11 @@ class Translator:
         if iface.name == "wl_display" and op == P.WL_DISPLAY_EV_DELETE_ID:
             (sid,) = struct.unpack_from("=I", p, 0)
             cid = self.s2c.pop(sid, None)
+            if TRACE:
+                sys.stderr.write("s2c delete_id {} (client {})\n".format(sid, cid))
             if cid is None:
                 return None
+            self.dead.discard(cid)
             self.c2s.pop(cid, None)
             self.iface.pop(cid, None)
             self.free.append(sid)
@@ -542,6 +569,8 @@ class Window:
 
 
 TRACE = os.environ.get("WDM_PROXY_TRACE") == "1"
+FAIL_LIMIT, FAIL_WINDOW = 3, 60.0          # protocol errors that start a backoff (Proxy.connection_failed)
+BACKOFF_START, BACKOFF_MAX = 15.0, 300.0
 # (direction, interface, id, opcode, length) of the last messages, dumped with any error: formatted
 # only then, as every message goes through here
 RECENT = collections.deque(maxlen=300)
@@ -1287,6 +1316,7 @@ class Session:
     # -- server -> client ---------------------------------------------------------------
     def on_event(self, obj, op, payload):
         if obj == 1 and op == P.WL_DISPLAY_EV_ERROR:
+            self.protocol_error = True
             try:
                 r = Reader(payload)
                 bad, code, text = r.o(), r.u(), r.s()
@@ -1394,14 +1424,34 @@ class Session:
 
     def _keyboard_event(self, kid, op, r):
         if op == P.WL_KEYBOARD_EV_ENTER:
-            self.last_serial, self.kbd_focus = r.u(), r.o()
+            serial, sid, keys = r.u(), r.o(), r.a()
+            self.last_serial, self.kbd_focus = serial, sid
+            self.kbd_held = False
             self._focus(True)
             if self.cfg.nested and self.data_device and self.cfg.clipboard != "off":
                 self._offer_x11_clipboard()
+            if sid in self.mine:
+                # Focus on one of our frame surfaces: the HWC has never heard of
+                # it, so point the enter at its window, or hold keys back.
+                w = self.window
+                if w is None:
+                    self.kbd_held = True
+                    return []
+                self.kbd_focus = w.surface
+                return [msg(kid, op, "uoa", serial, w.surface, keys)]
         elif op == 2:                                     # leave
-            self.last_serial = r.u()
+            serial, sid = r.u(), r.o()
+            self.last_serial = serial
             self.kbd_focus = None
             self._focus(False)
+            if getattr(self, "kbd_held", False):
+                self.kbd_held = False
+                return []
+            if sid in self.mine:
+                w = self.window
+                return [msg(kid, op, "uo", serial, w.surface)] if w else []
+        elif getattr(self, "kbd_held", False):
+            return []                                     # no enter was forwarded
         elif op == 4:                                     # modifiers
             self.last_serial = r.u()
         elif op == P.WL_KEYBOARD_EV_KEY:
@@ -1762,6 +1812,9 @@ class Session:
     def _my_event(self, obj, op, payload):
         kind = self.mine.get(obj)
         if kind in ("buffer_shm", "buffer_pixel") and op == 0:     # wl_buffer.release
+            # Once: Hyprland can release a buffer twice, and a second destroy (before the
+            # compositor's delete_id) names a dead object, which ends the connection
+            self.mine[obj] = kind + " (destroyed)"
             self.to_server(msg(obj, P.WL_BUFFER_DESTROY))
 
 
@@ -2430,6 +2483,7 @@ class Connection:
         self.client = client
         self.upstream = upstream
         self.session = Session(proxy.cfg, proxy.emit)
+        self.opened = time.monotonic()
         self.tr = Translator(wlschema.load(), lambda m: sys.stderr.write("wlproxy: " + m + "\n"))
         self.c2s = Stream(self.session.on_request, self.session.post_feed_c2s, translate=self.tr.request,
                           count_fds=self.tr.request_fds)
@@ -2464,6 +2518,10 @@ class Connection:
         if self.closed:
             return
         self.closed = True
+        if getattr(self.session, "protocol_error", False):
+            self.proxy.connection_failed()
+        else:
+            self.proxy.connection_closed(time.monotonic() - self.opened)
         for s in (self.client, self.upstream):
             try:
                 self.proxy.sel.unregister(s)
@@ -2570,6 +2628,13 @@ class Proxy:
         self.sel = selectors.DefaultSelector()
         self.server = None
         self.conns = []
+        # Connections the compositor ended with a protocol error. Android restarts its HWC within
+        # seconds, and each new window maps and dies again: without a limit, that repeats forever
+        # and the whole desktop flickers. After FAIL_LIMIT in FAIL_WINDOW s, new connections are
+        # refused for a backoff that doubles up to BACKOFF_MAX, and the session tells the user.
+        self.failures = collections.deque()
+        self.refuse_until = 0.0
+        self.backoff = BACKOFF_START
 
     def watch_rotation(self, fd):
         """Android's display rotation arrives on fd, a digit per line (session/main.py); nested,
@@ -2631,6 +2696,9 @@ class Proxy:
             client, _ = self.server.accept()
         except (BlockingIOError, InterruptedError):
             return
+        if time.monotonic() < self.refuse_until:
+            client.close()          # backing off (connection_failed): no window to map and lose
+            return
         up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             up.connect(self.upstream_path)
@@ -2644,6 +2712,23 @@ class Proxy:
         self.conns.append(conn)
         self.sel.register(client, selectors.EVENT_READ, conn)
         self.sel.register(up, selectors.EVENT_READ, conn)
+
+    def connection_failed(self):
+        """A connection ended in a protocol error: back off once they come too often."""
+        now = time.monotonic()
+        self.failures.append(now)
+        while self.failures and now - self.failures[0] > FAIL_WINDOW:
+            self.failures.popleft()
+        if len(self.failures) >= FAIL_LIMIT:
+            self.failures.clear()
+            self.refuse_until = now + self.backoff
+            self.emit("error {}".format(int(self.backoff)))
+            self.backoff = min(self.backoff * 2, BACKOFF_MAX)
+
+    def connection_closed(self, lived):
+        """A connection ended cleanly after a while: a later failure starts a fresh backoff."""
+        if lived > FAIL_WINDOW:
+            self.backoff = BACKOFF_START
 
     def dump_state(self):
         lines = ["{} state dump".format(time.strftime("%Y-%m-%d %H:%M:%S"))]

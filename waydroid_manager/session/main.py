@@ -263,6 +263,16 @@ class Session:
     def handle_proxy_event(self, ev):
         if ev in ("focus 0", "focus 1"):
             self.focused = ev == "focus 1"
+        elif ev.startswith("error "):
+            # the desktop kept rejecting the window: the proxy holds off instead of looping
+            secs = ev.split()[1]
+            log.warning("the desktop rejected the window repeatedly; retrying in %s s", secs)
+            if not getattr(self, "told_window_error", False):
+                self.told_window_error = True
+                notify("{} can't show its window".format(Instance.load(self.iid).name),
+                       "Your desktop keeps rejecting it. Waydock retries every few minutes; if it "
+                       "persists, send the output of: waydroid-manager log {}".format(self.iid),
+                       "dialog-error-symbolic")
         elif ev == "close" and self.started:
             log.info("window closed")
             if Instance.load(self.iid).get("close_action") == "stop":
@@ -295,8 +305,9 @@ class Session:
             log.info("sending key %s", ev.split()[2])
             self._async("SendKey", self.iid, dbus.UInt32(int(ev.split()[2])))
 
-    def _ask(self, attr, module, on_answer, args=()):
-        """Run a small GTK process (gui/<module>.py) once at a time; on_answer gets its stdout."""
+    def _ask(self, attr, module, on_answer, args=(), on_error=None):
+        """Run a small GTK process (gui/<module>.py) once at a time; on_answer gets its stdout.
+        on_error runs instead when the process fails (no display, a missing library)."""
         if getattr(self, attr, None) and getattr(self, attr).poll() is None:
             return                     # already asking
         env = dict(os.environ)
@@ -315,7 +326,11 @@ class Session:
                 return True
             proc.stdout.close()
             proc.wait()
-            on_answer(b"".join(out).decode("utf-8", "surrogateescape").rstrip("\n"))
+            if proc.returncode != 0 and on_error:
+                log.warning("%s dialog failed (exit %s)", module, proc.returncode)
+                on_error()
+            else:
+                on_answer(b"".join(out).decode("utf-8", "surrogateescape").rstrip("\n"))
             return False
         GLib.io_add_watch(proc.stdout.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, readable)
 
@@ -325,7 +340,12 @@ class Session:
             if a == "stop":
                 log.info("stop confirmed")
                 self._async("ReportClose", self.iid)
-        self._ask("confirm", "confirm", answer)
+
+        def no_dialog():
+            # the user closed the window: without a dialog to ask in, do what closing does
+            log.info("stopping without confirmation")
+            self._async("ReportClose", self.iid)
+        self._ask("confirm", "confirm", answer, on_error=no_dialog)
 
     def check_firewall(self):
         """The host's firewall cuts devices off and no admin decided about it yet: offer to open it."""

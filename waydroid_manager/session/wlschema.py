@@ -30,6 +30,7 @@ class Interface:
         self.events = []
         self.request_names = []
         self.event_names = []
+        self.destructors = set()   # request opcodes that destroy the object
 
 
 @functools.lru_cache(maxsize=1)
@@ -43,6 +44,8 @@ def load(proto_dir=PROTO_DIR):
                                        ("event", iface.events, iface.event_names)):
                 for m in el.findall(kind):
                     args = [Arg(a.get("type"), a.get("interface")) for a in m.findall("arg")]
+                    if kind == "request" and m.get("type") == "destructor":
+                        iface.destructors.add(len(store))
                     store.append(args)
                     names.append(m.get("name"))
             ifaces[iface.name] = iface

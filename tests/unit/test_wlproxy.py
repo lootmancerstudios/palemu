@@ -723,6 +723,24 @@ class WindowStateTest(unittest.TestCase):
         out = h.ev(msg(KBD, P.WL_KEYBOARD_EV_KEY, "uuuu", 8, 0, 1, 1))
         self.assertEqual(len(out), 1)
 
+    def test_keyboard_focus_on_frame_goes_to_window(self):
+        h = self.h
+        title = h.s.window.frame["title"]
+        out = h.ev(msg(KBD, P.WL_KEYBOARD_EV_ENTER, "uoa", 3, title, b""))
+        self.assertEqual([(o, op, args(p, "uo")) for o, op, p in out],
+                         [(KBD, P.WL_KEYBOARD_EV_ENTER, [3, S])])           # never a surface the HWC lacks
+        out = h.ev(msg(KBD, 2, "uo", 4, title))
+        self.assertEqual([(o, op, args(p, "uo")) for o, op, p in out],
+                         [(KBD, 2, [4, S])])
+
+    def test_keyboard_held_without_window(self):
+        h = self.h
+        title = h.s.window.frame["title"]
+        h.s.window = None
+        self.assertEqual(h.ev(msg(KBD, P.WL_KEYBOARD_EV_ENTER, "uoa", 3, title, b"")), [])
+        self.assertEqual(h.ev(msg(KBD, P.WL_KEYBOARD_EV_KEY, "uuuu", 4, 0, 30, 1)), [])
+        self.assertEqual(h.ev(msg(KBD, 2, "uo", 5, title)), [])
+
     def test_nav_glyphs_render(self):
         from waydroid_manager.session import frame
         data, w, h_, stride = frame.render_toolbar(400, 1, "dark")
@@ -1454,3 +1472,54 @@ class ProxyIntegrationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeadObjectTest(unittest.TestCase):
+    """A request naming an object already destroyed is fatal to the whole connection: Hyprland
+    releases the proxy's frame buffers twice, and a second destroy ended every session there."""
+
+    def test_translator_drops_requests_on_destroyed_objects(self):
+        t = wp.Translator(wlschema.load())
+        sid = t._bind_new(5, "wl_buffer")
+        destroy = msg(5, P.WL_BUFFER_DESTROY)
+        self.assertIsNotNone(t.request(destroy))
+        self.assertIsNone(t.request(destroy))                 # the second never reaches the compositor
+        t._bind_new(6, "wl_surface")
+        self.assertIsNone(t.request(msg(6, P.WL_SURFACE_ATTACH, "oii", 5, 0, 0)))   # nor one naming it
+        t.event(1, P.WL_DISPLAY_EV_DELETE_ID, struct.pack("=I", sid))
+        t._bind_new(5, "wl_buffer")                           # the id is free again: a new object
+        self.assertIsNotNone(t.request(destroy))
+
+    def test_own_buffer_released_twice_is_destroyed_once(self):
+        h = Harness()
+        buf = h.s.new_id("buffer_shm")
+        destroys = []
+        h.s.to_server = lambda data, fds=(): destroys.append(data)
+        for _ in range(2):                                    # what Hyprland sends
+            h.s._my_event(buf, 0, b"")
+        self.assertEqual(destroys, [msg(buf, P.WL_BUFFER_DESTROY)])
+
+    def test_destructors_come_from_the_protocol(self):
+        schema = wlschema.load()
+        self.assertIn(P.WL_BUFFER_DESTROY, schema["wl_buffer"].destructors)
+        self.assertNotIn(P.WL_SURFACE_ATTACH, schema["wl_surface"].destructors)
+
+
+class ReconnectBackoffTest(unittest.TestCase):
+    def test_repeated_protocol_errors_back_off(self):
+        events = []
+        p = wp.Proxy("/nonexistent", "/nonexistent", wp.Config("3", "Game"), out=io.StringIO())
+        p.emit = events.append
+        for _ in range(wp.FAIL_LIMIT - 1):
+            p.connection_failed()
+        self.assertEqual((events, p.refuse_until), ([], 0.0))
+        p.connection_failed()
+        self.assertEqual(events, ["error {}".format(int(wp.BACKOFF_START))])
+        self.assertGreater(p.refuse_until, time.monotonic())
+        self.assertEqual(p.backoff, wp.BACKOFF_START * 2)       # the next one waits longer
+
+    def test_a_long_clean_connection_resets_the_backoff(self):
+        p = wp.Proxy("/nonexistent", "/nonexistent", wp.Config("3", "Game"), out=io.StringIO())
+        p.backoff = wp.BACKOFF_MAX
+        p.connection_closed(wp.FAIL_WINDOW + 1)
+        self.assertEqual(p.backoff, wp.BACKOFF_START)
