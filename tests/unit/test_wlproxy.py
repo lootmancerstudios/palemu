@@ -374,7 +374,20 @@ class RotationTest(unittest.TestCase):
                     msg(51, P.WP_VIEWPORT_SET_DESTINATION, "ii", 48, 32))
         self.assertEqual(args(out[0][2], "i"), [0])
         self.assertEqual(args(out[1][2], "iiii"), [0, 0, fixed(48), fixed(32)])
-        self.assertEqual(args(out[2][2], "ii"), [32, 48])
+        z = h.s.zoom
+        self.assertEqual(args(out[2][2], "ii"), [round(32 * z), round(48 * z)])   # at the picture's scale
+
+    def test_pointer_scaled_with_the_picture(self):
+        """At half size the picture shows Android's pointer at half size, hotspot included."""
+        h = self.h
+        h.s.zoom = 0.5
+        out = h.req(msg(COMP, P.WL_COMPOSITOR_CREATE_SURFACE, "n", 50),
+                    msg(VPR, P.WP_VIEWPORTER_GET_VIEWPORT, "no", 51, 50),
+                    msg(PTR, P.WL_POINTER_SET_CURSOR, "uoii", 5, 50, 10, 6),
+                    msg(51, P.WP_VIEWPORT_SET_DESTINATION, "ii", 48, 64))
+        cur = [args(p, "uoii") for o, op, p in out if o == PTR]
+        self.assertEqual(cur, [[5, 50, 5, 3]])
+        self.assertEqual([args(p, "ii") for o, op, p in out if o == 51], [[24, 32]])
 
     def test_rotate_rect(self):
         # the top band of the portrait screen is the left column of the turned picture
@@ -1629,3 +1642,24 @@ class RotateButtonTest(unittest.TestCase):
         h.s.cfg.rotation = 3                                    # turned the other way: back to portrait
         h.s.do_action("rotate")
         self.assertEqual(h.events[-1], "action rotate 0")
+
+
+class DesktopCursorTest(unittest.TestCase):
+    def test_android_pointer_image_becomes_the_desktop_arrow(self):
+        h = Harness(zoom="50", frame=True)
+        h.setup_globals(frame_globals=True)
+        h.create_window()
+        h.req(msg(V0, P.WP_VIEWPORT_SET_DESTINATION, "ii", 1280, 720),
+              msg(LSUB, P.WL_SUBSURFACE_SET_POSITION, "ii", 0, 0))
+        h.req(msg(S, P.WL_SURFACE_COMMIT))                          # the frame (and cursor shapes) appear
+        h.server_out()
+        out = h.req(msg(COMP, P.WL_COMPOSITOR_CREATE_SURFACE, "n", 50),
+                    msg(PTR, P.WL_POINTER_SET_CURSOR, "uoii", 7, 50, 10, 6))
+        self.assertNotIn(PTR, [o for o, op, p in out])              # Android's image isn't used
+        shapes = [args(p, "uu") for o, op, p in out + h.server_out()
+                  if o == h.s.cursor_dev and op == P.WP_CURSOR_SHAPE_DEVICE_SET_SHAPE]
+        self.assertEqual(shapes, [[7, P.CURSOR_SHAPE["default"]]])
+        hide = h.req(msg(PTR, P.WL_POINTER_SET_CURSOR, "uoii", 8, 0, 0, 0))
+        self.assertEqual([o for o, op, p in hide], [PTR])           # hiding still reaches the desktop
+        for fd in h.c2s.fds:
+            os.close(fd)

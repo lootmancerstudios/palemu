@@ -994,9 +994,20 @@ class Session:
         if iface == "xdg_toplevel":
             return self._toplevel_request(obj, op, r, payload)
         if iface == "wl_pointer" and op == P.WL_POINTER_SET_CURSOR:
-            r.u()
+            serial = r.u()
             self.cursor_surface = r.o() or None
-            return None
+            hx, hy = r.i(), r.i()
+            if not self.cursor_surface:
+                return None
+            if self.my_globals.get("wp_cursor_shape_manager_v1"):
+                # The desktop's own arrow: Android's image is drawn at Android's density, twice the
+                # desktop's cursor over a picture shown at half size, and compositors size cursor
+                # images differently (Hyprland ignores a cursor's viewport)
+                self._set_cursor("default", serial)
+                return []
+            # the hotspot is in the cursor's own pixels, which the window's zoom scales (cursor_size)
+            z = self.zoom or 1.0
+            return [msg(obj, op, "uoii", serial, self.cursor_surface, round(hx * z), round(hy * z))]
         if iface == "wl_seat":
             if op in (P.WL_SEAT_GET_POINTER, P.WL_SEAT_GET_KEYBOARD, P.WL_SEAT_GET_TOUCH):
                 new = r.n()
@@ -1244,12 +1255,19 @@ class Session:
         return None
 
     def _cursor_viewport_request(self, vid, op, r):
-        """Android's pointer is drawn turned with its display, like the picture: turn it back."""
+        """Android's pointer is drawn turned with its display, like the picture: turn it back. It is
+        drawn in Android's pixels too: the window's zoom scales it as it scales the picture, or it
+        shows at Android's density over a smaller picture (twice the desktop's cursor)."""
         if op == P.WP_VIEWPORT_SET_SOURCE:
             return [msg(vid, op, "iiii", *self.turned_src(self.surfaces[self.cursor_surface].req_src))]
-        if op == P.WP_VIEWPORT_SET_DESTINATION and self.turn & 1:
+        if op == P.WP_VIEWPORT_SET_DESTINATION:
             w, h = r.i(), r.i()
-            return [msg(vid, op, "ii", h, w)]
+            if w <= 0 or h <= 0:
+                return None
+            if self.turn & 1:
+                w, h = h, w
+            z = self.zoom or 1.0
+            return [msg(vid, op, "ii", max(1, round(w * z)), max(1, round(h * z)))]
         return None
 
     def _subsurface_request(self, subid, op, r):
@@ -2419,7 +2437,7 @@ class Session:
         for m in self._draw(kind):
             self.to_server(m)
 
-    def _set_cursor(self, shape):
+    def _set_cursor(self, shape, serial=None):
         mgr = self.my_globals.get("wp_cursor_shape_manager_v1")
         if not mgr or not self.pointer:
             return
@@ -2427,7 +2445,7 @@ class Session:
             self.cursor_dev = self.new_id("cursor_shape_device")
             self.to_server(msg(mgr, P.WP_CURSOR_SHAPE_MANAGER_GET_POINTER, "no", self.cursor_dev, self.pointer))
         self.to_server(msg(self.cursor_dev, P.WP_CURSOR_SHAPE_DEVICE_SET_SHAPE, "uu",
-                           self.enter_serial, P.CURSOR_SHAPE.get(shape, 1)))
+                           self.enter_serial if serial is None else serial, P.CURSOR_SHAPE.get(shape, 1)))
 
     def _hit(self, kind, x, y):
         f = self.window.frame if self.window else None
