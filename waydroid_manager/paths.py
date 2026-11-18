@@ -16,6 +16,7 @@ RUN_DIR = "/run/waydroid-manager"
 NET_ENV_FILE = RUN_DIR + "/net.env"
 DHCP_HOSTS_FILE = RUN_DIR + "/dhcp-hosts"
 CONFIG_FILE = "/etc/waydroid-manager/daemon.conf"
+AUTO_SUBNET_FILE = STATE_DIR + "/subnet"
 DAEMON_LOG = "/var/log/waydroid-manager.log"       # without systemd's journal
 # "allow" or "deny" opening the host's own firewall for the bridge (none yet: ask)
 FIREWALL_CONSENT_FILE = STATE_DIR + "/host-firewall"

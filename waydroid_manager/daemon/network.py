@@ -14,7 +14,8 @@ import threading
 import time
 
 from .. import paths
-from ..netconfig import NetConfig, dhcp_hosts_text, etc_hosts_text, firewall_blockers, opening_rules
+from ..netconfig import (NetConfig, dhcp_hosts_text, etc_hosts_text, firewall_blockers, opening_rules,
+                         write_auto_subnet)
 from .util import log, run
 
 DNSMASQ_UNIT = "waydroid-manager-dnsmasq.service"
@@ -77,6 +78,7 @@ class Network:
         self.cfg = cfg or NetConfig.load()
         self.lock = threading.Lock()
         self.blockers = []      # the host's firewall chains that cut devices off, as of the last start
+        self.on_move = None     # called after an automatic subnet moved: the /etc/hosts names follow
 
     def _env(self):
         return self.cfg.env()
@@ -133,9 +135,22 @@ class Network:
             self.write_hosts(hosts)
             if self.is_up():
                 self._dnsmasq_reload()
-                self.sync_firewall()    # a reload of the host's firewall drops our rules there
+                # a reload of the host's firewall (firewalld, ufw, Docker) can drop any of our rules
+                run(["sh", paths.NET_SCRIPT, "refresh"], env=self._env(), check=False)
+                self.sync_firewall()
                 return
             bad = self.cfg.overlapping_routes()
+            if bad and self.cfg.auto:
+                free = self.cfg.free_subnet()
+                if free:
+                    log.info("subnet %s is in use (%s): moving instances to %s",
+                             self.cfg.network, ", ".join(bad), free)
+                    remap = self.cfg.move_to(free)
+                    write_auto_subnet(free)
+                    self.write_hosts([(mac, remap(ip)) for mac, ip in hosts])
+                    if self.on_move:
+                        self.on_move()
+                    bad = []
             if bad:
                 raise RuntimeError("subnet {} overlaps existing routes ({}); set another subnet in {}"
                                    .format(self.cfg.network, ", ".join(bad), paths.CONFIG_FILE))

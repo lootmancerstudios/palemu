@@ -11,14 +11,42 @@ from .instance import MAX_INDEX
 
 DEFAULTS = {
     "bridge": "wdm0",
-    "subnet": "192.168.241.0/24",
+    "subnet": "auto",
     "use_nft": "false",
     "isolate_instances": "true",
 }
 
 
+# subnet = auto: the first of these that no network of the host's uses, kept once chosen so
+# instances keep their addresses. Three private ranges, so one of them is free on nearly any LAN or VPN.
+AUTO_SUBNETS = ("192.168.241.0/24", "172.29.241.0/24", "10.241.241.0/24",
+                "192.168.249.0/24", "172.29.249.0/24", "10.249.241.0/24")
+LEGACY_DEFAULT = AUTO_SUBNETS[0]   # what daemon.conf used to set; treated as auto
+# A route this broad is a VPN's catch-all (0.0.0.0/1 and 128.0.0.0/1), not a network: our more
+# specific route on the bridge wins over it
+CATCH_ALL_PREFIX = 8
+
+
+def read_auto_subnet():
+    try:
+        with open(paths.AUTO_SUBNET_FILE) as f:
+            subnet = f.read().strip()
+        return subnet if subnet in AUTO_SUBNETS else None
+    except OSError:
+        return None
+
+
+def write_auto_subnet(subnet):
+    import os
+    os.makedirs(paths.STATE_DIR, exist_ok=True)
+    tmp = paths.AUTO_SUBNET_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(subnet + "\n")
+    os.replace(tmp, paths.AUTO_SUBNET_FILE)
+
+
 class NetConfig:
-    def __init__(self, bridge, subnet, use_nft=False, isolate=True):
+    def __init__(self, bridge, subnet, use_nft=False, isolate=True, auto=False):
         if len(bridge) > 15:
             raise ValueError("bridge name must be at most 15 characters")
         self.bridge = bridge
@@ -29,6 +57,7 @@ class NetConfig:
             raise ValueError("subnet {} is too small; use a /24 or larger".format(subnet))
         self.use_nft = use_nft
         self.isolate = isolate
+        self.auto = auto
 
     @classmethod
     def load(cls, path=None):
@@ -36,9 +65,13 @@ class NetConfig:
         cfg.read(path or paths.CONFIG_FILE)
         sec = cfg["network"] if "network" in cfg else {}
         get = lambda k: sec.get(k, DEFAULTS[k])  # noqa: E731
-        return cls(get("bridge"), get("subnet"),
+        subnet = get("subnet").strip()
+        auto = subnet.lower() in ("auto", "") or subnet == LEGACY_DEFAULT
+        if auto:
+            subnet = read_auto_subnet() or AUTO_SUBNETS[0]
+        return cls(get("bridge"), subnet,
                    get("use_nft").lower() == "true",
-                   get("isolate_instances").lower() == "true")
+                   get("isolate_instances").lower() == "true", auto)
 
     @property
     def gateway(self):
@@ -62,20 +95,17 @@ class NetConfig:
             "WDM_LEASEFILE": "/var/lib/misc/dnsmasq.{}.leases".format(self.bridge),
             "WDM_USE_NFT": "true" if self.use_nft else "false",
             "WDM_NFT_TABLE": "waydroid_manager",
+            "WDM_ISOLATE": "true" if self.isolate else "false",
         }
 
     def env_file_text(self):
         return "".join("{}={}\n".format(k, v) for k, v in sorted(self.env().items()))
 
-    def overlapping_routes(self, routes=None):
-        """Routes (other than our own bridge) that overlap the subnet."""
+    def overlapping_routes(self, routes=None, network=None):
+        """Routes (other than our own bridge) that overlap the subnet (or network)."""
+        network = network or self.network
         if routes is None:
-            try:
-                out = subprocess.run(["ip", "-j", "-4", "route", "show", "table", "all"],
-                                     capture_output=True, text=True, check=True).stdout
-                routes = json.loads(out or "[]")
-            except (OSError, subprocess.CalledProcessError, ValueError):
-                return []
+            routes = host_routes()
         bad = []
         for r in routes:
             dst = r.get("dst", "")
@@ -85,9 +115,34 @@ class NetConfig:
                 net = ipaddress.ip_network(dst if "/" in dst else dst + "/32", strict=False)
             except ValueError:
                 continue
-            if net.overlaps(self.network):
+            if net.prefixlen >= CATCH_ALL_PREFIX and net.overlaps(network):
                 bad.append("{} dev {}".format(dst, r.get("dev", "?")))
         return bad
+
+    def free_subnet(self, routes=None):
+        """The first automatic subnet no route of the host's overlaps (ours first); None if all are taken."""
+        if routes is None:
+            routes = host_routes()
+        for cand in (str(self.network),) + AUTO_SUBNETS:
+            if not self.overlapping_routes(routes, ipaddress.ip_network(cand)):
+                return cand
+        return None
+
+    def move_to(self, subnet):
+        """Switch subnet; returns a function mapping an address of the old subnet to the new one."""
+        old = self.network
+        self.network = ipaddress.ip_network(subnet, strict=True)
+        new = self.network
+        return lambda ip: str(new.network_address + (int(ipaddress.ip_address(ip)) - int(old.network_address)))
+
+
+def host_routes():
+    try:
+        out = subprocess.run(["ip", "-j", "-4", "route", "show", "table", "all"],
+                             capture_output=True, text=True, check=True).stdout
+        return json.loads(out or "[]")
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return []
 
 
 def dhcp_hosts_text(entries):

@@ -83,6 +83,7 @@ class Manager(dbus.service.Object):
         super().__init__(bus, paths.DBUS_PATH)
         self.bus = bus
         self.net = Network()
+        self.net.on_move = self.refresh_names
         self.locks = collections.defaultdict(threading.Lock)
         self.transient = {}      # id -> STARTING/STOPPING/CLONING/DELETING
         self.picked = set()      # ids starting whose CPUs are picked (see cpus_busy)

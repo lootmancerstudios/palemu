@@ -549,8 +549,12 @@ def cmd_doctor(o):
         check(not info["warnings"], "no warnings", info["warnings"])
         check(info["image"], "image store: " + (info["image"] or ""), "no image set yet: run 'waydroid-manager images update'")
         from .netconfig import NetConfig
-        bad = NetConfig.load().overlapping_routes()
-        check(not bad, "subnet {} is free".format(info["subnet"]), "subnet overlaps: " + ", ".join(bad))
+        cfg = NetConfig.load()
+        bad = cfg.overlapping_routes()
+        free = cfg.free_subnet() if bad and cfg.auto else None
+        check(not bad or free, "subnet {} is free".format(info["subnet"]) if not bad else
+              "subnet {} is in use; devices move to {} when they next start".format(info["subnet"], free),
+              "subnet overlaps: " + ", ".join(bad))
         check(not info.get("firewall"), "your firewall lets devices through (checked whenever devices start)",
               "your firewall blocks devices' network ({}). {}".format(info.get("firewall", "").replace("\n", "; "),
                                                                       FIREWALL_HINT))

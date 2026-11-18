@@ -323,6 +323,46 @@ class NetConfigTest(unittest.TestCase):
                   {"dst": "192.168.241.0/24", "dev": "wdm0"}, {"dst": "192.168.0.0/16", "dev": "tun0"}]
         self.assertEqual(n.overlapping_routes(routes), ["192.168.0.0/16 dev tun0"])
 
+    def test_vpn_catch_all_routes_are_not_conflicts(self):
+        n = NetConfig("wdm0", "192.168.241.0/24")
+        routes = [{"dst": "0.0.0.0/1", "dev": "tun0"}, {"dst": "128.0.0.0/1", "dev": "tun0"}]
+        self.assertEqual(n.overlapping_routes(routes), [])
+
+    def test_auto_subnet_moves_off_a_taken_one(self):
+        from waydroid_manager.netconfig import AUTO_SUBNETS
+        n = NetConfig("wdm0", AUTO_SUBNETS[0], auto=True)
+        taken = [{"dst": "192.168.0.0/16", "dev": "eth0"}, {"dst": "172.16.0.0/12", "dev": "tun0"}]
+        self.assertEqual(n.free_subnet(taken), "10.241.241.0/24")
+        self.assertEqual(n.free_subnet([]), AUTO_SUBNETS[0])        # stays where it is when free
+        remap = n.move_to("10.241.241.0/24")
+        self.assertEqual(remap("192.168.241.11"), "10.241.241.11")
+        self.assertEqual(str(n.ip_for_index(1)), "10.241.241.11")
+        self.assertEqual(n.env()["WDM_ADDR"], "10.241.241.1")
+        everything = [{"dst": "10.0.0.0/8", "dev": "a"}, {"dst": "172.16.0.0/12", "dev": "b"},
+                      {"dst": "192.168.0.0/16", "dev": "c"}]
+        self.assertIsNone(n.free_subnet(everything))
+
+    def test_auto_subnet_config(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from waydroid_manager import paths
+        with tempfile.TemporaryDirectory() as d:
+            conf = os.path.join(d, "daemon.conf")
+            state = os.path.join(d, "subnet")
+            with mock.patch.object(paths, "AUTO_SUBNET_FILE", state):
+                for value, auto in (("auto", True), ("192.168.241.0/24", True), ("10.55.0.0/24", False)):
+                    with open(conf, "w") as f:
+                        f.write("[network]\nsubnet = {}\n".format(value))
+                    self.assertEqual(NetConfig.load(conf).auto, auto, value)
+                with open(state, "w") as f:
+                    f.write("172.29.241.0/24\n")
+                with open(conf, "w") as f:
+                    f.write("[network]\nsubnet = auto\nisolate_instances = false\n")
+                n = NetConfig.load(conf)
+                self.assertEqual(str(n.network), "172.29.241.0/24")      # the one chosen before
+                self.assertEqual(n.env()["WDM_ISOLATE"], "false")
+
     def test_hosts_file(self):
         self.assertEqual(dhcp_hosts_text([("02:..:02", "10.0.0.12"), ("02:..:01", "10.0.0.11")]),
                          "02:..:01,10.0.0.11\n02:..:02,10.0.0.12\n")
