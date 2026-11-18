@@ -206,8 +206,12 @@ class Network:
             if self.is_up():
                 self._dnsmasq_reload()
 
-    def ensure_down(self):
+    def ensure_down(self, unused=None):
+        """unused: checked under the lock, so an instance starting meanwhile (its ensure_up waits
+        for the lock) either keeps the network or brings it up again afterwards."""
         with self.lock:
+            if unused is not None and not unused():
+                return
             log.info("taking down network %s", self.cfg.bridge)
             self._dnsmasq_stop()
             self.blockers = []

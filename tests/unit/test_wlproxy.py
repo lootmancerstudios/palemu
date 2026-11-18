@@ -1605,3 +1605,14 @@ class PinchTest(unittest.TestCase):
         h.s.cfg.wheel_zoom = "off"
         out = h.ev(msg(SEAT, 0, "u", 3))
         self.assertEqual(args(out[0][2], "u"), [3])
+
+
+class PingTest(unittest.TestCase):
+    def test_pings_are_answered_by_the_proxy(self):
+        h = Harness()
+        h.setup_globals()
+        h.server_out()
+        out = h.ev(msg(WM, 0, "u", 77))
+        self.assertEqual(out, [])                                   # the HWC never sees it
+        self.assertEqual([(o, op, args(p, "u")) for o, op, p in h.server_out()],
+                         [(WM, P.XDG_WM_BASE_PONG, [77])])

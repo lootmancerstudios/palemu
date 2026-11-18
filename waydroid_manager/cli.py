@@ -207,7 +207,7 @@ def cmd_config(o):
         print("Saved.")
 
 
-def show_full_ui(iid, timeout=15):
+def show_full_ui(iid, timeout=60):
     try:
         p = platform_service(iid, timeout=timeout)
     except DaemonError:
@@ -267,7 +267,8 @@ def cmd_start(o):
 def cmd_show(o):
     d = daemon()
     started = ensure_running(d, o.id)
-    show_full_ui(o.id, timeout=180 if started else 15)
+    # already running may still mean booting (10-20 s): wait for it, as a hung one still errors
+    show_full_ui(o.id, timeout=180 if started else 60)
 
 
 def cmd_stop(o):

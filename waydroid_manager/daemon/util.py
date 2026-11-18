@@ -11,6 +11,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import time
 import urllib.request
 
 from .. import paths, stock
@@ -347,10 +348,27 @@ def container_pid(iid):
     return int(pid) if pid.isdigit() else None
 
 
+LXC_STATES = ("RUNNING", "FROZEN", "STOPPED", "STARTING", "STOPPING", "FREEZING", "ABORTING")
+
+
 def lxc_state(iid):
-    r = run(["lxc-info", "-P", paths.LXC_PATH, "-n", paths.container_name(iid), "-sH"], check=False)
-    s = r.stdout.strip()
-    return s if s in ("RUNNING", "FROZEN", "STOPPED", "STARTING", "STOPPING", "FREEZING", "ABORTING") else "STOPPED"
+    """The container's state, or UNKNOWN when lxc-info can't tell (it failed to run, under memory
+    pressure say). Never STOPPED on a guess: callers clean up and stop a STOPPED instance, and
+    would take a running one down with it."""
+    name = paths.container_name(iid)
+    for attempt in range(2):
+        try:
+            r = run(["lxc-info", "-P", paths.LXC_PATH, "-n", name, "-sH"], check=False)
+        except OSError:
+            r = None
+        s = r.stdout.strip() if r is not None else ""
+        if s in LXC_STATES:
+            return s
+        if r is not None and not os.path.exists(os.path.join(paths.LXC_PATH, name, "config")):
+            return "STOPPED"            # never started: there's no container to ask about
+        if not attempt:
+            time.sleep(0.2)
+    return "UNKNOWN"
 
 
 _classpath_cache = {}   # id -> (its container's cgroup inode, new at each start; classpath variables)

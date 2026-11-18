@@ -22,6 +22,7 @@ def manager():
     m.key_lock = threading.Lock()
     m.config_turn = {}
     m.sync_failed = None
+    m.syncing, m.reboots = threading.Event(), {}
     m.StateChanged, m.ConfigChanged = mock.Mock(), mock.Mock()
     return m
 
@@ -137,6 +138,16 @@ class WatcherTest(unittest.TestCase):
             im["stock_is_newer"].return_value = True
             im["stock_busy"].return_value = False
             im["ensure_synced"].side_effect = RuntimeError("no space left")
+
+            class Now:      # the sync's thread, run on the spot
+                def __init__(self, target, args=(), **_):
+                    self.run = lambda: target(*args)
+
+                def start(self):
+                    self.run()
+            stack = mock.patch.object(main.threading, "Thread", Now)
+            stack.start()
+            self.addCleanup(stack.stop)
             self.m._watch_tick(1)
             self.m._watch_tick(11)
             self.assertEqual(im["ensure_synced"].call_count, 1)
@@ -145,6 +156,34 @@ class WatcherTest(unittest.TestCase):
             self.m._watch_tick(21)
             self.assertEqual(im["ensure_synced"].call_count, 2)
             self.assertIsNone(self.m.sync_failed)
+
+    def test_sync_runs_off_the_watcher_thread(self):
+        started = []
+        with mock.patch.object(main, "lxc_state", return_value="STOPPED"), mock.patch.object(main, "log"), \
+                mock.patch.multiple(main.images, stock_image_id=mock.DEFAULT, stock_is_newer=mock.DEFAULT,
+                                    stock_busy=mock.DEFAULT, ensure_synced=mock.DEFAULT) as im, \
+                mock.patch.object(main.threading, "Thread", lambda target, args=(), **k: mock.Mock(
+                    start=lambda: started.append(args))):
+            im["stock_image_id"].return_value = "1-1"
+            im["stock_is_newer"].return_value = True
+            im["stock_busy"].return_value = False
+            self.m._watch_tick(1)
+            self.m._watch_tick(11)          # still syncing: no second one
+        self.assertEqual(started, [("1-1",)])
+        im["ensure_synced"].assert_not_called()
+
+    def test_reboot_loop_is_left_stopped(self):
+        self.m.run_async = mock.Mock()
+        self.m.sessions["1"] = {}
+        with mock.patch.object(self.m, "_rebooted", return_value=True, create=True), \
+                mock.patch.object(main, "log") as log:
+            for _ in range(4):
+                self.m.known["1"] = "RUNNING"
+                self.m._on_observed("1", "STOPPED")
+        infos = [c.args[0] for c in log.info.call_args_list]
+        self.assertEqual(infos.count("%s: android rebooted, starting it again"), 3)
+        self.assertEqual(infos.count("%s: container stopped on its own, cleaning up"), 1)
+        self.m.StateChanged.assert_called_once_with("1", "STOPPED")   # the session quits
 
     def test_deleted_instance_is_ignored_by_on_observed(self):
         with mock.patch.object(main, "list_ids", return_value=[]):
@@ -275,3 +314,20 @@ class HostFirewallSyncTest(unittest.TestCase):
 
     def test_without_nft_nothing_runs(self):
         self.assertEqual(self.sync("allow", ruleset=None), ([], []))
+
+
+class LxcStateTest(unittest.TestCase):
+    def test_a_failed_lxc_info_is_unknown_not_stopped(self):
+        from waydroid_manager.daemon import util
+        bad = mock.Mock(stdout="", returncode=1)
+        with mock.patch.object(util, "run", return_value=bad), mock.patch.object(util.time, "sleep"), \
+                mock.patch.object(util.os.path, "exists", return_value=True):
+            self.assertEqual(util.lxc_state("1"), "UNKNOWN")
+        with mock.patch.object(util, "run", side_effect=OSError("fork")), mock.patch.object(util.time, "sleep"):
+            self.assertEqual(util.lxc_state("1"), "UNKNOWN")
+        with mock.patch.object(util, "run", return_value=bad), mock.patch.object(util.time, "sleep"), \
+                mock.patch.object(util.os.path, "exists", return_value=False):
+            self.assertEqual(util.lxc_state("1"), "STOPPED")       # never started: no container
+        with mock.patch.object(util, "run", side_effect=[bad, mock.Mock(stdout="RUNNING\n")]), \
+                mock.patch.object(util.time, "sleep"), mock.patch.object(util.os.path, "exists", return_value=True):
+            self.assertEqual(util.lxc_state("1"), "RUNNING")       # a retry that answers

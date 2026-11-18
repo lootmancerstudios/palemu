@@ -88,6 +88,8 @@ class Manager(dbus.service.Object):
         self.transient = {}      # id -> STARTING/STOPPING/CLONING/DELETING
         self.picked = set()      # ids starting whose CPUs are picked (see cpus_busy)
         self.known = {}          # id -> last observed state
+        self.reboots = {}        # id -> monotonic times of its recent Android reboots
+        self.syncing = threading.Event()   # an automatic image sync is running (_auto_sync)
         self.sessions = {}       # id -> dict(sender, pid, uid, watch, session)
         self.helpers = {}        # id -> Popen
         self.last_close = {}
@@ -361,6 +363,8 @@ class Manager(dbus.service.Object):
     def _start(self, iid, uid, session, sender):
         inst = Instance.load(iid)
         st = lxc_state(iid)
+        if st == "UNKNOWN":
+            raise Error("can't tell whether instance #{} is running; try again".format(iid), "Busy")
         if st in ACTIVE:
             # Re-attach (e.g. after a daemon restart) or a second session
             cur = self.sessions.get(iid)
@@ -508,10 +512,11 @@ class Manager(dbus.service.Object):
         return False
 
     def _maybe_network_down(self, exclude=None):
-        for i in list_ids():
-            if i != exclude and (self.transient.get(i) == "STARTING" or lxc_state(i) in ACTIVE):
-                return
-        self.net.ensure_down()
+        def unused():
+            return not any(i != exclude and (self.transient.get(i) == "STARTING"
+                                             or lxc_state(i) in ACTIVE + ("UNKNOWN",))
+                           for i in list_ids())
+        self.net.ensure_down(unused)
 
     def _restart(self, iid):
         s = self.sessions.get(iid)
@@ -626,6 +631,9 @@ class Manager(dbus.service.Object):
         with self.locks[iid]:
             if src_data:
                 self.set_transient(iid, "CLONING")
+                # on disk too: a clone the daemon never finished (crash, power loss) is removed
+                # at the next start (reconcile) instead of booting on half its data
+                inst.cfg["instance"]["incomplete"] = "true"
             # from here the store's gc sees the instance (should one have removed its set since
             # the pick, its first start fetches the set again)
             with images.lock:
@@ -647,6 +655,7 @@ class Manager(dbus.service.Object):
                         storage.reset_ids_offline(inst.data_dir)
                         inst.cfg["instance"]["pending_id_reset"] = "true"
                     inst.cfg["instance"]["cloned_from"] = clone_from
+                    inst.cfg["instance"].pop("incomplete", None)
                     inst.save()
             except Exception:
                 storage.delete_instance_files(inst)
@@ -1091,21 +1100,32 @@ class Manager(dbus.service.Object):
                 self._watch_tick(ticks)
         threading.Thread(target=loop, daemon=True, name="state-watch").start()
 
+    def _auto_sync(self, stock_id):
+        try:
+            log.info("stock Waydroid images changed, syncing the image store")
+            images.ensure_synced(self.images_in_use)
+            self.sync_failed = None
+            log.info("image store now at %s", images.current_id())
+        except Exception as e:  # noqa: BLE001
+            self.sync_failed = stock_id
+            log.warning("automatic image sync failed: %s", e)
+        finally:
+            self.syncing.clear()
+
     def _watch_tick(self, ticks):
-        if ticks % 10 == 1:   # every ~30 s
-            stock_id = None
+        if ticks % 10 == 1 and not self.syncing.is_set():   # every ~30 s
             try:
                 stock_id = images.stock_image_id()
                 # a failed sync (no space, a bad image) would copy GBs again every 30 s: retry when
                 # stock's images change, or on `images update`
                 if stock_id != self.sync_failed and images.stock_is_newer() and not images.stock_busy():
-                    log.info("stock Waydroid images changed, syncing the image store")
-                    images.ensure_synced(self.images_in_use)
-                    self.sync_failed = None
-                    log.info("image store now at %s", images.current_id())
+                    # in a thread of its own: copying GBs takes minutes, and the watcher must
+                    # still see instances stop and reboot meanwhile
+                    self.syncing.set()
+                    threading.Thread(target=self._auto_sync, args=(stock_id,), daemon=True,
+                                     name="image-sync").start()
             except Exception as e:  # noqa: BLE001 - the watcher must keep running
-                self.sync_failed = stock_id
-                log.warning("automatic image sync failed: %s", e)
+                log.warning("checking stock Waydroid's images: %s", e)
         try:
             up = active_ids()
             for iid in list_ids():
@@ -1131,7 +1151,8 @@ class Manager(dbus.service.Object):
             return False
         prev = self.known.get(iid)
         self.known[iid] = st
-        if st == "STOPPED" and prev in ACTIVE and iid not in self.transient and self._rebooted(iid):
+        if (st == "STOPPED" and prev in ACTIVE and iid not in self.transient and self._rebooted(iid)
+                and self._reboot_allowed(iid)):
             log.info("%s: android rebooted, starting it again", iid)
             self.run_async(iid, lambda: self._restart(iid), lambda *a: None, lambda e: log.error("%s", e))
             return False   # no STOPPED: the session would quit and take the instance down with it
@@ -1142,6 +1163,21 @@ class Manager(dbus.service.Object):
                            lambda *a: None, lambda e: log.error("%s", e))
         self.StateChanged(iid, st)
         return False
+
+    REBOOT_LIMIT, REBOOT_WINDOW = 3, 300.0
+
+    def _reboot_allowed(self, iid):
+        """Android reboots on request (an update, a setting) and after some crashes. One that
+        reboots REBOOT_LIMIT times in REBOOT_WINDOW s is in a loop: it stays stopped instead."""
+        now = time.monotonic()
+        times = [t for t in self.reboots.get(iid, []) if now - t < self.REBOOT_WINDOW] + [now]
+        self.reboots[iid] = times
+        if len(times) > self.REBOOT_LIMIT:
+            log.warning("%s: android rebooted %d times in %d s; leaving it stopped",
+                        iid, len(times), self.REBOOT_WINDOW)
+            self.reboots.pop(iid, None)
+            return False
+        return True
 
     def _rebooted(self, iid):
         """Whether Android stopped to reboot, with a session waiting for it. Its init lacks
@@ -1171,7 +1207,19 @@ class Manager(dbus.service.Object):
             log.warning("binder setup: %s", e)
         active = False
         for inst in self.all_instances():
+            if inst.cfg["instance"].get("incomplete") == "true":
+                log.warning("%s: removing it: its clone didn't finish", inst.id)
+                try:
+                    storage.delete_instance_files(inst)
+                except OSError as e:
+                    log.error("%s: %s", inst.id, e)
+                continue
             st = lxc_state(inst.id)
+            if st == "UNKNOWN":
+                # neither adopted nor cleaned up: the watcher settles it once lxc-info answers
+                log.warning("%s: can't read its container's state", inst.id)
+                active = True       # keep the network: it may be running
+                continue
             self.known[inst.id] = st
             if st in ACTIVE:
                 active = True

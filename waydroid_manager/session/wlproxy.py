@@ -19,8 +19,10 @@ It gives every instance window an identity and a frame:
   unknown object ids.
 * **Clipboard**: the HWC reads a new selection on its only Wayland thread, blocking
   until the owner has sent it, so a slow owner (or the HWC itself, after a copy in
-  Android) holds back its pongs and GNOME calls the window not responding. The
-  proxy fetches the text itself and answers the HWC's reads (see Clip).
+  Android) would stall it. The proxy fetches the text itself and answers the HWC's
+  reads (see Clip).
+* **Pings**: answered by the proxy, never the HWC: a frozen or busy Android would
+  leave them unanswered and the desktop would call the window not responding.
 * **APK drops**: files dragged onto the window are taken over from the HWC (it has no
   use for them); the APKs and XAPKs among them are reported for installing.
 
@@ -1423,11 +1425,13 @@ class Session:
             self.follow_display()
             return None
         if iface == "xdg_wm_base" and op == 0:          # ping
+            # Answered here: the compositor asks whether the window's client is alive, and that is
+            # us. Android can't answer while it is frozen (idle_action, close_action) or while the
+            # HWC's one thread waits on something, and the desktop would offer to kill the window.
             self.ping_stats["pings"] += 1
-            self.pings[r.u()] = time.monotonic()
-            if len(self.pings) > 64:
-                self.pings.pop(next(iter(self.pings)))
-            return None
+            self.ping_stats["pongs"] += 1
+            self.to_server(msg(obj, P.XDG_WM_BASE_PONG, "u", r.u()))
+            return []
         if iface == "xdg_toplevel":
             return self._toplevel_event(obj, op, r)
         if iface == "wl_seat" and op == 0:                  # capabilities

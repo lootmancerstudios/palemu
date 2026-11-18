@@ -22,7 +22,7 @@ class FullUITest(unittest.TestCase):
                     if background:
                         platform.assert_not_called()
                     else:
-                        platform.assert_called_once_with("1", timeout=180 if state == "STOPPED" else 15)
+                        platform.assert_called_once_with("1", timeout=180 if state == "STOPPED" else 60)
                         platform.return_value.setprop.assert_called_once_with("waydroid.active_apps", "Waydroid")
                         platform.return_value.settingsPutString.assert_called_once_with(2, "policy_control", "null*")
 

@@ -421,11 +421,11 @@ class Session:
         except dbus.DBusException as e:
             failed(e)
 
-    def _async(self, method, *args, ok=None):
+    def _async(self, method, *args, ok=None, timeout=120):
         try:
             getattr(self.daemon.iface, method)(*args, reply_handler=ok or (lambda *a: None),
                                                error_handler=lambda e: log.warning("%s: %s", method, e),
-                                               timeout=120)
+                                               timeout=timeout)
         except dbus.DBusException as e:
             log.warning("%s: %s", method, e)
 
@@ -662,6 +662,7 @@ class Session:
                 raise RuntimeError("Wayland socket {} not found; is a Wayland compositor running?".format(upstream))
             upstream = self.start_nested()
         render = self.daemon.prepare_gpu(self.iid)
+        self.warn_software(render["mode"])
         self.copied = self.cpu_buffers(render)
         wl = self.start_proxy(upstream, cpu_buffers=self.copied)
         if not os.path.exists(desktop.launcher_path(self.iid)):
@@ -709,9 +710,19 @@ class Session:
             return False
         self.boot_restarts += 1
         log.warning("restarting Android")
-        self._async("Restart", self.iid)
+        self._async("Restart", self.iid, timeout=300)       # a start may fetch images: as Start
         self.arm_boot_watch()
         return False
+
+    def warn_software(self, mode):
+        """Picked automatically, drawing on the CPU means no GPU was usable (none found, or NVIDIA's
+        driver not loaded): games crawl, and nothing else would say why."""
+        if mode not in ("software", "vkms") or self.inst.get("gpu") != "auto":
+            return
+        log.warning("no usable GPU found: Android draws on the CPU")
+        notify("{} is drawing without a GPU".format(self.inst.name),
+               "No usable GPU was found, so Android draws on the CPU and games will be slow. "
+               "Run 'waydroid-manager doctor' to see why.", "dialog-warning-symbolic")
 
     def adb_prepare(self):
         """In a thread: the adb server's first start creates our key, which takes seconds."""
