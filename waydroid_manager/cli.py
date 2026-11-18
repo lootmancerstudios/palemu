@@ -505,6 +505,19 @@ def cmd_images(o):
         print("  ".join(v.ljust(w) for v, w in zip(r, widths)).rstrip())
 
 
+def cmd_wallpaper(o):
+    d = daemon()
+    if not o.clear and not o.image:
+        die("give an image, or --clear")
+    try:
+        d.set_wallpaper(o.id, None if o.clear else os.path.abspath(o.image))
+    except OSError as e:
+        die(e)
+    except DaemonError as e:
+        die(e)
+    print("Saved. Shown at the next start, until a wallpaper is picked inside Android.")
+
+
 def cmd_gsf(o):
     gid = daemon().gsf_id(o.id)
     if not gid:
@@ -726,6 +739,12 @@ def parser():
     c = sub.add_parser("images", help="Android images: list them, or fetch newer builds")
     c.add_argument("subaction", choices=("list", "update"))
     c.set_defaults(fn=cmd_images)
+
+    c = sub.add_parser("wallpaper", help="set an instance's default wallpaper (JPEG or PNG)")
+    c.add_argument("id")
+    c.add_argument("image", nargs="?")
+    c.add_argument("--clear", action="store_true", help="back to Android's own")
+    c.set_defaults(fn=cmd_wallpaper)
 
     c = sub.add_parser("gsf-id", help="print the Google Services Framework ID (for Play Store registration)")
     c.add_argument("id")

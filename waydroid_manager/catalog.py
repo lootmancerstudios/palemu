@@ -49,7 +49,8 @@ VERSIONS = {
     # 11 needs minigbm's buffer modifiers and the timestamp property before ANGLE initializes.
     "11": dict(sdk=30, ota=_OFFICIAL + ("18.1",), gb=1.1, nvidia="full13",
                nvidia_props={"service.sf.present_timestamp": "0", "ro.hardware.gralloc": "minigbm_gbm_mesa"}),
-    "13": dict(sdk=33, ota=_OFFICIAL + ("20.0",), gb=1.4, nvidia="full13"),
+    # qemu.hw.mainkeys: no navigation bar (the toolbar has Back, Home and Recents)
+    "13": dict(sdk=33, ota=_OFFICIAL + ("20.0",), gb=1.4, nvidia="full13", props={"qemu.hw.mainkeys": "1"}),
     "14": dict(sdk=34, gb=1.1, gapps="mtg14", provision=True, software="vkms", nvidia="venus", loop=True,
                zip=("https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260125/"
                     "lineage-21.0-20260125-UNOFFICIAL-waydroid_x86_64.zip",

@@ -5,6 +5,7 @@ Mirrors stock ``container_manager.do_start``/``stop`` with per-instance
 paths. Callers hold the instance lock.
 """
 import configparser
+import contextlib
 import glob
 import hashlib
 import os
@@ -490,6 +491,12 @@ def write_lxc_config(inst, net, cpus_busy=(), render=("gpu", None)):
     nodes.append("lxc.mount.entry = {} proc/cmdline none bind 0 0".format(cmdline))
     for p in HIDDEN_HOST_PATHS:
         nodes.append("lxc.mount.entry = tmpfs {} tmpfs nosuid,nodev,noexec,size=4k,mode=755,optional 0 0".format(p))
+    if os.path.exists(wallpaper_path(inst)):
+        if any((_entry(n) or [None, None])[1] == SHARE_IN_ANDROID for n in nodes):
+            log.warning("%s: no wallpaper: /%s is stock's here", inst.id, SHARE_IN_ANDROID)
+        else:
+            nodes.append("lxc.mount.entry = {} {} none bind,ro,optional 0 0".format(
+                share_dir(inst), SHARE_IN_ANDROID))
     nodes = private_nodes(inst, harden_nodes(nodes))
     _write(os.path.join(inst.lxc_dir, "config_nodes"), "\n".join(nodes) + "\n")
     _write(os.path.join(inst.lxc_dir, "config"), text + device_rules(nodes))
@@ -502,6 +509,50 @@ def _write(path, text, mode=0o644):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+# Android's root is read-only: the wallpaper's directory is bound on vendor_extra, an empty one
+# stock uses only for the host's /vendor on Halium phones (never on a PC: MAINLINE)
+SHARE_IN_ANDROID = "vendor_extra"
+WALLPAPER_IN_ANDROID = SHARE_IN_ANDROID + "/wallpaper"
+WALLPAPER_MAX = 20 << 20
+IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")      # JPEG, PNG
+
+
+def share_dir(inst):
+    return os.path.join(inst.dir, "share")
+
+
+def wallpaper_path(inst):
+    return os.path.join(share_dir(inst), "wallpaper")
+
+
+def set_wallpaper(inst, src_fd):
+    """The instance's default wallpaper from an open image (a JPEG or PNG the user passed), or
+    none with src_fd None. Kept root-owned in the instance's directory and bound read-only into
+    Android at its next start (write_lxc_config, write_props)."""
+    path = wallpaper_path(inst)
+    if src_fd is None:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
+        return
+    with os.fdopen(src_fd, "rb", closefd=False) as f:
+        data = f.read(WALLPAPER_MAX + 1)
+    if len(data) > WALLPAPER_MAX:
+        raise ValueError("the image is over {} MB".format(WALLPAPER_MAX >> 20))
+    if not data.startswith(IMAGE_MAGIC):
+        raise ValueError("the wallpaper must be a JPEG or PNG image")
+    os.makedirs(share_dir(inst), mode=0o755, exist_ok=True)
+    os.chmod(share_dir(inst), 0o755)
+    _write_bytes(path, data, 0o644)
+
+
+def _write_bytes(path, data, mode):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
 
@@ -1260,6 +1311,9 @@ def write_props(inst, session, arm, render=("gpu", None)):
         eff["properties"].update(catalog.get(key, "nvidia_props", {}))
     if node:
         eff["properties"]["gralloc.gbm.device"] = node
+    if os.path.exists(wallpaper_path(inst)):
+        # Android's default wallpaper, shown until the user picks one of their own in Android
+        eff["properties"]["ro.config.wallpaper"] = "/" + WALLPAPER_IN_ANDROID
     for k, v in inst.cfg["properties"].items():
         if inst.owner_uid != 0 and PROTECTED_PROP_RE.match(k):
             log.warning("%s: ignoring property %s (only root may set it)", inst.id, k)

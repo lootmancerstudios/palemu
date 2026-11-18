@@ -126,6 +126,12 @@ class Daemon:
         with open(path, "rb") as f:
             return str(self.call("InstallApk", iid, dbus.types.UnixFd(f), os.path.basename(path), timeout=900))
 
+    def set_wallpaper(self, iid, path):
+        """path None clears it (sent as an empty file)."""
+        import tempfile
+        with (open(path, "rb") if path else tempfile.TemporaryFile()) as f:
+            self.call("SetWallpaper", iid, dbus.types.UnixFd(f), timeout=60)
+
     def gsf_id(self, iid):
         return str(self.call("GetGsfId", iid, timeout=120))
 

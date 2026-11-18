@@ -362,3 +362,25 @@ class ReexecTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertFalse(cli.root_only(d))          # the user's own directory
         self.assertTrue(cli.root_only("/usr"))
+
+
+class WallpaperTest(unittest.TestCase):
+    def test_only_images_are_kept(self):
+        from waydroid_manager.daemon import container
+        with tempfile.TemporaryDirectory() as d:
+            inst = mock.Mock(dir=d)
+
+            def fd_of(data):
+                f = tempfile.TemporaryFile()
+                f.write(data)
+                f.seek(0)
+                self.addCleanup(f.close)
+                return f.fileno()
+            container.set_wallpaper(inst, fd_of(b"\xff\xd8\xff\xe0jpeg"))
+            path = container.wallpaper_path(inst)
+            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o644")
+            with self.assertRaises(ValueError):
+                container.set_wallpaper(inst, fd_of(b"root:x:0:0:root:/root:/bin/bash\n"))   # not an image
+            self.assertTrue(os.path.exists(path))           # the old one stays
+            container.set_wallpaper(inst, None)
+            self.assertFalse(os.path.exists(path))

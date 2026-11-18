@@ -1021,6 +1021,30 @@ class Manager(dbus.service.Object):
             return dbus.UInt64(storage.screenshot(inst, raw))
         self.run_async(inst.id, work, reply, error, lock=False, owner=self.caller(sender))
 
+    @dbus.service.method(paths.DBUS_IFACE, in_signature="sh", out_signature="",
+                         sender_keyword="sender", async_callbacks=("reply", "error"))
+    def SetWallpaper(self, iid, fd, sender, reply, error):
+        """The instance's default wallpaper from an image the caller opened (so it can only be a
+        file they can read); a non-image or empty file clears it. Takes effect at the next start."""
+        try:
+            inst = self.load(iid)
+            self.check_owner(inst, self.caller(sender))
+            raw = _regular_fd(fd, write=False)
+        except Error as e:
+            return error(e)
+
+        def work():
+            try:
+                if os.fstat(raw).st_size == 0:
+                    container.set_wallpaper(Instance.load(inst.id), None)
+                else:
+                    container.set_wallpaper(Instance.load(inst.id), raw)
+            except ValueError as e:
+                raise Error(e, "InvalidArgs")
+            finally:
+                os.close(raw)
+        self.run_async(inst.id, work, reply, error, owner=self.caller(sender))
+
     @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="s",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
     def GetGsfId(self, iid, sender, reply, error):
