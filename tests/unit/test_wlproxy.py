@@ -1523,3 +1523,85 @@ class ReconnectBackoffTest(unittest.TestCase):
         p.backoff = wp.BACKOFF_MAX
         p.connection_closed(wp.FAIL_WINDOW + 1)
         self.assertEqual(p.backoff, wp.BACKOFF_START)
+
+
+class PinchTest(unittest.TestCase):
+    TOUCH = 40
+
+    def setUp(self):
+        self.h = Harness(zoom="50")
+        self.h.setup_globals()
+        self.h.create_window()
+        self.h.req(msg(V0, P.WP_VIEWPORT_SET_DESTINATION, "ii", 1280, 720),
+                   msg(LSUB, P.WL_SUBSURFACE_SET_POSITION, "ii", 0, 0))
+        self.h.req(msg(S, P.WL_SURFACE_COMMIT))
+        self.h.server_out()
+        self.clock = [100.0]
+        p = mock.patch.object(wp.time, "monotonic", lambda: self.clock[0])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def own_touch(self):
+        h = self.h
+        out = h.ev(msg(SEAT, 0, "u", 3))                       # pointer + keyboard, no touch
+        self.assertEqual(args(out[0][2], "u"), [3 | P.WL_SEAT_CAPABILITY_TOUCH])
+        self.assertEqual(h.req(msg(SEAT, P.WL_SEAT_GET_TOUCH, "n", self.TOUCH)), [])   # never upstream
+
+    def run_until_idle(self):
+        out = []
+        for _ in range(100):
+            self.clock[0] += 0.02
+            self.h.s.tick()
+            out += parse(bytes(self.h.s2c.out))
+            self.h.s2c.out.clear()
+            if self.h.s.pinch is None:
+                break
+        return out
+
+    def test_ctrl_wheel_pinches_with_two_fingers(self):
+        h = self.h
+        self.own_touch()
+        h.ev(msg(PTR, P.WL_POINTER_EV_ENTER, "uoff", 5, S, fixed(640.0), fixed(360.0)),
+             msg(PTR, P.WL_POINTER_EV_FRAME))
+        h.ev(msg(KBD, 4, "uuuuu", 6, wp.MOD_CONTROL, 0, 0, 0))
+        out = h.ev(msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 0, 0, fixed(-15.0)),
+                   msg(PTR, P.WL_POINTER_EV_FRAME))
+        self.assertNotIn(PTR, [o for o, op, p in out])                       # the wheel never reaches Android
+        downs = [args(p, "uuoiff") for o, op, p in out if o == self.TOUCH and op == P.WL_TOUCH_EV_DOWN]
+        self.assertEqual([d[3] for d in downs], list(wp.PINCH_IDS))
+        self.assertTrue(all(d[2] == S for d in downs))
+        start = abs(P.fixed_to_float(downs[1][4]) - P.fixed_to_float(downs[0][4]))
+        rest = self.run_until_idle()
+        moves = [args(p, "uiff") for o, op, p in rest if op == P.WL_TOUCH_EV_MOTION]
+        self.assertGreater(len(moves), 4)                                   # spread over frames
+        last = {m[1]: P.fixed_to_float(m[2]) for m in moves}
+        self.assertGreater(abs(last[9] - last[8]), start)                   # wheel up spreads: zoom in
+        ups = [args(p, "uui")[2] for o, op, p in rest if op == P.WL_TOUCH_EV_UP]
+        self.assertEqual(sorted(ups), list(wp.PINCH_IDS))
+
+    def test_plain_wheel_scrolls_android_by_default(self):
+        h = self.h
+        self.own_touch()
+        h.ev(msg(PTR, P.WL_POINTER_EV_ENTER, "uoff", 5, S, fixed(640.0), fixed(360.0)))
+        out = h.ev(msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 0, 0, fixed(15.0)))
+        self.assertEqual([o for o, op, p in out], [PTR])
+        self.assertIsNone(h.s.pinch)
+
+    def test_toolbar_zoom_out_closes_fingers(self):
+        h = self.h
+        self.own_touch()
+        h.s.do_action("zoom_out")
+        out = parse(bytes(h.s2c.out))
+        h.s2c.out.clear()
+        downs = [args(p, "uuoiff") for o, op, p in out if op == P.WL_TOUCH_EV_DOWN]
+        start = P.fixed_to_float(downs[1][4]) - P.fixed_to_float(downs[0][4])
+        rest = self.run_until_idle()
+        last = {m[1]: P.fixed_to_float(m[2]) for m in (args(p, "uiff") for o, op, p in rest
+                                                        if op == P.WL_TOUCH_EV_MOTION)}
+        self.assertLess(last[9] - last[8], start)
+
+    def test_no_touch_offered_when_off(self):
+        h = self.h
+        h.s.cfg.wheel_zoom = "off"
+        out = h.ev(msg(SEAT, 0, "u", 3))
+        self.assertEqual(args(out[0][2], "u"), [3])

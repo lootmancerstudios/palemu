@@ -17,6 +17,7 @@ from ..session import desktop  # noqa: E402
 TABLET = [(960, 540, 160), (1280, 720, 240), (1600, 900, 240), (1920, 1080, 280), (2560, 1440, 360)]
 PHONE = [(540, 960, 240), (720, 1280, 320), (900, 1600, 320), (1080, 1920, 440), (1440, 2560, 560)]
 ACTIONS = [("stop", "Stop the instance"), ("freeze", "Freeze (pause)"), ("none", "Keep running")]
+WHEEL_ZOOM = [("ctrl", "Ctrl + wheel"), ("wheel", "Wheel alone"), ("off", "Off")]
 IDLE = [("freeze", "Freeze (pause)"), ("none", "Keep running"), ("stop", "Stop the instance")]
 ARM = [("houdini", "Houdini"), ("libndk", "libndk"), ("none", "Off")]
 ANDROID = [(k, catalog.label(k)) for k in catalog.VERSIONS]
@@ -204,6 +205,9 @@ class InstanceDialog(_Dialog):
         self.close_row = _combo("When the window is closed", ACTIONS)
         _select(self.close_row, ACTIONS, self.info.get("close_action", "stop"))
         g.add(self.close_row)
+        self.wheel_row = _combo("Pinch zoom with the mouse wheel", WHEEL_ZOOM)
+        _select(self.wheel_row, WHEEL_ZOOM, self.info.get("wheel_zoom", "ctrl"))
+        g.add(self.wheel_row)
         self.idle_row = _combo("When Android goes idle", IDLE)
         _select(self.idle_row, IDLE, self.info.get("idle_action", "freeze"))
         g.add(self.idle_row)
@@ -390,6 +394,7 @@ class InstanceDialog(_Dialog):
         v["cpus"] = self.cpu_opts[self.cpu_row.get_selected()][0]
         v["memory"] = self.mem_opts[self.mem_row.get_selected()][0]
         v["close_action"] = ACTIONS[self.close_row.get_selected()][0]
+        v["wheel_zoom"] = WHEEL_ZOOM[self.wheel_row.get_selected()][0]
         v["idle_action"] = IDLE[self.idle_row.get_selected()][0]
         v["system_writable"] = "true" if self.writable_row.get_active() else "false"
         v["root"] = "true" if self.root_row.get_active() else "false"

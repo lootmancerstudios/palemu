@@ -64,6 +64,14 @@ RECV_SIZE = 65536
 HIGH_WATER = 4 * 1024 * 1024
 FULL_UI_APP_ID = "Waydroid"
 OWN_DMABUF_NAME = 0xfff00000  # registry name of the zwp_linux_dmabuf_v1 we serve ourselves (Session.own_dmabuf)
+# Pinch zoom (Session.pinch_by): two fingers of our own on the HWC's wl_touch. The HWC indexes its
+# touch arrays by id, so they take small ids a touchscreen's first fingers leave free
+PINCH_IDS = (8, 9)
+PINCH_STEP_S = 0.016        # a motion per frame: games read touches once per frame
+PINCH_IDLE_S = 0.2          # fingers lift once the wheel has been still this long
+WHEEL_PINCH_PER_UNIT = 0.0093   # one wheel notch (15 units) pinches by about 15%
+MOD_CONTROL = 4             # xkb's Control in wl_keyboard.modifiers
+POINTER_AXIS_EVENTS = (4, 6, 7, 8, 9, 10)   # axis, axis_source, _stop, _discrete, _value120, _relative_direction
 MY_ID_BASE = 0xfe000000      # proxy-created objects in client space (mapped to real ids by Translator)
 FULL_DAMAGE = 0x7fffffff
 GRIP_KINDS = ("grip_left", "grip_bottom")   # our resize strips inside the picture's edges
@@ -663,6 +671,12 @@ class Session:
         self.ptr_group_dropped = False
         self.enter_serial = 0
         self.touches = {}        # touch id -> "mine" | surface id
+        self.mods = 0            # the keyboard's depressed and latched modifiers
+        self.ptr_android = None  # (surface, x, y): the pointer over Android, in the HWC's coordinates
+        self.fake_touch = False  # the compositor has no touch: the HWC gets a wl_touch of ours
+        self.own_touch = None    # that wl_touch
+        self.pinch = None        # the pinch in progress (pinch_by)
+        self.gesture_due = None  # (monotonic time,) of its next step
         self.touch_group = [False, False]   # forwarded, dropped
         self.hover = {}          # our surface kind -> hovered action
         self.pressed = None      # (surface kind, action)
@@ -988,7 +1002,21 @@ class Session:
                         P.WL_SEAT_GET_TOUCH: "wl_touch"}[op]
                 self.objs[new] = kind
                 setattr(self, kind[3:], new)
+                if op == P.WL_SEAT_GET_TOUCH and self.fake_touch:
+                    # the compositor has no touch to give: this one is ours, it never goes upstream
+                    self.own_touch = new
+                    if self.tr:
+                        self.tr.iface[new] = "wl_touch"
+                    return []
             return None
+        if obj == self.own_touch and obj is not None:
+            if op == 0:                                     # release
+                self.own_touch = self.touch = self.pinch = None
+                self.objs.pop(obj, None)
+                if self.tr:
+                    self.tr.iface.pop(obj, None)
+                self.to_client(msg(1, P.WL_DISPLAY_EV_DELETE_ID, "u", obj))
+            return []
         if iface == "wp_fractional_scale_manager_v1" and op == P.WP_FRACTIONAL_SCALE_MANAGER_GET:
             self.objs[r.n()] = "wp_fractional_scale_v1"
             return None
@@ -1402,6 +1430,13 @@ class Session:
             return None
         if iface == "xdg_toplevel":
             return self._toplevel_event(obj, op, r)
+        if iface == "wl_seat" and op == 0:                  # capabilities
+            caps = r.u()
+            if self.cfg.wheel_zoom != "off" and not caps & P.WL_SEAT_CAPABILITY_TOUCH:
+                # pinching needs a touchscreen in Android: offer the HWC one (Session.pinch_by)
+                self.fake_touch = True
+                return [msg(obj, op, "u", caps | P.WL_SEAT_CAPABILITY_TOUCH)]
+            return None
         if iface == "wl_pointer":
             return self._pointer_event(obj, op, r, payload)
         if iface == "wl_touch":
@@ -1454,6 +1489,8 @@ class Session:
             return []                                     # no enter was forwarded
         elif op == 4:                                     # modifiers
             self.last_serial = r.u()
+            depressed, latched = r.u(), r.u()
+            self.mods = depressed | latched
         elif op == P.WL_KEYBOARD_EV_KEY:
             serial, _t, key, state = r.u(), r.u(), r.u(), r.u()
             self.last_serial = serial
@@ -1569,6 +1606,7 @@ class Session:
             if self.in_tree(sid):
                 self.ptr_focus = ("tree", sid)
                 ux, uy = self.unscale_point(sid, x, y, pointer=True)
+                self.ptr_android = (sid, P.fixed_to_float(ux), P.fixed_to_float(uy))
                 return [msg(pid, op, "uoff", serial, sid, ux, uy)]
             self.ptr_focus = ("other", sid)
             return None
@@ -1605,6 +1643,14 @@ class Session:
                     self._scroll_toolbar(focus[1], P.fixed_to_float(r.f()))
             self.ptr_group_dropped = True
             return []
+        if op in POINTER_AXIS_EVENTS and focus and focus[0] == "tree" and self.wheel_pinches():
+            if op == P.WL_POINTER_EV_AXIS:
+                r.u()
+                if r.u() == 0:                                # vertical: down zooms out, as on a map
+                    self.pinch_by(math.exp(-P.fixed_to_float(r.f()) * WHEEL_PINCH_PER_UNIT),
+                                  at=self.ptr_android)
+            self.ptr_group_dropped = True
+            return []
         self.ptr_group_forwarded = True
         if op == P.WL_POINTER_EV_BUTTON:
             self.last_serial = r.u()
@@ -1612,8 +1658,91 @@ class Session:
         if op == P.WL_POINTER_EV_MOTION and focus and focus[0] == "tree":
             t, x, y = r.u(), r.f(), r.f()
             ux, uy = self.unscale_point(focus[1], x, y, pointer=True)
+            self.ptr_android = (focus[1], P.fixed_to_float(ux), P.fixed_to_float(uy))
             return [msg(pid, op, "uff", t, ux, uy)]
         return None
+
+    # -- pinch zoom ---------------------------------------------------------------------------
+    # Games zoom on a two-finger pinch and ignore the mouse wheel. The wheel (with Ctrl, or alone:
+    # Config.wheel_zoom) and the toolbar's zoom buttons pinch for the user, with two fingers of our
+    # own spread or closed a little each frame, so the game sees a pinch and not a jump.
+
+    def wheel_pinches(self):
+        mode = self.cfg.wheel_zoom
+        return mode == "wheel" or (mode == "ctrl" and bool(self.mods & MOD_CONTROL))
+
+    def natural_size(self):
+        """Android's display in the HWC's touch coordinates (its natural orientation)."""
+        w, h = self.res
+        return (h, w) if self.turn & 1 else (w, h)
+
+    def pinch_by(self, factor, at=None):
+        """Pinch Android's display by factor (> 1 spreads the fingers: zoom in) around at
+        ((surface, x, y) in the HWC's coordinates; the display's centre if None)."""
+        touch = self.touch or self.own_touch
+        if not touch or not self.window or not self.res or factor == 1:
+            return
+        nw, nh = self.natural_size()
+        span = min(nw, nh)
+        lo, hi = span * 0.05, span * 0.42
+        g = self.pinch
+        if g and ((factor > 1 and g["target"] >= hi - 0.5) or (factor < 1 and g["target"] <= lo + 0.5)):
+            self._pinch_lift()                  # the fingers ran out of room: lift, grip again
+            g = None
+        if g is None:
+            sid, cx, cy = at or (self.window.surface, nw / 2, nh / 2)
+            d = span * (0.12 if factor > 1 else 0.36)     # zooming out needs room to close
+            g = self.pinch = {"touch": touch, "sid": sid, "cx": cx, "cy": cy, "d": d, "target": d,
+                              "size": (nw, nh)}
+            serial, t = self.last_serial, self._now_ms()
+            for i, (x, y) in zip(PINCH_IDS, self._fingers(g)):
+                self.to_client(msg(touch, P.WL_TOUCH_EV_DOWN, "uuoiff", serial, t, sid, i,
+                                   P.float_to_fixed(x), P.float_to_fixed(y)))
+            self.to_client(msg(touch, P.WL_TOUCH_EV_FRAME))
+        g["target"] = min(hi, max(lo, g["target"] * factor))
+        g["last"] = time.monotonic()
+        if not self.gesture_due:
+            self.gesture_due = (g["last"] + PINCH_STEP_S,)
+
+    @staticmethod
+    def _now_ms():
+        return int(time.monotonic() * 1000) & 0xffffffff
+
+    @staticmethod
+    def _fingers(g):
+        nw, nh = g["size"]
+        y = min(max(g["cy"], 0.0), nh - 1.0)
+        return [(min(max(g["cx"] + s * g["d"], 0.0), nw - 1.0), y) for s in (-1, 1)]
+
+    def _pinch_step(self, now):
+        g = self.pinch
+        if g is None:
+            return False
+        diff = g["target"] - g["d"]
+        if abs(diff) > 0.5:
+            step = diff * 0.35
+            if abs(step) < 2:
+                step = math.copysign(min(2.0, abs(diff)), diff)
+            g["d"] += step
+            t = self._now_ms()
+            for i, (x, y) in zip(PINCH_IDS, self._fingers(g)):
+                self.to_client(msg(g["touch"], P.WL_TOUCH_EV_MOTION, "uiff", t, i,
+                                   P.float_to_fixed(x), P.float_to_fixed(y)))
+            self.to_client(msg(g["touch"], P.WL_TOUCH_EV_FRAME))
+        elif now - g["last"] >= PINCH_IDLE_S:
+            self._pinch_lift()
+            return True
+        self.gesture_due = (now + PINCH_STEP_S,)
+        return True
+
+    def _pinch_lift(self):
+        g, self.pinch, self.gesture_due = self.pinch, None, None
+        if g is None:
+            return
+        t = self._now_ms()
+        for i in PINCH_IDS:
+            self.to_client(msg(g["touch"], P.WL_TOUCH_EV_UP, "uui", self.last_serial, t, i))
+        self.to_client(msg(g["touch"], P.WL_TOUCH_EV_FRAME))
 
     def _touch_event(self, tid, op, r, payload):
         if op == P.WL_TOUCH_EV_DOWN:
@@ -2225,6 +2354,9 @@ class Session:
         if self.tip_due and now >= self.tip_due[0]:
             action, self.tip_due = self.tip_due[1], None
             queued = self._show_tip(action) or queued
+        if self.gesture_due and now >= self.gesture_due[0]:
+            self.gesture_due = None
+            queued = self._pinch_step(now) or queued
         return queued
 
     def _show_tip(self, action):
@@ -2429,6 +2561,8 @@ class Session:
             self.emit("action " + action)
         elif action == "fullscreen":
             self.toggle_fullscreen()
+        elif action in ("zoom_in", "zoom_out"):
+            self.pinch_by(1.3 if action == "zoom_in" else 1 / 1.3)
         elif action == "minimize" and w:
             self.to_server(msg(w.toplevel, P.XDG_TOPLEVEL_SET_MINIMIZED))
         elif action == "close":
@@ -2617,6 +2751,7 @@ class Config:
         self.nested = False
         self.x11_fullscreen = False   # nested: that window is fullscreen (stdin, from the session)
         self.clipboard = "focus"      # the instance's clipboard setting (instance.CLIPBOARD)
+        self.wheel_zoom = "ctrl"      # what makes the wheel pinch in Android (instance.WHEEL_ZOOM)
 
 
 class Proxy:
@@ -2766,7 +2901,8 @@ class Proxy:
             self.bind()
         self.emit("ready")
         while True:
-            due = [d[0] for c in self.conns for d in (c.session.tip_due, c.session.follow_due) if d]
+            due = [d[0] for c in self.conns
+                   for d in (c.session.tip_due, c.session.follow_due, c.session.gesture_due) if d]
             for key, mask in self.sel.select(max(0.0, min(due) - time.monotonic()) if due else None):
                 if key.data is None:
                     self.accept()
@@ -2797,12 +2933,14 @@ def main(argv=None):
     p.add_argument("--cpu-buffers", help='"shared" or a render node (Config)')
     p.add_argument("--logical-pointer", action="store_true", help="Android 11: pointer positions stay turned")
     p.add_argument("--clipboard", default="focus", choices=("focus", "always", "off"))
+    p.add_argument("--wheel-zoom", default="ctrl", choices=("ctrl", "wheel", "off"))
     p.add_argument("--nested", action="store_true", help="upstream is the session's Weston on X11 (Config.nested)")
     o = p.parse_args(argv)
     cfg = Config(o.id, o.name, o.width, o.height, o.zoom, True, o.theme, o.close_action, o.cpu_buffers)
     cfg.logical_pointer = o.logical_pointer
     cfg.nested = o.nested
     cfg.clipboard = o.clipboard
+    cfg.wheel_zoom = o.wheel_zoom
     global LOG_PATH
     cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
     os.makedirs(os.path.join(cache, "waydroid-manager"), exist_ok=True)
