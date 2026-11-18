@@ -2584,8 +2584,8 @@ class Session:
         elif action == "fullscreen":
             self.toggle_fullscreen()
         elif action == "rotate":
-            # Android turns, then its rotation comes back on stdin and the window follows (rotated)
-            self.emit("action rotate {}".format(0 if self.cfg.rotation & 1 else 1))
+            # the session swaps the device's width and height and restarts Android (Session.rotate)
+            self.emit("action rotate")
         elif action in ("zoom_in", "zoom_out"):
             self.pinch_by(1.3 if action == "zoom_in" else 1 / 1.3)
         elif action == "minimize" and w:
@@ -2816,6 +2816,16 @@ class Proxy:
         *lines, self.rot_buf = (self.rot_buf + data).split(b"\n")
         changed = False
         for line in (l.strip() for l in lines):
+            if line.startswith(b"size "):
+                # the device's new size (portrait/landscape): the HWC's next connection, once
+                # Android has restarted, gets a window of it
+                try:
+                    w, h = (int(v) for v in line.split()[1:3])
+                except ValueError:
+                    continue
+                if 0 < w <= 16384 and 0 < h <= 16384:
+                    self.cfg.width, self.cfg.height = w, h
+                continue
             if line in (b"0", b"1", b"2", b"3") and int(line) != self.cfg.rotation:
                 self.cfg.rotation, changed = int(line), True
             elif line in (b"fullscreen 0", b"fullscreen 1") and (line[-1:] == b"1") != self.cfg.x11_fullscreen:

@@ -78,7 +78,6 @@ def color_scheme():
 
 # Android is normally up in 10-20 s; a first boot that compiles apps takes a few minutes at most
 BOOT_TIMEOUT = 180
-SETTINGS_SYSTEM = 1     # Android's Settings.System, in the platform service's settingsPut*
 BOOT_RESTARTS = 1
 
 
@@ -298,8 +297,8 @@ class Session:
             open_settings(self.iid)
         elif ev == "action restart":
             open_settings(self.iid, restart=True)
-        elif ev in ("action rotate 0", "action rotate 1"):
-            threading.Thread(target=self.rotate, args=(int(ev[-1]),), daemon=True, name="rotate").start()
+        elif ev == "action rotate":
+            self.rotate()
         elif ev.startswith("install "):           # an APK dropped on the window
             self.install_apk(ev[len("install "):])
         elif ev == "fullscreen":
@@ -727,17 +726,30 @@ class Session:
                "No usable GPU was found, so Android draws on the CPU and games will be slow. "
                "Run 'waydroid-manager doctor' to see why.", "dialog-warning-symbolic")
 
-    def rotate(self, rotation):
-        """Turn Android's display: 0 portrait, 1 landscape. Apps that fix their orientation (most
-        games) keep theirs; the rest turn with it."""
-        from ..client import platform_service
+    def rotate(self):
+        """Turn the device between portrait and landscape, as an emulator's rotate button does:
+        swap its width and height, then restart Android in place (the window stays; the proxy
+        learns the new size first). Android lays everything out for the new shape; asking it to
+        rotate instead leaves the launcher and most games, which fix their orientation, as they were."""
+        inst = Instance.load(self.iid)
         try:
-            p = platform_service(self.iid, timeout=10)
-            # the platform service's tables: 0 Secure, 1 System, 2 Global
-            p.settingsPutString(SETTINGS_SYSTEM, "accelerometer_rotation", "0")
-            p.settingsPutString(SETTINGS_SYSTEM, "user_rotation", str(rotation))
-        except Exception as e:  # noqa: BLE001
-            log.warning("rotate: %s", e)
+            w, h = int(inst.get("width")), int(inst.get("height"))
+        except (TypeError, ValueError):
+            w = h = 0
+        if not w or not h:
+            notify("{} follows your monitor's shape".format(inst.name),
+                   "Set a width and height in its settings to turn it.", "dialog-information-symbolic")
+            return
+        log.info("turning #%s to %dx%d", self.iid, h, w)
+
+        def saved(*_):
+            try:
+                os.write(self.rotation_w, "size {} {}\n".format(h, w).encode())
+            except OSError as e:
+                log.warning("rotate: %s", e)
+            self._async("Restart", self.iid, timeout=300)
+        self._async("SetConfig", self.iid, dbus.Dictionary({"width": str(h), "height": str(w)}, signature="ss"),
+                    ok=saved)
 
     def adb_prepare(self):
         """In a thread: the adb server's first start creates our key, which takes seconds."""

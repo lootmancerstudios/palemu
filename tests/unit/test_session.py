@@ -217,12 +217,26 @@ class BootWatchTest(unittest.TestCase):
 
 
 class RotateTest(unittest.TestCase):
-    def test_rotation_goes_to_the_system_table(self):
+    def test_rotate_swaps_the_size_and_restarts(self):
+        import os
         from unittest import mock
         s = main.Session.__new__(main.Session)
         s.iid = "1"
-        p = mock.Mock()
-        with mock.patch("waydroid_manager.client.platform_service", return_value=p):
-            s.rotate(1)
-        self.assertEqual([c.args for c in p.settingsPutString.call_args_list],
-                         [(1, "accelerometer_rotation", "0"), (1, "user_rotation", "1")])
+        r, s.rotation_w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, s.rotation_w)
+        calls = []
+
+        def fake_async(method, *args, ok=None, timeout=120):
+            calls.append((method, args))
+            if ok:
+                ok()
+        s._async = fake_async
+        inst = mock.Mock(name="LZ")
+        inst.get.side_effect = {"width": "720", "height": "1600"}.get
+        with mock.patch.object(main.Instance, "load", return_value=inst):
+            s.rotate()
+        self.assertEqual(calls[0][0], "SetConfig")
+        self.assertEqual(dict(calls[0][1][1]), {"width": "1600", "height": "720"})
+        self.assertEqual(calls[1], ("Restart", ("1",)))
+        self.assertEqual(os.read(r, 100), b"size 1600 720\n")

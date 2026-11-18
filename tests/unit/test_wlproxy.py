@@ -1632,16 +1632,23 @@ class PingTest(unittest.TestCase):
 
 
 class RotateButtonTest(unittest.TestCase):
-    def test_rotate_asks_for_the_other_orientation(self):
+    def test_rotate_asks_the_session(self):
         h = Harness()
         h.s.do_action("rotate")
-        self.assertEqual(h.events[-1], "action rotate 1")       # portrait -> landscape
-        h.s.cfg.rotation = 1
-        h.s.do_action("rotate")
-        self.assertEqual(h.events[-1], "action rotate 0")
-        h.s.cfg.rotation = 3                                    # turned the other way: back to portrait
-        h.s.do_action("rotate")
-        self.assertEqual(h.events[-1], "action rotate 0")
+        self.assertEqual(h.events[-1], "action rotate")
+
+    def test_new_size_reaches_the_next_connection(self):
+        cfg = wp.Config("3", "Game", 720, 1600)
+        proxy = wp.Proxy("/nonexistent", "/nonexistent", cfg)
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        proxy.watch_rotation(r)
+        os.write(w, b"size 1600 720\nsize nonsense\n")
+        os.close(w)
+        proxy.on_event(None, None)
+        self.assertEqual((cfg.width, cfg.height), (1600, 720))
+        self.assertEqual(wp.Session(cfg, lambda e: None).res, (1600, 720))
+
 
 
 class DesktopCursorTest(unittest.TestCase):
