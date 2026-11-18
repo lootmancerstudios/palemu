@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import sys
 
 from .. import paths
@@ -159,11 +160,7 @@ def write_app_entry(iid, inst_name, app, icons_dir):
         remove_app_entry(iid, pkg)
         return
     p = os.path.join(paths.user_applications_dir(), "waydroid-manager.{}.{}.desktop".format(iid, pkg))
-    icon = os.path.join(icons_dir, pkg + ".png")
-    try:
-        icon_at = os.path.getmtime(icon)
-    except OSError:
-        icon, icon_at = "waydroid", 0
+    icon, icon_at = own_icon(iid, pkg, icons_dir)
     text = "\n".join([
         "[Desktop Entry]",
         "Type=Application",
@@ -178,11 +175,58 @@ def write_app_entry(iid, inst_name, app, icons_dir):
     _write_entry(p, text, icon_at)
 
 
+ICON_MAX = 1 << 20
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def icons_dir(iid):
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "waydroid-manager", "icons", str(iid))
+
+
+def own_icon(iid, pkg, android_icons):
+    """(path, mtime) of the app's icon, copied out of Android's data into ours; ("waydroid", 0)
+    without one. Android writes its icons directory: an entry pointing in there would have the
+    desktop open whatever Android puts under that name, such as a FIFO that hangs its icon loader
+    or a link to one of the user's files. Only a small regular PNG is copied, never followed."""
+    src = os.path.join(android_icons, pkg + ".png")
+    dst = os.path.join(icons_dir(iid), pkg + ".png")
+    try:
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return "waydroid", 0
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > ICON_MAX:
+            return "waydroid", 0
+        try:
+            if os.stat(dst).st_mtime == st.st_mtime:
+                return dst, st.st_mtime          # copied already
+        except OSError:
+            pass
+        with os.fdopen(os.dup(fd), "rb") as f:
+            data = f.read(ICON_MAX + 1)
+        if len(data) > ICON_MAX or not data.startswith(PNG_MAGIC):
+            return "waydroid", 0
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = dst + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.utime(tmp, (st.st_mtime, st.st_mtime))
+        os.replace(tmp, dst)
+        return dst, st.st_mtime
+    except OSError:
+        return "waydroid", 0
+    finally:
+        os.close(fd)
+
+
 def remove_app_entry(iid, pkg):
     if not valid_package(pkg):
         return
     p = os.path.join(paths.user_applications_dir(), "waydroid-manager.{}.{}.desktop".format(iid, pkg))
-    try:
-        os.unlink(p)
-    except FileNotFoundError:
-        pass
+    for f in (p, os.path.join(icons_dir(iid), pkg + ".png")):
+        try:
+            os.unlink(f)
+        except FileNotFoundError:
+            pass

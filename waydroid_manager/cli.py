@@ -398,10 +398,31 @@ def cmd_adb(o):
     subprocess.run(["adb", sub, ip + ":5555"])
 
 
+def root_only(path):
+    """Is path, and every directory above it, writable by root alone?"""
+    path = os.path.realpath(path)
+    while True:
+        st = os.stat(path)
+        if st.st_uid != 0 or st.st_mode & 0o022 and not (os.path.isdir(path) and st.st_mode & stat.S_ISVTX):
+            return False
+        parent = os.path.dirname(path)
+        if parent == path:
+            return True
+        path = parent
+
+
 def reexec_as_root():
-    if os.geteuid() != 0:
-        os.execvp("sudo", ["sudo", "env", "PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=" + os.path.dirname(paths.PKG_DIR),
-                           sys.executable, "-m", "waydroid_manager"] + sys.argv[1:])
+    """Run this command again as root. Only from an installed copy: code or a Python the user
+    can change would run as root next time anyone typed their password."""
+    if os.geteuid() == 0:
+        return
+    code = os.path.dirname(paths.PKG_DIR)
+    python = sys.executable if root_only(sys.executable) else "/usr/bin/python3"
+    if not root_only(code) or not root_only(python):
+        die("this needs root, and runs only from an installed waydroid-manager ({} can be changed "
+            "without root)".format(code))
+    os.execvp("sudo", ["sudo", "env", "PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=" + code,
+                       python, "-m", "waydroid_manager"] + sys.argv[1:])
 
 
 def cmd_shell(o, logcat=False):

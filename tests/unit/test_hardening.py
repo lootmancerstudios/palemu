@@ -312,3 +312,53 @@ class CopyIntoGuardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeviceNodeTest(unittest.TestCase):
+    def test_risky_nodes_dropped_and_debugfs_narrowed(self):
+        from waydroid_manager.daemon import container
+        nodes = ["lxc.mount.entry = /dev/video0 dev/video0 none bind,create=file,optional 0 0",
+                 "lxc.mount.entry = /dev/fb0 dev/fb0 none bind,create=file,optional 0 0",
+                 "lxc.mount.entry = /dev/uhid dev/uhid none bind,create=file,optional 0 0",
+                 "lxc.mount.entry = /sys/kernel/debug sys/kernel/debug none rbind,create=dir,optional 0 0",
+                 "lxc.mount.entry = /dev/null dev/null none bind,create=file,optional 0 0"]
+        out = container.harden_nodes(nodes)
+        text = "\n".join(out)
+        for gone in ("/dev/video0", "/dev/fb0", "/dev/uhid", "/sys/kernel/debug sys"):
+            self.assertNotIn(gone, text)
+        self.assertIn("/sys/kernel/debug/sync sys/kernel/debug/sync", text)
+        self.assertIn("/dev/null dev/null", text)
+
+    def test_device_cgroup_denies_all_but_what_is_given(self):
+        from waydroid_manager.daemon import container
+        rules = container.device_rules(["lxc.mount.entry = /dev/null dev/null none bind 0 0",
+                                        "lxc.mount.entry = tmpfs dev tmpfs nosuid 0 0"])
+        lines = rules.splitlines()
+        self.assertEqual(lines[0], "lxc.cgroup2.devices.deny = a")
+        self.assertNotIn("lxc.cgroup2.devices.allow = a", rules)
+        self.assertIn("lxc.cgroup2.devices.allow = c 1:3 rwm", lines)
+        self.assertFalse(any(" b 8:" in l or " c 10:223" in l or " c 10:239" in l for l in lines))  # disks, uinput, uhid
+
+    def test_private_nodes_leave_the_hosts_alone(self):
+        from waydroid_manager.daemon import container
+        with tempfile.TemporaryDirectory() as d:
+            inst = mock.Mock(id="1", lxc_dir=d)
+            fake = os.stat("/dev/null")
+            with mock.patch.object(container, "_char_dev", return_value=fake), \
+                    mock.patch.object(container.os, "mknod") as mknod, \
+                    mock.patch.object(container.os, "chmod") as chmod:
+                out = container.private_nodes(inst, ["lxc.mount.entry = /dev/dri/renderD128 dev/dri/renderD128 none bind 0 0",
+                                                     "lxc.mount.entry = /dev/null dev/null none bind 0 0"])
+            own = os.path.join(d, "dev", "dri_renderD128")
+            self.assertEqual(out[0], "lxc.mount.entry = {} dev/dri/renderD128 none bind 0 0".format(own))
+            self.assertEqual(out[1], "lxc.mount.entry = /dev/null dev/null none bind 0 0")
+            mknod.assert_called_once()
+            self.assertEqual([c.args[0] for c in chmod.call_args_list], [own])   # never the host's node
+
+
+class ReexecTest(unittest.TestCase):
+    def test_root_only_paths(self):
+        from waydroid_manager import cli
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(cli.root_only(d))          # the user's own directory
+        self.assertTrue(cli.root_only("/usr"))

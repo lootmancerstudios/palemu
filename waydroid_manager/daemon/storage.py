@@ -195,6 +195,9 @@ def install_apk(inst, fd, filename):
     return out
 
 
+XAPK_MAX = 8 << 30      # the APKs of one XAPK unpacked (its OBBs aren't installed)
+
+
 def _install_xapk(inst, src):
     """An XAPK is a zip of the app's APKs (base and splits): each is streamed from it into
     one pm install session. OBB files some XAPKs carry are not copied."""
@@ -207,6 +210,8 @@ def _install_xapk(inst, src):
         apks = [i for i in z.infolist() if "/" not in i.filename and i.filename.lower().endswith(".apk")]
         if not apks:
             raise RuntimeError("install failed: no APKs in this XAPK")
+        if sum(i.file_size for i in apks) > XAPK_MAX:      # sizes the zip claims: a bomb's are huge
+            raise RuntimeError("install failed: this XAPK's APKs are over {} GB".format(XAPK_MAX >> 30))
         out = _pm(inst, ["install-create", "-r", "-S", str(sum(i.file_size for i in apks))])
         session = out[out.find("[") + 1:out.find("]")]
         if not session.isdigit():

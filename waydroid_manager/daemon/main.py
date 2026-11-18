@@ -270,14 +270,21 @@ class Manager(dbus.service.Object):
                     pass
         return d
 
-    def run_async(self, iid, fn, reply, error, lock=True):
+    def run_async(self, iid, fn, reply, error, lock=True, owner=None):
+        """owner: the caller's uid, checked again once the lock is ours. The work may wait for the
+        lock behind a Delete, and a new instance of another user may take the freed number."""
+        def guarded():
+            if owner is not None:
+                self.check_owner(self.load(iid), owner)
+            return fn()
+
         def work():
             try:
                 if lock:
                     with self.locks[iid]:
-                        res = fn()
+                        res = guarded()
                 else:
-                    res = fn()
+                    res = guarded()
                 GLib.idle_add(lambda: (reply() if res is None else reply(res), False)[1])
             except Exception as e:  # noqa: BLE001
                 if not isinstance(e, Error):
@@ -769,7 +776,7 @@ class Manager(dbus.service.Object):
                 raise Error("#0 is your stock Waydroid; it can't be deleted", "InvalidArgs")
         except Error as e:
             return error(e)
-        self.run_async(inst.id, lambda: self._delete(inst.id), reply, error)
+        self.run_async(inst.id, lambda: self._delete(inst.id), reply, error, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="sa{ss}", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -827,7 +834,7 @@ class Manager(dbus.service.Object):
         def done():
             self.ConfigChanged(inst.id)
             reply()
-        self.run_async(inst.id, work, done, error, lock=False)
+        self.run_async(inst.id, work, done, error, lock=False, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="sa{ss}", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -848,7 +855,8 @@ class Manager(dbus.service.Object):
             return error(e)
         except (ValueError, dbus.DBusException) as e:
             return error(Error(e))
-        self.run_async(inst.id, lambda: self._start(inst.id, uid, session, str(sender)), reply, error)
+        self.run_async(inst.id, lambda: self._start(inst.id, uid, session, str(sender)), reply, error,
+                       owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -858,7 +866,7 @@ class Manager(dbus.service.Object):
             self.check_owner(inst, self.caller(sender))
         except Error as e:
             return error(e)
-        self.run_async(inst.id, lambda: self._stop(inst.id), reply, error)
+        self.run_async(inst.id, lambda: self._stop(inst.id), reply, error, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -872,7 +880,7 @@ class Manager(dbus.service.Object):
         except Error as e:
             return error(e)
         log.info("%s: restart requested", inst.id)
-        self.run_async(inst.id, lambda: self._restart(inst.id), reply, error)
+        self.run_async(inst.id, lambda: self._restart(inst.id), reply, error, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="ss", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -906,7 +914,7 @@ class Manager(dbus.service.Object):
                     f.write(("" if not old or old.endswith("\n") else "\n") + key + "\n")
                 os.fchown(fd, AID_SYSTEM, AID_SHELL)
                 os.fchmod(fd, 0o640)
-        self.run_async(inst.id, work, reply, error, lock=False)
+        self.run_async(inst.id, work, reply, error, lock=False, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -916,7 +924,7 @@ class Manager(dbus.service.Object):
             self.check_owner(inst, self.caller(sender))
         except Error as e:
             return error(e)
-        self.run_async(inst.id, lambda: self._freeze(inst.id), reply, error)
+        self.run_async(inst.id, lambda: self._freeze(inst.id), reply, error, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -926,7 +934,7 @@ class Manager(dbus.service.Object):
             self.check_owner(inst, self.caller(sender))
         except Error as e:
             return error(e)
-        self.run_async(inst.id, lambda: self._unfreeze(inst.id), reply, error)
+        self.run_async(inst.id, lambda: self._unfreeze(inst.id), reply, error, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="", sender_keyword="sender")
     def ReportClose(self, iid, sender):
@@ -958,7 +966,7 @@ class Manager(dbus.service.Object):
                 os.close(raw)
                 raise
             return storage.install_apk(inst, raw, str(filename))
-        self.run_async(inst.id, work, reply, error)
+        self.run_async(inst.id, work, reply, error, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="su", out_signature="", sender_keyword="sender")
     def SendKey(self, iid, code, sender):
@@ -1011,7 +1019,7 @@ class Manager(dbus.service.Object):
                     container.unfreeze(inst)
                 GLib.idle_add(self._emit_state, inst.id)
             return dbus.UInt64(storage.screenshot(inst, raw))
-        self.run_async(inst.id, work, reply, error, lock=False)
+        self.run_async(inst.id, work, reply, error, lock=False, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="s",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -1021,7 +1029,7 @@ class Manager(dbus.service.Object):
             self.check_owner(inst, self.caller(sender))
         except Error as e:
             return error(e)
-        self.run_async(inst.id, lambda: storage.gsf_id(inst), reply, error, lock=False)
+        self.run_async(inst.id, lambda: storage.gsf_id(inst), reply, error, lock=False, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="a{ss}",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
@@ -1050,13 +1058,17 @@ class Manager(dbus.service.Object):
             cpu = "" if gpu.nvidia_display() or gpu.host_gpu() else \
                 next((g.node for g in gpu.gpus() if g.driver == "nvidia"), "")
             return {"mode": mode, "renderer": nvidia.host_dir(), "cpu_buffers": cpu}
-        self.run_async(inst.id, prepare, reply, error, lock=False)
+        self.run_async(inst.id, prepare, reply, error, lock=False, owner=self.caller(sender))
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="", out_signature="s",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
     def UpdateImages(self, sender, reply, error):
         """Fetch newer builds of the devices' Android versions (and sync stock's); returns
-        the versions updated, comma-separated."""
+        the versions updated, comma-separated. Root, or a user with instances: downloads are GBs, and
+        anyone on the system bus could otherwise start them."""
+        uid = self.caller(sender)
+        if uid != 0 and not any(i.owner_uid == uid for i in self.all_instances()):
+            return error(Error("updating images needs root or an instance of your own", "AccessDenied"))
         self.run_async("__images__", lambda: ",".join(images.update(self.images_in_use)), reply, error)
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="", out_signature="aa{ss}")
