@@ -76,6 +76,11 @@ def color_scheme():
         return "dark"
 
 
+# Android is normally up in 10-20 s; a first boot that compiles apps takes a few minutes at most
+BOOT_TIMEOUT = 180
+BOOT_RESTARTS = 1
+
+
 def notify(summary, body, icon="camera-photo-symbolic"):
     try:
         n = dbus.Interface(dbus.SessionBus().get_object("org.freedesktop.Notifications",
@@ -682,7 +687,31 @@ class Session:
         self.register_services()
         self.check_firewall()
         log.info("instance %s is running", self.iid)
+        self.boot_restarts = 0
+        self.arm_boot_watch()
         self.loop.run()
+
+    def arm_boot_watch(self):
+        GLib.timeout_add_seconds(BOOT_TIMEOUT, self.boot_stalled)
+
+    def boot_stalled(self):
+        """Android never came up. Rarely its display stack hangs at boot and stays hung, which no
+        amount of waiting fixes: keep what the proxy saw for diagnosis, then reboot Android once."""
+        if getattr(self, "unlocked", False) or not getattr(self, "started", False):
+            return False
+        log.warning("Android isn't up after %s s", BOOT_TIMEOUT)
+        if self.proxy and self.proxy.poll() is None:
+            self.proxy.send_signal(signal.SIGUSR1)      # its state, into the proxy's log
+        if self.boot_restarts >= BOOT_RESTARTS:
+            notify("{} didn't start".format(Instance.load(self.iid).name),
+                   "Android is stuck starting up. Stop it and start it again; if it keeps happening, "
+                   "send the output of: waydroid-manager log {}".format(self.iid), "dialog-error-symbolic")
+            return False
+        self.boot_restarts += 1
+        log.warning("restarting Android")
+        self._async("Restart", self.iid)
+        self.arm_boot_watch()
+        return False
 
     def adb_prepare(self):
         """In a thread: the adb server's first start creates our key, which takes seconds."""

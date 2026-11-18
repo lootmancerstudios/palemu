@@ -851,6 +851,20 @@ class Manager(dbus.service.Object):
             return error(e)
         self.run_async(inst.id, lambda: self._stop(inst.id), reply, error)
 
+    @dbus.service.method(paths.DBUS_IFACE, in_signature="s", out_signature="",
+                         sender_keyword="sender", async_callbacks=("reply", "error"))
+    def Restart(self, iid, sender, reply, error):
+        """Reboot a running instance's Android in place: its session and window stay."""
+        try:
+            inst = self.load(iid)
+            self.check_owner(inst, self.caller(sender))
+            if inst.id not in self.sessions or lxc_state(inst.id) not in ACTIVE:
+                raise Error("instance #{} is not running".format(inst.id), "NotRunning")
+        except Error as e:
+            return error(e)
+        log.info("%s: restart requested", inst.id)
+        self.run_async(inst.id, lambda: self._restart(inst.id), reply, error)
+
     @dbus.service.method(paths.DBUS_IFACE, in_signature="ss", out_signature="",
                          sender_keyword="sender", async_callbacks=("reply", "error"))
     def AuthorizeAdbKey(self, iid, key, sender, reply, error):

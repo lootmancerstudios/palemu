@@ -182,3 +182,35 @@ class ShutdownTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BootWatchTest(unittest.TestCase):
+    def make(self):
+        from unittest import mock
+        s = main.Session.__new__(main.Session)
+        s.iid, s.started, s.boot_restarts = "1", True, 0
+        s.proxy = mock.Mock()
+        s.proxy.poll.return_value = None
+        s.calls = []
+        s._async = lambda m, *a, **k: s.calls.append(m)
+        s.arm_boot_watch = lambda: s.calls.append("armed")
+        return s
+
+    def test_stalled_boot_restarts_once_then_tells_the_user(self):
+        from unittest import mock
+        s = self.make()
+        with mock.patch.object(main, "notify") as notify, mock.patch.object(main, "Instance"):
+            s.boot_stalled()
+            self.assertEqual(s.calls, ["Restart", "armed"])
+            s.proxy.send_signal.assert_called_with(main.signal.SIGUSR1)
+            notify.assert_not_called()
+            s.boot_stalled()
+            self.assertEqual(s.calls, ["Restart", "armed"])     # no second restart
+            notify.assert_called_once()
+
+    def test_no_action_once_android_is_up(self):
+        s = self.make()
+        s.unlocked = True
+        s.boot_stalled()
+        self.assertEqual(s.calls, [])
+        s.proxy.send_signal.assert_not_called()
