@@ -90,6 +90,8 @@ def _unpack(zpath, tmp, kind):
             top, _, rel = name.partition("/prebuilts/")
             if not rel or "/" in top or name.endswith("/"):
                 continue
+            if rel.startswith("/") or ".." in rel.split("/"):
+                raise RuntimeError("{}: unsafe path in the archive: {}".format(os.path.basename(zpath), name))
             dst = os.path.join(sysdir, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             with z.open(name) as src, open(dst, "wb") as out:

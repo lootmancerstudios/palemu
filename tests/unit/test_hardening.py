@@ -384,3 +384,29 @@ class WallpaperTest(unittest.TestCase):
             self.assertTrue(os.path.exists(path))           # the old one stays
             container.set_wallpaper(inst, None)
             self.assertFalse(os.path.exists(path))
+
+
+class CloneSignOutTest(unittest.TestCase):
+    def test_reset_removes_the_account_databases(self):
+        from waydroid_manager.daemon import storage
+        with tempfile.TemporaryDirectory() as d:
+            made = []
+            for rel in ("system_ce/0/accounts_ce.db", "system_ce/0/accounts_ce.db-journal",
+                        "system_de/0/accounts_de.db", "system/users/0/settings_ssaid.xml",
+                        "system_ce/0/other.db"):
+                p = os.path.join(d, rel)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                open(p, "w").close()
+                made.append(p)
+            storage.reset_ids_offline(d)
+            self.assertEqual([os.path.exists(p) for p in made], [False, False, False, False, True])
+
+    def test_a_failed_clear_leaves_the_reset_pending(self):
+        from waydroid_manager.daemon import storage
+        res = {"list": mock.Mock(stdout="package:com.google.android.gms\n"),
+               "clear": mock.Mock(stdout="Error: busy", stderr="")}
+        with mock.patch.object(storage, "attach",
+                               side_effect=lambda iid, cmd, check=True: res["list"] if "list" in cmd
+                               else res["clear"] if "clear" in cmd else mock.Mock(stdout="")):
+            with self.assertRaises(RuntimeError):
+                storage.reset_ids_online("2")

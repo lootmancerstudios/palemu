@@ -358,6 +358,14 @@ def cmd_app(o):
         return
     if o.subaction == "launch":
         ensure_running(d, o.id)
+        # a launch Android gets before it has booted is lost
+        cmd_wait(argparse.Namespace(id=o.id, timeout=180))
+        if not getattr(o, "own_window", False):
+            # In the instance's full window, with its toolbar: an app in a window of its own loses
+            # it, and what it opens of another app (Google's sign-in, a browser) gets no window
+            show_full_ui(o.id, timeout=180)
+            platform_service(o.id).launchApp(o.package)
+            return
         p = platform_service(o.id, timeout=180)
         p.setprop("waydroid.active_apps", o.package)
         p.launchApp(o.package)
@@ -644,7 +652,7 @@ def parser():
     c = sub.add_parser("clone", help="copy an instance (0 or 'default' = stock Waydroid) with its apps, "
                                      "data and settings into a new one")
     c.add_argument("src", help="instance number or name; 0 or 'default' is stock Waydroid")
-    c.add_argument("--keep-ids", action="store_true", help="keep the source's device identity")
+    c.add_argument("--keep-ids", action="store_true", help="keep the source's device identity and Google sign-in (Google may see a stolen session)")
     add_settings(c, create=False)   # a copy runs its source's Android
     c.set_defaults(fn=cmd_clone)
 
@@ -692,9 +700,11 @@ def parser():
     x = asub.add_parser("remove")
     x.add_argument("id")
     x.add_argument("package")
-    x = asub.add_parser("launch")
+    x = asub.add_parser("launch", help="open an app in the instance's window")
     x.add_argument("id")
     x.add_argument("package")
+    x.add_argument("--own-window", action="store_true",
+                   help="in a window of the app's own, without the toolbar (what it opens of other apps may not show)")
     x = asub.add_parser("list")
     x.add_argument("id")
     x = asub.add_parser("intent")

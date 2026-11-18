@@ -211,6 +211,10 @@ def _build(key):
         url, sha, built = v["zip"]
         return sha[:16], built, [(url, sha)]
     system, vendor = _newest(v["ota"][0], v["ota"][2]), _newest(v["ota"][1], v["ota"][2])
+    for e in (system, vendor):
+        # the channel's JSON names the file: a root download from anything but https it isn't
+        if not str(e.get("url", "")).startswith("https://"):
+            raise RuntimeError("{} offers a build at a non-https address".format(v["ota"][0]))
     return ("{}-{}".format(system["datetime"], vendor["datetime"]), str(system["datetime"]),
             [(system["url"], system["id"]), (vendor["url"], vendor["id"])])
 

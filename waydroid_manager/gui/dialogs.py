@@ -432,16 +432,17 @@ class CloneDialog(_Dialog):
         self.set_content_width(460)
         page = Adw.PreferencesPage()
         self._frame("Clone “{}”".format(source["name"]), "Clone", page)
-        what = "apps, accounts and data" if source["id"] == "0" else "apps, accounts, data and settings"
+        what = "apps and data" if source["id"] == "0" else "apps, data and settings"
         g = Adw.PreferencesGroup(description="Creates a new instance (next free number) with a copy of the "
                                              "{} of “{}”.".format(what, source["name"]))
         page.add(g)
         self.name_row = Adw.EntryRow(title="Name")
         self.name_row.set_text("{} (copy)".format(source["name"]))
         g.add(self.name_row)
-        self.reset_row = Adw.SwitchRow(title="New device identity",
-                                       subtitle="New Android ID and Google services ID, so the copy "
-                                                "counts as a separate device")
+        self.reset_row = Adw.SwitchRow(title="New device, signed out",
+                                       subtitle="New Android ID and Google services ID, and no Google "
+                                                "account: sign in to the copy with another one. Off copies "
+                                                "the sign-in, which Google may treat as a stolen session")
         self.reset_row.set_active(True)
         g.add(self.reset_row)
         if source.get("state") in ("RUNNING", "FROZEN"):

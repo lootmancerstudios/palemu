@@ -12,7 +12,13 @@ from .. import paths
 from .util import attach, is_mount, log, open_beneath, run, umount_tree
 
 SSAID_FILES = ("system/users/0/settings_ssaid.xml", "system/users/0/settings_ssaid.xml.fallback")
-GMS_PACKAGES = ("com.google.android.gsf", "com.google.android.gms")
+# A clone made for another account starts signed out: Android's account databases (the Google
+# account and its long-lived token) go before its first boot, and Google's apps' own data after.
+# A token used from two devices at once looks stolen to Google.
+ACCOUNT_FILES = tuple("{}/0/{}{}".format(d, db, suffix)
+                      for d, db in (("system_ce", "accounts_ce.db"), ("system_de", "accounts_de.db"))
+                      for suffix in ("", "-journal", "-wal", "-shm"))
+GMS_PACKAGES = ("com.google.android.gsf", "com.google.android.gms", "com.android.vending")
 
 
 STOCK_DATA = ".local/share/waydroid/data"
@@ -63,10 +69,11 @@ def copy_data(src, dst):
 
 
 def reset_ids_offline(data_dir):
-    """Before first boot: drop the SSAID store so Android regenerates the
-    per-app Android ID key. (Settings files are binary XML; never edit them.)"""
+    """Before first boot: drop the SSAID store so Android regenerates the per-app Android ID key,
+    and the account databases so the clone is signed out. (Settings files are binary XML; never
+    edit them.)"""
     root = os.path.realpath(data_dir)
-    for rel in SSAID_FILES:
+    for rel in SSAID_FILES + ACCOUNT_FILES:
         p = os.path.join(data_dir, rel)
         # never follow a symlinked parent out of the data tree
         if os.path.realpath(os.path.dirname(p)).startswith(root + os.sep) and os.path.lexists(p):
@@ -123,7 +130,10 @@ def reset_ids_online(iid):
     for pkg in GMS_PACKAGES:
         if "package:" + pkg + "\n" in pkgs + "\n":
             r = attach(iid, ["/system/bin/pm", "clear", pkg], check=False)
-            out.append("cleared {}: {}".format(pkg, r.stdout.strip() or r.stderr.strip()))
+            if "Success" not in r.stdout:
+                # left pending: the next boot tries again rather than keep the source's identity
+                raise RuntimeError("pm clear {}: {}".format(pkg, (r.stdout + r.stderr).strip()[-200:]))
+            out.append("cleared " + pkg)
     return out
 
 

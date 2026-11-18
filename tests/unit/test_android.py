@@ -135,10 +135,15 @@ class ImageStoreTest(unittest.TestCase):
 
     def test_set_ids(self):
         with mock.patch.object(images, "_newest", side_effect=[
-                {"datetime": 1790512621, "url": "s", "id": "sha-s"}, {"datetime": 1790542319, "url": "v", "id": "sha-v"}]):
+                {"datetime": 1790512621, "url": "https://s", "id": "sha-s"},
+                {"datetime": 1790542319, "url": "https://v", "id": "sha-v"}]):
             # the same id stock's set has when stock runs that build: it isn't downloaded twice
             self.assertEqual(images._build("13"), ("1790512621-1790542319", "1790512621",
-                                                   [("s", "sha-s"), ("v", "sha-v")]))
+                                                   [("https://s", "sha-s"), ("https://v", "sha-v")]))
+        with mock.patch.object(images, "_newest", side_effect=[
+                {"datetime": 1, "url": "file:///etc/shadow", "id": "x"}, {"datetime": 2, "url": "https://v", "id": "y"}]):
+            with self.assertRaises(RuntimeError):
+                images._build("13")                         # only https downloads
         sid, built, sources = images._build("14")
         self.assertEqual((sid, built), (catalog.VERSIONS["14"]["zip"][1][:16], "20260125"))
 
