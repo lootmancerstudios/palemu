@@ -579,6 +579,12 @@ def trace(direction, obj, op, iface, note=""):
         sys.stderr.write("{} {}@{}.{} {}\n".format(direction, iface or "?", obj, op, note))
 
 
+# Connections whose window has keyboard focus. The session gates Android's reads of the host
+# clipboard on any of them having it: tracked per connection, so a connection that closes while
+# focused (the HWC restarting) can't leave the window marked focused.
+FOCUSED = set()
+
+
 class Session:
     """Protocol brain of one proxied connection (one HWC client)."""
 
@@ -971,6 +977,8 @@ class Session:
             self.source_types[obj].append(r.s())
             return None
         if iface == "wl_data_device" and op == P.WL_DATA_DEVICE_SET_SELECTION:
+            if self.cfg.clipboard == "off":
+                return []                   # nor Android's the host
             self.own_source = r.o() or None
             if self.cfg.nested and self.own_source:
                 self.fresh_copy = True
@@ -1387,13 +1395,13 @@ class Session:
     def _keyboard_event(self, kid, op, r):
         if op == P.WL_KEYBOARD_EV_ENTER:
             self.last_serial, self.kbd_focus = r.u(), r.o()
-            self.emit("focus 1")                          # the session gates clipboard reads on it
-            if self.cfg.nested and self.data_device:
+            self._focus(True)
+            if self.cfg.nested and self.data_device and self.cfg.clipboard != "off":
                 self._offer_x11_clipboard()
         elif op == 2:                                     # leave
             self.last_serial = r.u()
             self.kbd_focus = None
-            self.emit("focus 0")
+            self._focus(False)
         elif op == 4:                                     # modifiers
             self.last_serial = r.u()
         elif op == P.WL_KEYBOARD_EV_KEY:
@@ -1611,6 +1619,8 @@ class Session:
             return None
         if op == P.WL_DATA_DEVICE_EV_SELECTION:
             offer = r.o()
+            if self.cfg.clipboard == "off":
+                return []                   # the host's clipboard never reaches Android
             if self.cfg.nested and offer and self.clip_source and not self.offers.get(offer):
                 self.offers[offer] = [CLIP_TYPES[0]]      # our source's (_offer_x11_clipboard)
                 self._clip_selection(offer)
@@ -1668,6 +1678,16 @@ class Session:
                 self.to_server(msg(offer, P.WL_DATA_OFFER_FINISH))
         self.watch(rfd, done)
 
+    def _focus(self, on):
+        """Record this connection's keyboard focus; tell the session when the window's changes."""
+        had = bool(FOCUSED)
+        if on:
+            FOCUSED.add(self)
+        else:
+            FOCUSED.discard(self)
+        if bool(FOCUSED) != had:
+            self.emit("focus 1" if FOCUSED else "focus 0")
+
     def _clip_selection(self, offer):
         """A new selection: start fetching its text for the HWC (see Clip)."""
         mime = next((m for m in CLIP_TYPES if m in self.offers.get(offer, ())), None)
@@ -1707,7 +1727,11 @@ class Session:
             self.to_server(msg(old, P.WL_DATA_SOURCE_DESTROY))
 
     def _copy_to_x11(self, source):
-        """Nested: Android copied: ask the HWC's source for the text and put it in X11's clipboard."""
+        """Nested: Android copied: ask the HWC's source for the text and put it in X11's clipboard.
+        In "focus" mode only while the window has focus: a background app can't replace what the
+        user copied on the host (an address, a command)."""
+        if self.cfg.clipboard == "focus" and not FOCUSED:
+            return
         mime = next((m for m in CLIP_TYPES if m in self.source_types.get(source, ())), None)
         if mime is None:
             return
@@ -1937,6 +1961,7 @@ class Session:
 
     def close(self):
         """The connection is gone: let go of the GPU's buffers and the dmabuf fds kept for params."""
+        self._focus(False)
         for oid in list(self.copies):
             self._forget(oid)
         for planes in self.dmabuf_planes.values():
@@ -2533,6 +2558,7 @@ class Config:
         # toolbar, and the session takes fullscreen to X11
         self.nested = False
         self.x11_fullscreen = False   # nested: that window is fullscreen (stdin, from the session)
+        self.clipboard = "focus"      # the instance's clipboard setting (instance.CLIPBOARD)
 
 
 class Proxy:
@@ -2685,11 +2711,13 @@ def main(argv=None):
     p.add_argument("--close-action", default="stop", choices=("stop", "freeze", "none"))
     p.add_argument("--cpu-buffers", help='"shared" or a render node (Config)')
     p.add_argument("--logical-pointer", action="store_true", help="Android 11: pointer positions stay turned")
+    p.add_argument("--clipboard", default="focus", choices=("focus", "always", "off"))
     p.add_argument("--nested", action="store_true", help="upstream is the session's Weston on X11 (Config.nested)")
     o = p.parse_args(argv)
     cfg = Config(o.id, o.name, o.width, o.height, o.zoom, True, o.theme, o.close_action, o.cpu_buffers)
     cfg.logical_pointer = o.logical_pointer
     cfg.nested = o.nested
+    cfg.clipboard = o.clipboard
     global LOG_PATH
     cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
     os.makedirs(os.path.join(cache, "waydroid-manager"), exist_ok=True)

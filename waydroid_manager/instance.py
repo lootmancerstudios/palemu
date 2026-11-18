@@ -10,6 +10,7 @@ can read it through ``args.config``:
                 stock config loader deletes unknown path-like keys there)
 """
 import configparser
+import math
 import os
 import re
 import time
@@ -18,6 +19,8 @@ from . import catalog, devices, gpu, paths
 
 ID_RE = re.compile(r"^(0|[1-9][0-9]{0,2})$")        # instance ids are their numbers (#0: stock Waydroid)
 PROP_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,96}$")
+PROP_VALUE_MAX = 512
+MAX_PROPS = 256         # per instance: each one is re-parsed on every List and start
 # Android properties only root may set. They would give the instance owner root inside
 # Android (adb root, a debuggable build), and Android runs in a privileged container
 # (as with stock Waydroid), so root there is close to root on the host.
@@ -85,15 +88,24 @@ def _cpus(v):
         n = float(s)
     except ValueError:
         raise ValueError("cpus must be a number of cores, e.g. 2")
-    if n < 0.25 or n > 1024:
-        raise ValueError("cpus must be at least 0.25 cores")
+    if not math.isfinite(n) or n < 0.25 or n > 1024:
+        raise ValueError("cpus must be a number of cores from 0.25 to 1024")
     return ("%g" % n)
+
+
+CPU_MAX = 4095     # highest CPU number a cpuset may name (Linux's NR_CPUS is at most 8192)
 
 
 def _cpuset(v):
     s = str(v).strip().lower()
     if s and s != "all" and not CPUSET_RE.match(s):
         raise ValueError("cpuset must look like 0-3,8, or be all")
+    if s and s != "all":
+        # bounded: the daemon expands the set into a list (and Android's cpuinfo) at start
+        for part in s.split(","):
+            lo, _, hi = part.partition("-")
+            if int(hi or lo) > CPU_MAX or int(lo) > int(hi or lo):
+                raise ValueError("cpuset CPUs must be in order and at most {}".format(CPU_MAX))
     return s
 
 
@@ -165,7 +177,8 @@ SETTINGS = {
     "close_action": (_choice(ACTIONS), "stop", "what closing the window does: stop|freeze|none"),
     "idle_action": (_choice(ACTIONS), "freeze", "what Android idle-suspend does: freeze|stop|none"),
     "root": (_bool, "false", "Root: Magisk in the instance (restart)"),
-    "system_writable": (_bool, "false", "Android system partition is writable (restart)"),
+    "system_writable": (_bool, "false", "Android system partition is writable; turning it off drops "
+                        "the changes made meanwhile (restart)"),
     "arm_translation": (_choice(ARM), "houdini", "runs ARM apps: houdini|libndk|none (restart)"),
     "clipboard": (_choice(CLIPBOARD), "focus", "host clipboard for Android: focus (readable only while "
                   "its window has focus)|always|off (restart)"),
@@ -219,9 +232,12 @@ def validate_prop(key, value, trusted=False):
     # lowercased: the config file stores keys lowercased, so RO.DEBUGGABLE would become ro.debuggable
     if not trusted and PROTECTED_PROP_RE.match(key.lower()):
         raise ValueError("property '{}' can only be set by root".format(key))
-    # no '%': stock Waydroid's config parser would read it as an interpolation
-    if any(c in value for c in "\n\r\0%"):
-        raise ValueError("property values must be single-line, without '%'")
+    # One printable line: str.splitlines(), which the prop files have been read with, also breaks
+    # on \x1c-\x1e, \x85 and \u2028, so "x\x1cro.debuggable=1" would become a protected prop of its
+    # own. No '%': stock Waydroid's config parser would read it as an interpolation.
+    if len(value) > PROP_VALUE_MAX or not value.isprintable() or "%" in value:
+        raise ValueError("property values must be one printable line of at most {} characters, without '%'"
+                         .format(PROP_VALUE_MAX))
     return value
 
 

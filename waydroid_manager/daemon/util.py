@@ -276,6 +276,8 @@ def beneath(root, rel, create_dir=True):
     would otherwise make the daemon mount over host files. Run while the container is
     stopped, so nothing can swap a component between this check and the mount."""
     parts = [p for p in rel.split("/") if p]
+    if any(p in (".", "..") for p in parts):
+        raise PermissionError("refusing {}/{}: '.' or '..' in the path".format(root, rel))
     fd = os.open(root, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         for i, part in enumerate(parts):

@@ -255,6 +255,13 @@ def ensure_dirs(inst):
     for d in ("rootfs", "overlay/vendor", "overlay_rw/system", "overlay_rw/vendor",
               "overlay_work/system", "overlay_work/vendor"):
         os.makedirs(os.path.join(inst.dir, d), exist_ok=True)
+    # Root only: Android (as root, with system_writable) writes these trees, and a setuid
+    # binary in them must not be reachable by the owner, who may enter the instance directory.
+    # Not nosuid mounts instead: that would also drop the file capabilities Android relies on.
+    for d in ("rootfs", "overlay", "overlay_rw", "overlay_work"):
+        p = os.path.join(inst.dir, d)
+        if not is_mount(p):
+            os.chmod(p, 0o700)
     os.makedirs(inst.lxc_dir, exist_ok=True)
     if not os.path.isdir(inst.data_dir):
         chown_tree_top(inst.data_dir, inst.owner_uid, pw.pw_gid, 0o771)
@@ -1180,8 +1187,9 @@ def write_props(inst, session, arm, render=("gpu", None)):
     t.helpers.lxc.make_base_props(a)
     base = os.path.join(inst.dir, "waydroid_base.prop")
     with open(base) as f:
-        props = [p for p in f.read().splitlines()
-                 if not p.startswith(("waydroid.system_ota=", "waydroid.vendor_ota=", "waydroid.updater.disabled="))]
+        # split("\n"), not splitlines(): see instance.validate_prop
+        props = [p for p in f.read().split("\n")
+                 if p and not p.startswith(("waydroid.system_ota=", "waydroid.vendor_ota=", "waydroid.updater.disabled="))]
     props.append("waydroid.updater.disabled=true")
     _write(base, "\n".join(one_per_key(props)) + "\n")
 
@@ -1196,7 +1204,7 @@ def write_props(inst, session, arm, render=("gpu", None)):
     if host_timezone():
         extra.append("persist.sys.timezone=" + host_timezone())
     with open(full) as f:
-        lines = f.read().splitlines()
+        lines = [p for p in f.read().split("\n") if p]
     _write(full, "\n".join(one_per_key(lines + extra)) + "\n")
     bind_file(full, beneath(inst.rootfs, "vendor/waydroid.prop", create_dir=False))
 
@@ -1225,6 +1233,12 @@ def start(inst, net, hosts, session_in, uid, in_use, cpus_busy=list):
     if inst.index == 0 and inst.image_id != images.stock_image_id():
         # stock's data must never boot an older Android than stock's own
         raise RuntimeError("stock Waydroid's images are changing; try again in a minute")
+    if inst.cfg["instance"].pop("wipe_overlay_rw", None) == "true":
+        # system_writable was turned off: what Android wrote to /system and /vendor meanwhile
+        # (a su binary, init scripts) must not stay on as the top read-only layer
+        log.info("%s: system partition no longer writable, dropping its changes", inst.id)
+        wipe_overlay_rw(inst)
+        inst.save()
     ensure_dirs(inst)
     a = stock_args(inst)
     binder.ensure_binderfs(a)

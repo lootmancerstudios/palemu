@@ -28,13 +28,13 @@ import dbus.service
 from gi.repository import GLib
 
 from .. import __version__, catalog, gpu, paths, stock, stockctl
-from ..instance import (CREATE_ONLY, Instance, SETTINGS, list_ids, validate_adb_key, validate_id, validate_prop,
-                        validate_setting)
+from ..instance import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, Instance, SETTINGS, list_ids,
+                        validate_adb_key, validate_id, validate_prop, validate_setting)
 from ..netconfig import describe_blockers, host_names
 from ..registry import allocate_index
 from . import container, images, nvidia, storage
 from .network import Network, firewall_consent, set_firewall_consent
-from .util import active_ids, adb_disconnect, container_pid, log, lxc_state, open_in_container
+from .util import active_ids, adb_disconnect, container_pid, log, lxc_state, open_beneath, open_in_container
 
 ERR = "io.github.waydroidmanager.Error"
 AID_SYSTEM, AID_SHELL = 1000, 2000   # adb_keys is system:shell 0640, as Android writes it on "Always allow"
@@ -42,6 +42,8 @@ ACTIVE = ("RUNNING", "FROZEN")
 # persist.sys.boot.reason = "reboot,…" in the persistent_properties protobuf
 REBOOT_REASON_RE = re.compile(rb"\x0a\x17persist\.sys\.boot\.reason\x12[\x01-\x7f]reboot")
 MAX_PER_USER = 64
+ADB_KEYS_MAX = 1 << 20           # a few hundred keys; Android's adbd reads it whole too
+PERSISTENT_PROPS_MAX = 1 << 20   # Android's own limit for persistent properties is far below
 
 
 class Error(dbus.exceptions.DBusException):
@@ -549,6 +551,11 @@ class Manager(dbus.service.Object):
         if clone_from == "0":
             clone_from = "default"
         reset_ids = opts.pop("reset_ids", "true") != "false"
+        if clone_from and clone_from != "default":
+            try:
+                validate_id(clone_from)     # before it becomes a lock key: those are never dropped
+            except ValueError as e:
+                raise Error(e, "InvalidArgs")
         # counted again here: the check in Create() races with parallel calls
         if uid != 0 and sum(1 for i in self.all_instances() if i.owner_uid == uid and i.index) >= MAX_PER_USER:
             raise Error("instance limit reached ({} per user)".format(MAX_PER_USER), "LimitReached")
@@ -566,6 +573,7 @@ class Manager(dbus.service.Object):
         settings = {}
         props = {}
         android = None
+        copy_system = True      # the clone gets the source's /system and /vendor changes
         if clone_from:
             if clone_from != "default":
                 # A clone starts with the source's settings; options override them
@@ -573,6 +581,12 @@ class Manager(dbus.service.Object):
                 for k in SETTINGS:
                     if k != "name" and k in src.cfg["instance"]:
                         settings[k] = src.cfg["instance"][k]
+                if uid != 0 and any(settings.get(k) == "true" for k in ADMIN_SETTINGS):
+                    # root turned these on for the source, not for its copies: a copy made by
+                    # its owner gets neither, nor the /system changes made under them
+                    for k in ADMIN_SETTINGS:
+                        settings[k] = "false"
+                    copy_system = False
                 props.update(src.cfg["properties"])
                 android = src.get("android")
             else:
@@ -588,6 +602,8 @@ class Manager(dbus.service.Object):
                     props.pop(k[5:], None)
             else:
                 settings[k] = validate_setting(k, v, trusted=uid == 0)
+        if len(props) > MAX_PROPS:
+            raise Error("at most {} properties per instance".format(MAX_PROPS), "InvalidArgs")
         # a directory left by a delete that failed half-way still holds its number
         used = [int(n) for n in os.listdir(paths.INSTANCES_DIR) if n.isdigit()]
         index = allocate_index(used)
@@ -615,11 +631,15 @@ class Manager(dbus.service.Object):
                 inst.save()
             try:
                 container.ensure_dirs(inst)
+                # before the copy: what it brings must never be usable from the host unguarded
+                container.guard_data(inst)
                 if src_data:
                     storage.copy_data(src_data, inst.data_dir)
-                    if clone_from != "default":  # the source's own /system and /vendor changes
-                        storage.copy_data(os.path.join(paths.instance_dir(clone_from), "overlay_rw"),
-                                          os.path.join(inst.dir, "overlay_rw"))
+                    if clone_from != "default" and copy_system:  # the source's own /system and /vendor changes
+                        src_rw = os.path.join(paths.instance_dir(clone_from), "overlay_rw")
+                        if os.path.isdir(src_rw) and not os.path.islink(src_rw):
+                            os.chmod(src_rw, 0o700)     # cp -a gives the copy this mode
+                        storage.copy_data(src_rw, os.path.join(inst.dir, "overlay_rw"))
                     pw = pwd.getpwuid(uid)
                     os.chown(inst.data_dir, uid, pw.pw_gid, follow_symlinks=False)
                     if reset_ids:
@@ -627,7 +647,6 @@ class Manager(dbus.service.Object):
                         inst.cfg["instance"]["pending_id_reset"] = "true"
                     inst.cfg["instance"]["cloned_from"] = clone_from
                     inst.save()
-                container.guard_data(inst)
             except Exception:
                 storage.delete_instance_files(inst)
                 raise
@@ -760,6 +779,7 @@ class Manager(dbus.service.Object):
 
         def save():
             cur = Instance.load(inst.id)
+            was_writable = cur.getbool("system_writable")
             try:
                 for k, v in values.items():
                     if k.startswith("prop:"):
@@ -771,7 +791,13 @@ class Manager(dbus.service.Object):
                     elif k in CREATE_ONLY:
                         raise ValueError("{} is chosen when an instance is created".format(k))
                     else:
-                        cur.set(k, v, trusted=uid == 0)
+                        # an owner may keep (or send back, as the settings dialog does) what root
+                        # turned on; only turning one on takes root
+                        cur.set(k, v, trusted=uid == 0 or k in ADMIN_SETTINGS and cur.get(k) == "true")
+                if was_writable and not cur.getbool("system_writable"):
+                    cur.cfg["instance"]["wipe_overlay_rw"] = "true"
+                if len(cur.cfg["properties"]) > MAX_PROPS:
+                    raise ValueError("at most {} properties per instance".format(MAX_PROPS))
                 self.check_android(container.android_of(cur), {k: cur.get(k) for k in SETTINGS})
             except ValueError as e:
                 raise Error(e, "InvalidArgs")
@@ -849,7 +875,9 @@ class Manager(dbus.service.Object):
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
                     raise Error("instance #{}: adb_keys is not a plain file".format(inst.id))
-                old = f.read()
+                if st.st_size > ADB_KEYS_MAX:
+                    raise Error("instance #{}: adb_keys is too large".format(inst.id))
+                old = f.read(ADB_KEYS_MAX)
                 if key not in old.splitlines():
                     f.write(("" if not old or old.endswith("\n") else "\n") + key + "\n")
                 os.fchown(fd, AID_SYSTEM, AID_SHELL)
@@ -1107,14 +1135,18 @@ class Manager(dbus.service.Object):
         an instance that dies early in boot then can't restart forever on a stale reason."""
         if iid not in self.sessions:
             return False
-        path = os.path.join(Instance.load(iid).data_dir, "property", "persistent_properties")
+        # Android writes this file: no links followed, a FIFO can't block the main loop, and a huge
+        # file isn't read whole
         try:
-            if time.time() - os.path.getmtime(path) > 30:
-                return False
-            with open(path, "rb") as f:
-                return REBOOT_REASON_RE.search(f.read()) is not None
+            fd = open_beneath(Instance.load(iid).data_dir, "property/persistent_properties",
+                              os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
         except OSError:
             return False
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or time.time() - st.st_mtime > 30:
+                return False
+            return REBOOT_REASON_RE.search(f.read(PERSISTENT_PROPS_MAX)) is not None
 
     def reconcile(self):
         try:

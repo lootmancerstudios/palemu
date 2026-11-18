@@ -152,5 +152,163 @@ class ClipboardTest(unittest.TestCase):
         self.assertIsNone(self.service("off", True))
 
 
+class PropValueTest(unittest.TestCase):
+    def test_line_breaks_cannot_smuggle_a_prop(self):
+        for sep in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029", "\t", "\x00"):
+            with self.assertRaises(ValueError, msg=repr(sep)):
+                validate_prop("persist.foo", "x" + sep + "ro.debuggable=1")
+
+    def test_length_cap(self):
+        with self.assertRaises(ValueError):
+            validate_prop("persist.foo", "x" * 513)
+        self.assertEqual(validate_prop("ro.build.fingerprint", "google/panther/panther:13/TQ3A.230901.001/"
+                                       "10750268:user/release-keys"),
+                         "google/panther/panther:13/TQ3A.230901.001/10750268:user/release-keys")
+
+
+class CpuBoundsTest(unittest.TestCase):
+    def test_cpuset_is_bounded(self):
+        self.assertEqual(validate_setting("cpuset", "0-3,8"), "0-3,8")
+        for bad in ("0-50000000", "4096", "5-2"):
+            with self.assertRaises(ValueError):
+                validate_setting("cpuset", bad)
+
+    def test_cpus_must_be_finite(self):
+        for bad in ("nan", "inf", "-inf"):
+            with self.assertRaises(ValueError):
+                validate_setting("cpus", bad)
+
+
+class BeneathDotsTest(unittest.TestCase):
+    def test_refuses_dot_components(self):
+        with tempfile.TemporaryDirectory() as d:
+            for rel in ("..", "vendor/../../etc", "./vendor"):
+                with self.assertRaises(PermissionError):
+                    util.beneath(d, rel)
+
+
+class AdminResaveTest(SetConfigAdminTest):
+    """The settings dialog sends root and system_writable back as they are."""
+
+    def save(self, current, values):
+        state = dict(current)
+        self.cur.get.side_effect = lambda k: state.get(k, "false")
+        self.cur.getbool.side_effect = lambda k: state.get(k) == "true"
+
+        def set_(k, v, trusted=True):
+            state[k] = validate_setting(k, v, trusted)
+        self.cur.set.side_effect = set_
+        self.cur.cfg = {"properties": {}, "instance": {}}
+        done = threading.Event()
+        reply = mock.Mock(side_effect=lambda: done.set())
+        err = mock.Mock(side_effect=lambda e: done.set())
+        self.m.SetConfig("1", values, ":1.2", reply, err)
+        self.assertTrue(done.wait(5))
+        return state, err
+
+    def test_owner_may_send_back_what_root_turned_on(self):
+        state, err = self.save({"root": "true"}, {"root": "true", "zoom": "90"})
+        err.assert_not_called()
+        self.assertEqual(state["zoom"], "90")
+
+    def test_turning_system_writable_off_drops_its_changes(self):
+        _state, err = self.save({"system_writable": "true"}, {"system_writable": "false"})
+        err.assert_not_called()
+        self.assertEqual(self.cur.cfg["instance"].get("wipe_overlay_rw"), "true")
+
+
+class FocusTrackingTest(unittest.TestCase):
+    def setUp(self):
+        from waydroid_manager.session import wlproxy
+        self.wlproxy = wlproxy
+        wlproxy.FOCUSED.clear()
+        self.addCleanup(wlproxy.FOCUSED.clear)
+        self.events = []
+
+    def conn(self):
+        s = self.wlproxy.Session.__new__(self.wlproxy.Session)
+        s.emit = self.events.append
+        return s
+
+    def test_closing_a_focused_connection_drops_focus(self):
+        a, b = self.conn(), self.conn()
+        a._focus(True)
+        b._focus(True)
+        a._focus(False)
+        self.assertEqual(self.events, ["focus 1"])          # b still has it
+        b._focus(False)                                     # what close() does
+        self.assertEqual(self.events, ["focus 1", "focus 0"])
+
+
+class CloneOrderTest(unittest.TestCase):
+    def clone(self, src_settings, uid=1000):
+        m = manager()
+        m.check_android = mock.Mock()
+        m.set_transient = mock.Mock()
+        m.refresh_hosts = mock.Mock()
+        order = []
+        src = mock.Mock(cfg={"instance": dict(src_settings), "properties": {}})
+        src.get.return_value = "13"
+        new = mock.Mock(cfg={"instance": {}, "properties": {}}, data_dir="/x/2/data", dir="/x/2")
+        patches = [
+            mock.patch.object(main.Instance, "load", return_value=src),
+            mock.patch.object(main.Instance, "new", return_value=new),
+            mock.patch.object(main.images, "latest", return_value="1-1"),
+            mock.patch.object(main.os, "listdir", return_value=["1"]),
+            mock.patch.object(main.os.path, "exists", return_value=False),
+            mock.patch.object(main.os.path, "isdir", return_value=False),
+            mock.patch.object(main.os, "chown"),
+            mock.patch.object(main.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_gid=1000)),
+            mock.patch.object(main.container, "ensure_dirs", side_effect=lambda i: order.append("dirs")),
+            mock.patch.object(main.container, "guard_data", side_effect=lambda i: order.append("guard")),
+            mock.patch.object(main.storage, "copy_data", side_effect=lambda a, b: order.append("copy " + b)),
+            mock.patch.object(main.storage, "reset_ids_offline"),
+            mock.patch.object(main.GLib, "idle_add"),
+        ]
+        for pt in patches:
+            pt.start()
+            self.addCleanup(pt.stop)
+        m._create_from(uid, {}, "1", "/x/1/data", True)
+        return order, new.cfg["instance"]
+
+    def test_data_is_guarded_before_anything_is_copied(self):
+        order, _ = self.clone({})
+        self.assertEqual(order[:2], ["dirs", "guard"])
+        self.assertIn("copy /x/2/data", order)
+
+    def test_owner_clone_drops_admin_settings_and_system_changes(self):
+        order, settings = self.clone({"root": "true", "system_writable": "true"})
+        self.assertEqual((settings["root"], settings["system_writable"]), ("false", "false"))
+        self.assertNotIn("copy /x/2/overlay_rw", order)
+
+    def test_plain_clone_keeps_system_changes(self):
+        order, _ = self.clone({})
+        self.assertIn("copy /x/2/overlay_rw", order)
+
+
+class CopyIntoGuardTest(unittest.TestCase):
+    """A guarded data dir is a directory bound onto itself: os.path.ismount() can't see that."""
+
+    def test_copies_into_a_guarded_dir_without_replacing_it(self):
+        from waydroid_manager.daemon import storage
+        with tempfile.TemporaryDirectory() as d:
+            dst = os.path.join(d, "data")
+            os.makedirs(dst)
+            with mock.patch.object(storage, "is_mount", return_value=True), \
+                    mock.patch.object(storage, "run") as run, \
+                    mock.patch.object(storage.shutil, "rmtree") as rmtree:
+                storage.copy_data("/src", dst)
+            rmtree.assert_not_called()
+            self.assertEqual(run.call_args[0][0][-1], dst + "/")
+
+    def test_refuses_a_guarded_dir_that_is_not_empty(self):
+        from waydroid_manager.daemon import storage
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "left"), "w").close()
+            with mock.patch.object(storage, "is_mount", return_value=True):
+                with self.assertRaises(RuntimeError):
+                    storage.copy_data("/src", d)
+
+
 if __name__ == "__main__":
     unittest.main()

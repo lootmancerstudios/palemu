@@ -68,6 +68,7 @@ def clipboard_service(sm, x11=False, mode="focus", focused=lambda: True):
     if mode == "off":
         log.info("clipboard sharing is off")
         return None
+    gated = mode != "always"
     if x11:
         copy = ["xclip", "-selection", "clipboard", "-in", "-target", "UTF8_STRING"]
         paste = ["xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING"]
@@ -82,6 +83,10 @@ def clipboard_service(sm, x11=False, mode="focus", focused=lambda: True):
     def handler(code, reader, reply):
         if code == I.TRANSACTION_sendClipboardData:
             text = reader.read_string16() or ""
+            if gated and not focused():
+                # a background app can't replace what the user copied on the host
+                reply.append_int32(0)
+                return True
             try:
                 # On stdin: as an argument, text over 128 KiB exceeds the kernel's limit and fails.
                 # The type is explicit, or wl-copy would guess it from what stdin looks like.
@@ -94,7 +99,7 @@ def clipboard_service(sm, x11=False, mode="focus", focused=lambda: True):
             return True
         if code == I.TRANSACTION_getClipboardData:
             text = ""
-            if mode == "always" or focused():
+            if not gated or focused():
                 try:
                     r = subprocess.run(paste, capture_output=True, timeout=2)
                     text = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""

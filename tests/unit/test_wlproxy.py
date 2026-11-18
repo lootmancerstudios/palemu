@@ -1034,6 +1034,8 @@ class NestedClipboardTest(unittest.TestCase):
     def test_android_copy_goes_to_x11(self):
         h, watched = self.h, []
         h.s.watch = lambda fd, done: watched.append((fd, done))
+        wp.FOCUSED.add(h.s)                 # copies reach X11 while the window has focus
+        self.addCleanup(wp.FOCUSED.clear)
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "x11")
             with mock.patch.object(wp, "X11_COPY", ("sh", "-c", "cat > " + path)):
@@ -1054,6 +1056,22 @@ class NestedClipboardTest(unittest.TestCase):
                     time.sleep(0.05)
                 with open(path, "rb") as f:
                     self.assertEqual(f.read(), "olá".encode())
+
+
+    def test_unfocused_copy_stays_in_android(self):
+        h = self.h
+        wp.FOCUSED.clear()
+        h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", 40),
+              msg(40, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
+              msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", 40, 7))
+        self.assertEqual(parse(bytes(h.s2c.out)), [])        # the HWC's text is never asked for
+
+    def test_off_shares_nothing(self):
+        h = self.h
+        h.s.cfg.clipboard = "off"
+        out = h.ev(msg(DD, P.WL_DATA_DEVICE_EV_DATA_OFFER, "n", OFFER),
+                   msg(DD, P.WL_DATA_DEVICE_EV_SELECTION, "o", OFFER))
+        self.assertNotIn(P.WL_DATA_DEVICE_EV_SELECTION, [op for o, op, _ in out if o == DD])
 
 
 class CpuBufferTest(unittest.TestCase):

@@ -202,7 +202,8 @@ class Session:
             [sys.executable, "-m", "waydroid_manager.session.wlproxy", "--listen", listen,
              "--upstream", upstream, "--id", self.iid, "--name", inst.name,
              "--width", inst.get("width"), "--height", inst.get("height"), "--zoom", inst.get("zoom"),
-             "--theme", color_scheme(), "--close-action", inst.get("close_action")]
+             "--theme", color_scheme(), "--close-action", inst.get("close_action"),
+             "--clipboard", inst.get("clipboard")]
             + (["--cpu-buffers", cpu_buffers] if cpu_buffers else [])
             + (["--logical-pointer"] if android == "11" else [])
             + (["--nested"] if getattr(self, "weston", None) is not None else []),

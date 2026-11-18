@@ -9,7 +9,7 @@ import stat
 import tempfile
 
 from .. import paths
-from .util import attach, log, open_beneath, run, umount_tree
+from .util import attach, is_mount, log, open_beneath, run, umount_tree
 
 SSAID_FILES = ("system/users/0/settings_ssaid.xml", "system/users/0/settings_ssaid.xml.fallback")
 GMS_PACKAGES = ("com.google.android.gsf", "com.google.android.gms")
@@ -45,10 +45,18 @@ def open_stock_data(uid):
 
 def copy_data(src, dst):
     """Copy an Android /data tree preserving ownership, modes and xattrs.
-    src may be a /proc/<pid>/fd/<n> path: its contents are copied into dst."""
-    if os.path.lexists(dst):
-        shutil.rmtree(dst)
-    os.makedirs(dst)
+    src may be a /proc/<pid>/fd/<n> path: its contents are copied into dst. A dst that is a
+    mount point (a data dir already guarded nosuid,nodev, see util.guard_mount) is copied
+    into as it is, so nothing copied is ever usable from the host unguarded; it must be empty.
+    Any other dst is replaced by a new root-only directory (cp -a then gives it src's mode)."""
+    # is_mount, not os.path.ismount: a directory bound onto itself has its parent's device
+    if is_mount(dst):
+        if os.listdir(dst):
+            raise RuntimeError("{} is not empty".format(dst))
+    else:
+        if os.path.lexists(dst):
+            shutil.rmtree(dst)
+        os.makedirs(dst, mode=0o700)
     run(["cp", "-a", "--reflink=auto", src + "/.", dst + "/"], timeout=3600)
     if not stat.S_ISDIR(os.lstat(dst).st_mode):
         raise RuntimeError("copy produced no data directory")
@@ -141,7 +149,14 @@ def gsf_id(inst):
                 if not stat.S_ISREG(st.st_mode) or st.st_size > GSF_DB_MAX:
                     return ""
                 with open(os.path.join(tmp, "gservices.db" + suffix), "wb") as out:
-                    shutil.copyfileobj(src, out)
+                    # at most the size checked: Android (or the owner) may grow the file meanwhile
+                    left = st.st_size
+                    while left > 0:
+                        chunk = src.read(min(left, 1 << 20))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        left -= len(chunk)
         try:
             db = sqlite3.connect(os.path.join(tmp, "gservices.db"))
             try:
