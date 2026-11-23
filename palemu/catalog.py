@@ -9,7 +9,8 @@ _OFFICIAL = ("https://ota.waydro.id/system/lineage/waydroid_x86_64/GAPPS.json",
              "https://ota.waydro.id/vendor/waydroid_x86_64/MAINLINE.json")
 
 
-def _atv(channel):
+def _atv(channel: str) -> tuple:
+    """The OTA feeds of a WayDroid-ATV channel: (system, vendor)."""
     base = "https://waydroid-atv.github.io/ota/" + channel
     return (base + "/system/lineage/waydroid_x86_64/GAPPS.json", base + "/vendor/waydroid_x86_64/MAINLINE.json")
 
@@ -77,13 +78,13 @@ VERSIONS = {
 DEFAULT = "13"
 
 
-def get(key, field, default=None):
+def get(key: str, field: str, default=None):
     """A version's field; default also for a version we don't offer (stock's Android 10, or
     None: not known yet)."""
     return VERSIONS.get(key, {}).get(field, default)
 
 
-def key_for_sdk(sdk):
+def key_for_sdk(sdk: int):
     """The version an image of this API level is, or None (e.g. stock Waydroid on Android 10)."""
     for k, v in VERSIONS.items():
         if v["sdk"] == sdk:
@@ -91,5 +92,5 @@ def key_for_sdk(sdk):
     return None
 
 
-def label(key):
+def label(key: str) -> str:
     return "Android {}{}".format(key, " (experimental)" if get(key, "experimental") else "")

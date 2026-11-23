@@ -16,7 +16,8 @@ import os
 from typing import Optional
 
 from .. import catalog, devices, gpu, stock
-from ..instance import PROTECTED_PROP_RE, Instance
+from ..instance import Instance
+from ..schema import PROTECTED_PROP_RE
 from . import armtrans, images, nvidia, webview
 from .graphics import graphics_key
 from .lxcconf import stock_args
@@ -173,7 +174,7 @@ def _write_base_prop(inst: Instance, a, tools) -> None:
     tools.helpers.lxc.make_base_props(a)
     base = os.path.join(inst.dir, "waydroid_base.prop")
     with open(base) as f:
-        # split("\n"), not splitlines(): see instance.validate_prop
+        # split("\n"), not splitlines(): see schema.validate_prop
         props = [p for p in f.read().split("\n") if p and not p.startswith(UPDATER_PROPS)]
     props.append("waydroid.updater.disabled=true")
     write_atomic(base, "\n".join(one_per_key(props)) + "\n")

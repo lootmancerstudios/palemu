@@ -10,7 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from .. import catalog, devices  # noqa: E402
-from ..instance import RESTART_SETTINGS, setting_default  # noqa: E402
+from ..schema import RESTART_SETTINGS, setting_default  # noqa: E402
 from ..session import desktop  # noqa: E402
 from .rows import (ACTIONS, ANDROID, ARM, IDLE, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
                    gpu_options, memory_options, resolution_presets, select, spin, switch, toggles, with_current,

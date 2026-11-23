@@ -15,6 +15,7 @@ import logging
 import os
 import shutil
 import sys
+from typing import Optional
 
 from . import paths
 
@@ -23,7 +24,8 @@ SUPPORTED = ((1, 5), (1, 6))
 _tools = None
 
 
-def stock_dir():
+def stock_dir() -> str:
+    """Where stock Waydroid's Python code is: next to its waydroid command."""
     exe = shutil.which("waydroid")
     if exe:
         return os.path.dirname(os.path.realpath(exe))
@@ -62,18 +64,18 @@ def tools():
     return t
 
 
-def version():
+def version() -> str:
     return tools().config.version
 
 
-def version_tuple():
+def version_tuple() -> tuple:
     try:
         return tuple(int(x) for x in version().split(".")[:2])
     except ValueError:
         return (0, 0)
 
 
-def check_version():
+def check_version() -> Optional[str]:
     """Return a warning string if the stock version is untested, else None."""
     v = version_tuple()
     if v not in SUPPORTED:
@@ -81,7 +83,7 @@ def check_version():
     return None
 
 
-def make_args(work, config, **extra):
+def make_args(work: str, config: str, **extra):
     """Build an ``args`` namespace the stock helpers accept."""
     a = argparse.Namespace()
     a.cache = {}
@@ -99,6 +101,7 @@ def make_args(work, config, **extra):
 
 
 def load_stock_cfg():
+    """Stock Waydroid's own waydroid.cfg."""
     cfg = configparser.ConfigParser(interpolation=None)
     if os.path.isfile(paths.STOCK_CFG):
         cfg.read(paths.STOCK_CFG)
@@ -109,12 +112,12 @@ def load_stock_cfg():
     return cfg
 
 
-def stock_images_path(cfg=None):
+def stock_images_path(cfg=None) -> str:
     cfg = cfg or load_stock_cfg()
     return cfg["waydroid"].get("images_path", paths.STOCK_WORK + "/images")
 
 
-def lxc_snippets():
+def lxc_snippets() -> list:
     """Return the stock LXC config snippets in the order set_lxc_config uses."""
     import subprocess
     cfgdir = os.path.join(tools().config.tools_src, "data", "configs")
@@ -135,18 +138,20 @@ def lxc_snippets():
     return texts
 
 
-def seccomp_profile():
+def seccomp_profile() -> str:
     return os.path.join(tools().config.tools_src, "data", "configs", "waydroid.seccomp")
 
 
-def android_env():
+def android_env() -> dict:
     return dict(tools().helpers.lxc.ANDROID_ENV)
 
 
 # Mapping from Android API level to (binder rpc protocol, servicemanager protocol).
 # Mirrors tools/helpers/protocol.py of upstream main (aidl5/aidl6 for API 35/36),
 # but only uses protocols the installed libgbinder knows about.
-def protocols_for_sdk(sdk, known=("aidl", "aidl2", "aidl3", "aidl4")):
+def protocols_for_sdk(sdk: int, known=("aidl", "aidl2", "aidl3", "aidl4")) -> tuple:
+    """The binder RPC and servicemanager protocols an Android SDK level speaks, as stock Waydroid
+    picks them; a servicemanager protocol libgbinder doesn't know falls back to aidl3."""
     if sdk < 28:
         rpc, sm = "aidl", "aidl"
     elif sdk < 30:
@@ -167,7 +172,7 @@ def protocols_for_sdk(sdk, known=("aidl", "aidl2", "aidl3", "aidl4")):
     return rpc, sm
 
 
-def known_sm_protocols():
+def known_sm_protocols() -> tuple:
     """Servicemanager protocols supported by the installed libgbinder."""
     known = ["aidl", "aidl2", "aidl3", "aidl4"]
     for lib in (paths.GBINDER_LIB, "/usr/lib/x86_64-linux-gnu/libgbinder.so.1", "/usr/lib/libgbinder.so.1",
@@ -185,7 +190,8 @@ def known_sm_protocols():
     return tuple(known)
 
 
-def read_prop_file(path, key):
+def read_prop_file(path: str, key: str) -> str:
+    """A property's value in a build.prop-style file, or ""."""
     try:
         with open(path) as f:
             for line in f:

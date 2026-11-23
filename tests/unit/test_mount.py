@@ -9,7 +9,7 @@ from unittest import mock
 from palemu.daemon import armtrans, magisk
 
 from palemu.daemon.util import overlay_opts
-from palemu.instance import RESTART_SETTINGS, setting_default, validate_setting
+from palemu.schema import RESTART_SETTINGS, setting_default, validate_setting
 
 
 class OverlayOptsTest(unittest.TestCase):

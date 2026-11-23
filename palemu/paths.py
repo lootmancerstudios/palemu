@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Filesystem locations and fixed names used by palemu."""
 import os
+from typing import Optional
 
 PKG_DIR = os.path.dirname(os.path.realpath(__file__))
 # Repo checkout and installed layout both keep data/ next to the package.
@@ -41,37 +42,40 @@ CGROUP_V2_NEEDED = ("Palemu needs the unified cgroup hierarchy (cgroup v2). On O
                     "rc_cgroup_mode=\"unified\" in /etc/rc.conf and reboot.")
 
 
-def systemd_booted():
+def systemd_booted() -> bool:
     """systemd is the init system (what sd_booted() checks)."""
     return os.path.isdir("/run/systemd/system")
 
 
-def instance_dir(iid):
+def instance_dir(iid: str) -> str:
     return os.path.join(INSTANCES_DIR, iid)
 
 
-def container_name(iid):
+def container_name(iid: str) -> str:
     return "plm-" + iid
 
 
-def lxc_dir(iid):
+def lxc_dir(iid: str) -> str:
     return os.path.join(LXC_PATH, container_name(iid))
 
 
-def staging_dir(iid):
+def staging_dir(iid: str) -> str:
+    """Where the daemon binds a running device's session sockets, root-owned."""
     return os.path.join(RUN_DIR, "instances", iid)
 
 
-def user_runtime_dir(iid, xdg_runtime_dir=None):
+def user_runtime_dir(iid: str, xdg_runtime_dir: Optional[str] = None) -> str:
+    """A device's session's own runtime directory: its proxy's socket, the NVIDIA renderer's."""
     base = xdg_runtime_dir or os.environ.get("XDG_RUNTIME_DIR") or "/run/user/{}".format(os.getuid())
     return os.path.join(base, "palemu", iid)
 
 
-def user_cache_dir():
+def user_cache_dir() -> str:
+    """Logs of the user's sessions and their windows."""
     base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
     return os.path.join(base, "palemu")
 
 
-def user_applications_dir():
+def user_applications_dir() -> str:
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     return os.path.join(base, "applications")

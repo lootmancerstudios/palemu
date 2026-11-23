@@ -27,7 +27,8 @@ from gi.repository import GLib
 
 from .. import __version__, catalog, gpu, paths, stock
 from ..glibcompat import signal_add
-from ..instance import ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, Instance, validate_adb_key, validate_prop
+from ..instance import Instance
+from ..schema import ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, validate_adb_key, validate_prop
 from ..netconfig import describe_blockers
 from . import container, graphics, images, nvidia, rootfs, rotation, storage, streams, wallpaper
 from .core import ACTIVE, CoreMixin

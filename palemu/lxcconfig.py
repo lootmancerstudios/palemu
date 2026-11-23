@@ -20,7 +20,8 @@ class ConfigError(Exception):
     pass
 
 
-def _split(line):
+def _split(line: str) -> tuple:
+    """'key = value' -> (key, value); (None, None) for other lines."""
     if "=" not in line or line.lstrip().startswith("#"):
         return None, None
     key, _, val = line.partition("=")
@@ -80,7 +81,7 @@ def build_config(snippets, *, rootfs, lxc_dir, bridge, mac, veth, uts_name, arch
     return text
 
 
-def check(text):
+def check(text: str) -> None:
     """Fail closed if a stock path or placeholder survived."""
     for line in text.splitlines():
         key, val = _split(line)
@@ -93,7 +94,7 @@ def check(text):
             raise ConfigError("unexpanded placeholder {} in: {}".format(m.group(0), line))
 
 
-def parse_cpus(text):
+def parse_cpus(text: str) -> list:
     """'0-3,8' -> [0, 1, 2, 3, 8]"""
     out = []
     for part in text.strip().split(","):
@@ -103,7 +104,7 @@ def parse_cpus(text):
     return out
 
 
-def pick_cpus(cpus, host_cpus, busy=(), cores=None):
+def pick_cpus(cpus: str, host_cpus: list, busy=(), cores: dict = None) -> str:
     """cpuset for a `cpus` limit with no cpuset of its own, or "" to leave it unpinned.
 
     A quota alone lets Android run threads on every host CPU: it spends the quota in a few ms
@@ -131,7 +132,7 @@ def pick_cpus(cpus, host_cpus, busy=(), cores=None):
 CPUSET_KEY = "lxc.cgroup2.cpuset.cpus"
 
 
-def config_cpuset(lines):
+def config_cpuset(lines) -> list:
     """CPUs a config's cpuset line pins to ([] = not pinned)."""
     for line in lines:
         key, val = _split(line)
@@ -140,7 +141,8 @@ def config_cpuset(lines):
     return []
 
 
-def cgroup_limits(cpus="", cpuset="", memory="", period=100000):
+def cgroup_limits(cpus: str = "", cpuset: str = "", memory: str = "", period: int = 100000) -> list:
+    """The cgroup v2 lines for a CPU limit (cpu.max over period µs), a pin and a memory limit."""
     lines = []
     if cpus:
         quota = max(1000, int(float(cpus) * period))
@@ -152,7 +154,7 @@ def cgroup_limits(cpus="", cpuset="", memory="", period=100000):
     return lines
 
 
-def _entry(src, dst, fstype="none", options="rbind,create=file 0 0"):
+def _entry(src: str, dst: str, fstype: str = "none", options: str = "rbind,create=file 0 0") -> str:
     for p in (src, dst):
         if any(c in p for c in " \t\n\r"):
             raise ConfigError("path contains whitespace: {!r}".format(p))

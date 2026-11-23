@@ -5,7 +5,7 @@ import sys
 
 from .. import devices
 from ..client import DaemonError, stop_session
-from ..instance import RESTART_SETTINGS, SETTINGS
+from ..schema import RESTART_SETTINGS, SETTINGS
 from ..session import desktop
 from .common import ACTIVE, daemon, die, print_table, settings_from_args, stop_stock
 

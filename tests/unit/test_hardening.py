@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from palemu.daemon import util
-from palemu.instance import ADMIN_SETTINGS, validate_prop, validate_setting
+from palemu.schema import ADMIN_SETTINGS, validate_prop, validate_setting
 from palemu.session import desktop, services
 
 from palemu.daemon import creating, main

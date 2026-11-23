@@ -10,6 +10,7 @@ import glob
 import os
 import re
 import subprocess
+from typing import Optional
 
 from . import catalog
 
@@ -46,18 +47,19 @@ NVIDIA_PROPS = {
 }
 
 
-def vkms_supported():
+def vkms_supported() -> bool:
     """Does the kernel's vkms make devices through configfs (Linux 6.19+)? Rendering in software
     on 14 and 17, and on NVIDIA, draws into such a hidden device."""
     r = subprocess.run(["modinfo", "-p", "vkms"], capture_output=True, text=True)
     return "create_default_dev" in r.stdout
 
 
-def _driver(card):
+def _driver(card: str) -> str:
+    """The kernel driver behind a DRM card (i915, amdgpu, nvidia...)."""
     return os.path.basename(os.path.realpath("/sys/class/drm/{}/device/driver".format(card)))
 
 
-def host_gpu():
+def host_gpu() -> Optional[str]:
     """The render node stock Waydroid would pick: one not driven by NVIDIA's driver (nor vgem's
     faux device), or None."""
     for node in sorted(glob.glob("/dev/dri/renderD*")):
@@ -66,7 +68,7 @@ def host_gpu():
     return None
 
 
-def nvidia_display():
+def nvidia_display() -> bool:
     """Does a GPU on NVIDIA's driver show the desktop (drive a connected output)? Then buffers
     from another GPU can't be shown (GNOME on NVIDIA can't import them)."""
     for status in glob.glob("/sys/class/drm/card*-*/status"):
@@ -77,7 +79,7 @@ def nvidia_display():
     return False
 
 
-def _pci_name(vendor, device):
+def _pci_name(vendor: str, device: str) -> Optional[str]:
     """The model from pci.ids, its marketing name when it has one ("GB206 [GeForce RTX 5060 Ti]"
     -> "GeForce RTX 5060 Ti"), or None."""
     for path in PCI_IDS:
@@ -96,7 +98,7 @@ def _pci_name(vendor, device):
     return None
 
 
-def gpus():
+def gpus() -> list:
     """The host's GPUs with a render node, in PCI order: "GPU 0: NVIDIA GeForce RTX 5060 Ti", ..."""
     found = []
     for node in sorted(glob.glob("/dev/dri/renderD*")):
@@ -120,7 +122,7 @@ def gpus():
     return [Gpu(pci, "GPU {}: {}".format(i, name), driver, node) for i, (pci, name, driver, node) in enumerate(found)]
 
 
-def _nvidia_model(pci):
+def _nvidia_model(pci: str) -> Optional[str]:
     """NVIDIA's driver knows its cards' names before pci.ids does."""
     try:
         with open("/proc/driver/nvidia/gpus/{}/information".format(pci)) as f:
@@ -132,7 +134,7 @@ def _nvidia_model(pci):
     return None
 
 
-def mode(android, setting):
+def mode(android: Optional[str], setting: str) -> tuple:
     """(mode, render node of a picked GPU or None) of a device of this Android version (None:
     stock Waydroid's own, on Android 10) with this gpu setting, on this host. The daemon
     refuses what can't run (NVIDIA without a build or driver); ValueError: the picked GPU is gone."""

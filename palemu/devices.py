@@ -44,11 +44,11 @@ PRESETS = OrderedDict([
 ])
 
 
-def label(key):
+def label(key: str) -> str:
     return PRESETS.get(key, (key,))[0]
 
 
-def props_for(key, custom_props=None):
+def props_for(key: str, custom_props: dict = None) -> dict:
     """ro.product.waydroid.* and build/hardware props for a preset ('custom' takes them from custom_props)."""
     src = custom_props or {}
     if key == "custom":
@@ -68,7 +68,7 @@ def props_for(key, custom_props=None):
     return out
 
 
-def build_props(dev_props, image):
+def build_props(dev_props: dict, image: dict) -> dict:
     """What a production build reports instead of the image's userdebug one: ro.build.* and each
     partition's type, tags, fingerprint and incremental, derived from props_for() (dev_props)
     and the image's own IMAGE_PROPS (image). The image's real build id stays. Not ro.build.type: with

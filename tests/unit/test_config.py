@@ -4,8 +4,8 @@ import tempfile
 import unittest
 
 from palemu import lxcconfig
-from palemu.instance import (Instance, mac_for_index, validate_id, validate_prop,
-                                     validate_setting)
+from palemu.instance import Instance, mac_for_index, validate_id
+from palemu.schema import validate_prop, validate_setting
 from palemu.netconfig import (HOSTS_BEGIN, HOSTS_END, NetConfig, describe_blockers, dhcp_hosts_text,
                                         etc_hosts_text, firewall_blockers, host_names, opening_rules)
 from palemu.registry import allocate_index
@@ -181,17 +181,17 @@ class InstanceTest(unittest.TestCase):
 
     def test_resource_defaults_follow_host_memory(self):
         from unittest import mock
-        from palemu import instance
-        with mock.patch.object(instance, "host_memory_bytes", return_value=30 * 1024 ** 3):
-            self.assertEqual(instance.default_memory(), "4G")
-        with mock.patch.object(instance, "host_memory_bytes", return_value=4 * 1024 ** 3):
-            self.assertEqual(instance.default_memory(), "2G")
-        with mock.patch.object(instance.os, "cpu_count", return_value=1):
-            self.assertEqual(instance.default_cpus(), "1")
+        from palemu import schema
+        with mock.patch.object(schema, "host_memory_bytes", return_value=30 * 1024 ** 3):
+            self.assertEqual(schema.default_memory(), "4G")
+        with mock.patch.object(schema, "host_memory_bytes", return_value=4 * 1024 ** 3):
+            self.assertEqual(schema.default_memory(), "2G")
+        with mock.patch.object(schema.os, "cpu_count", return_value=1):
+            self.assertEqual(schema.default_cpus(), "1")
 
     def test_unset_settings_read_as_defaults(self):
         inst = Instance.new("5", 5, 1000, "1-1", {}, {})
-        from palemu.instance import default_cpus, default_memory
+        from palemu.schema import default_cpus, default_memory
         self.assertEqual(inst.get("memory"), default_memory())
         self.assertEqual(inst.get("cpus"), default_cpus())
         self.assertEqual(inst.get("name"), "Instance 5")
@@ -260,7 +260,7 @@ class InstanceTest(unittest.TestCase):
 
 class AdbNamesTest(unittest.TestCase):
     def test_adb_key(self):
-        from palemu.instance import validate_adb_key
+        from palemu.schema import validate_adb_key
         key = "QAAAA" + "b3BlbnNzaC1yc2E" * 30 + "= user@host"
         self.assertEqual(validate_adb_key(key + "\n"), key)
         for bad in ("short= x@y", key + "\nsecond line", key.replace("@", "@$(reboot)"), key + "; rm"):

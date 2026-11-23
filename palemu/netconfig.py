@@ -5,6 +5,7 @@ import ipaddress
 import json
 import re
 import subprocess
+from typing import Optional
 
 from . import paths
 from .instance import MAX_INDEX
@@ -27,7 +28,8 @@ LEGACY_DEFAULT = AUTO_SUBNETS[0]   # what daemon.conf used to set; treated as au
 CATCH_ALL_PREFIX = 8
 
 
-def read_auto_subnet():
+def read_auto_subnet() -> Optional[str]:
+    """The subnet an automatic network last moved to, if it is still one of ours."""
     try:
         with open(paths.AUTO_SUBNET_FILE) as f:
             subnet = f.read().strip()
@@ -36,7 +38,7 @@ def read_auto_subnet():
         return None
 
 
-def write_auto_subnet(subnet):
+def write_auto_subnet(subnet: str) -> None:
     import os
     os.makedirs(paths.STATE_DIR, exist_ok=True)
     tmp = paths.AUTO_SUBNET_FILE + ".tmp"
@@ -46,7 +48,7 @@ def write_auto_subnet(subnet):
 
 
 class NetConfig:
-    def __init__(self, bridge, subnet, use_nft=False, isolate=True, auto=False):
+    def __init__(self, bridge: str, subnet: str, use_nft: bool = False, isolate: bool = True, auto: bool = False):
         if len(bridge) > 15:
             raise ValueError("bridge name must be at most 15 characters")
         self.bridge = bridge
@@ -60,7 +62,9 @@ class NetConfig:
         self.auto = auto
 
     @classmethod
-    def load(cls, path=None):
+    def load(cls, path: Optional[str] = None) -> "NetConfig":
+        """The network's settings from the [network] section of /etc/palemu/daemon.conf, an automatic
+        subnet resolved."""
         cfg = configparser.ConfigParser(interpolation=None)
         cfg.read(path or paths.CONFIG_FILE)
         sec = cfg["network"] if "network" in cfg else {}
@@ -77,12 +81,13 @@ class NetConfig:
     def gateway(self):
         return self.network.network_address + 1
 
-    def ip_for_index(self, index):
+    def ip_for_index(self, index: int):
+        """A device's fixed address: .10 + its number (#0 at .10)."""
         if not 0 <= index <= MAX_INDEX:
             raise ValueError("index out of range")
         return self.network.network_address + 10 + index
 
-    def env(self):
+    def env(self) -> dict:
         """Environment for data/palemu-net.sh."""
         return {
             "PLM_BRIDGE": self.bridge,
@@ -98,10 +103,10 @@ class NetConfig:
             "PLM_ISOLATE": "true" if self.isolate else "false",
         }
 
-    def env_file_text(self):
+    def env_file_text(self) -> str:
         return "".join("{}={}\n".format(k, v) for k, v in sorted(self.env().items()))
 
-    def overlapping_routes(self, routes=None, network=None):
+    def overlapping_routes(self, routes: list = None, network=None) -> list:
         """Routes (other than our own bridge) that overlap the subnet (or network)."""
         network = network or self.network
         if routes is None:
@@ -119,7 +124,7 @@ class NetConfig:
                 bad.append("{} dev {}".format(dst, r.get("dev", "?")))
         return bad
 
-    def free_subnet(self, routes=None):
+    def free_subnet(self, routes: list = None) -> Optional[str]:
         """The first automatic subnet no route of the host's overlaps (ours first); None if all are taken."""
         if routes is None:
             routes = host_routes()
@@ -128,7 +133,7 @@ class NetConfig:
                 return cand
         return None
 
-    def move_to(self, subnet):
+    def move_to(self, subnet: str):
         """Switch subnet; returns a function mapping an address of the old subnet to the new one."""
         old = self.network
         self.network = ipaddress.ip_network(subnet, strict=True)
@@ -136,7 +141,8 @@ class NetConfig:
         return lambda ip: str(new.network_address + (int(ipaddress.ip_address(ip)) - int(old.network_address)))
 
 
-def host_routes():
+def host_routes() -> list:
+    """The host's IPv4 routes, all tables, as `ip -j` gives them; [] if it can't tell."""
     try:
         out = subprocess.run(["ip", "-j", "-4", "route", "show", "table", "all"],
                              capture_output=True, text=True, check=True).stdout
@@ -145,7 +151,7 @@ def host_routes():
         return []
 
 
-def dhcp_hosts_text(entries):
+def dhcp_hosts_text(entries: list) -> str:
     """entries: iterable of (mac, ip) -> dnsmasq --dhcp-hostsfile content."""
     return "".join("{},{}\n".format(mac, ip) for mac, ip in sorted(entries))
 
@@ -155,7 +161,7 @@ HOSTS_END = "# END palemu"
 HOSTS_ENTRY_RE = re.compile(r"^[0-9a-fA-F.:]+ palemu-[a-z0-9-]+$")   # also what uninstall.sh's sed removes
 
 
-def host_names(instances):
+def host_names(instances: list) -> dict:
     """[(id, display name)] -> {id: "palemu-<name>"}, unique (a clash gets "-<id>")."""
     names, used = {}, set()
     for iid, name in sorted(instances, key=lambda i: int(i[0])):
@@ -168,7 +174,7 @@ def host_names(instances):
     return names
 
 
-def etc_hosts_text(text, entries):
+def etc_hosts_text(text: str, entries: list) -> str:
     """/etc/hosts with our block replaced by entries [(ip, host)] (removed when there are none).
     Lines outside the block are kept as they are."""
     lines = text.splitlines()
@@ -197,7 +203,7 @@ NFT_TABLE = "palemu"           # net.sh's PLM_NFT_TABLE
 OUR_RULE_COMMENT = "palemu"    # tags the rules opening_rules adds to the host's tables
 
 
-def firewall_blockers(ruleset, backend):
+def firewall_blockers(ruleset, backend: str) -> list:
     """The host's nftables base chains that drop what our rules accept: [(family, table, chain, hook)]
     on the input or forward hook with policy drop. ruleset: `nft -j list ruleset` output; backend:
     what net.sh wrote to network_up. With "iptables-nft" our rules come first in iptables' own ip
@@ -214,7 +220,7 @@ def firewall_blockers(ruleset, backend):
     return out
 
 
-def opening_rules(blockers, bridge):
+def opening_rules(blockers: list, bridge: str) -> list:
     """nft commands letting the bridge through the blocking chains: forwarding both ways, and DHCP
     and DNS to the host. Each rule carries OUR_RULE_COMMENT, for net.sh's close-firewall."""
     tag = ["comment", '"{}"'.format(OUR_RULE_COMMENT)]
@@ -229,7 +235,7 @@ def opening_rules(blockers, bridge):
     return cmds
 
 
-def describe_blockers(blockers):
+def describe_blockers(blockers: list) -> str:
     """For the user: "table inet filter (input, forward)", one table per line."""
     tables = {}
     for family, table, chain, _hook in blockers:

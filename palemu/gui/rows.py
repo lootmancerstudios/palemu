@@ -11,7 +11,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Adw, Gtk, Pango  # noqa: E402
 
 from .. import catalog, gpu  # noqa: E402
-from ..instance import host_memory_bytes  # noqa: E402
+from ..schema import host_memory_bytes  # noqa: E402
 
 # Display presets: (width, height, dpi)
 TABLET = [(960, 540, 160), (1280, 720, 240), (1600, 900, 240), (1920, 1080, 280), (2560, 1440, 360)]

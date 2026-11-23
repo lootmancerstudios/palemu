@@ -14,7 +14,8 @@ from typing import Optional
 from gi.repository import GLib
 
 from .. import catalog, paths, stock, stockctl
-from ..instance import ADMIN_SETTINGS, MAX_PROPS, SETTINGS, Instance, validate_id, validate_prop, validate_setting
+from ..instance import Instance, validate_id
+from ..schema import ADMIN_SETTINGS, MAX_PROPS, SETTINGS, validate_prop, validate_setting
 from ..registry import allocate_index
 from . import images, rootfs, storage
 from .errors import Error

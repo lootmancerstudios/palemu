@@ -11,6 +11,6 @@ except (ImportError, ValueError, AttributeError):  # older PyGObject
     _signal_add = GLib.unix_signal_add
 
 
-def signal_add(signum, callback, *args):
+def signal_add(signum: int, callback, *args) -> int:
     """Run callback(*args) on the main loop when signum arrives."""
     return _signal_add(GLib.PRIORITY_HIGH, signum, lambda *_: callback(*args) or False)

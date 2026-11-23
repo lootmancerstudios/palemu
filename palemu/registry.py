@@ -8,7 +8,7 @@ get the lowest free number, so numbers of deleted instances are reused.
 from .instance import MAX_INDEX
 
 
-def allocate_index(used):
+def allocate_index(used: list) -> int:
     """Return the lowest free number in 1..MAX_INDEX."""
     used = set(used)
     for cand in range(1, MAX_INDEX + 1):

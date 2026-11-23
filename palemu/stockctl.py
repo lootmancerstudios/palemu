@@ -11,7 +11,7 @@ import time
 CGROUP = "/sys/fs/cgroup/lxc.payload.waydroid"
 
 
-def container_state():
+def container_state() -> str:
     """Stock container state read from its cgroup.
 
     Deliberately does not ask the stock container service: stock Waydroid
@@ -28,7 +28,7 @@ def container_state():
         return "STOPPED"
 
 
-def session_running():
+def session_running() -> bool:
     try:
         import dbus
         return bool(dbus.SessionBus().name_has_owner("id.waydro.Session"))
@@ -36,16 +36,17 @@ def session_running():
         return False
 
 
-def status():
+def status() -> dict:
     return {"session": "RUNNING" if session_running() else "STOPPED", "container": container_state()}
 
 
-def state():
+def state() -> str:
     """RUNNING, FROZEN or STOPPED."""
     return container_state()
 
 
-def stop(timeout=60):
+def stop(timeout: float = 60) -> None:
+    """`waydroid session stop`, then wait for stock's container to stop."""
     try:
         subprocess.run(["waydroid", "session", "stop"], capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -53,7 +54,7 @@ def stop(timeout=60):
     _wait(lambda: container_state() == "STOPPED", 30)
 
 
-def _wait(cond, timeout):
+def _wait(cond, timeout: float) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         if cond():

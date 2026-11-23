@@ -15,7 +15,8 @@ from unittest import mock
 from palemu import catalog, gpu
 from palemu.daemon import (container, cpus, fixes, gapps, graphics, hostdev, images, layers, lxcconf, main, nvidia,
                            propareas, props, rootfs, storage, util)
-from palemu.instance import CREATE_ONLY, Instance, validate_setting
+from palemu.instance import Instance
+from palemu.schema import CREATE_ONLY, validate_setting
 
 
 class CatalogTest(unittest.TestCase):
