@@ -1,9 +1,9 @@
-# Publish a GitHub release with the .deb when a version tag (v*) is pushed.
-name: Release
+# Build the .deb and publish it as a GitHub release, run by hand from the Actions tab for a
+# version tag (v*). Not on tag pushes: releases are made with scripts/make-release.sh's archive.
+name: Release (.deb)
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
