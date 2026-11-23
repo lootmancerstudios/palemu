@@ -433,7 +433,7 @@ class FrameTest(unittest.TestCase):
             users = [j for j, (o, op) in enumerate(ops) if o == pool]
             self.assertTrue(all(j > i for j in users))
         geo = [args(p, "iiii") for o, op, p in out if o == XS and op == P.XDG_SURFACE_SET_WINDOW_GEOMETRY]
-        self.assertEqual(geo[-1], [0, -32, 640 + 40, 360 + 32])
+        self.assertEqual(geo[-1], [0, 0, 640 + 40, 360 + 32])        # the frame inside the toplevel
         for fd in h.c2s.fds:
             os.close(fd)
 
@@ -710,14 +710,14 @@ class WindowStateTest(unittest.TestCase):
         h = self.h
         out = self.configure(1366, 736, P.XDG_TOPLEVEL_STATE_MAXIMIZED)
         geo = [args(p, "iiii") for o, op, p in out if o == XS and op == P.XDG_SURFACE_SET_WINDOW_GEOMETRY]
-        self.assertEqual(geo[-1], [0, -32, 1366, 736])                       # exactly the maximized size
+        self.assertEqual(geo[-1], [0, 0, 1366, 736])                        # exactly the maximized size
         area = (1366 - 40, 736 - 32)
         self.assertAlmostEqual(h.s.zoom, min(area[0] / 1280, area[1] / 720))
         dest = [args(p, "ii") for o, op, p in out if o == V0]
-        self.assertEqual(dest[-1], list(area))                              # black letterbox fills the area
+        self.assertEqual(dest[-1], [1366, 736])                             # the toplevel spans the window
         pos = [args(p, "ii") for o, op, p in out if o == LSUB]
-        dw = int(round(1280 * h.s.zoom))
-        self.assertEqual(pos[-1][0], (area[0] - dw) // 2)                   # content centred
+        dw, dh = int(round(1280 * h.s.zoom)), int(round(720 * h.s.zoom))
+        self.assertEqual(pos[-1], [(area[0] - dw) // 2, 32 + (area[1] - dh) // 2])   # centred, below the title
         # un-maximize restores the previous zoom
         self.configure(0, 0)
         self.assertAlmostEqual(h.s.zoom, 0.5)
@@ -767,6 +767,24 @@ class WindowStateTest(unittest.TestCase):
         self.assertEqual(h.ev(msg(KBD, P.WL_KEYBOARD_EV_ENTER, "uoa", 3, title, b"")), [])
         self.assertEqual(h.ev(msg(KBD, P.WL_KEYBOARD_EV_KEY, "uuuu", 4, 0, 30, 1)), [])
         self.assertEqual(h.ev(msg(KBD, 2, "uo", 5, title)), [])
+
+    def test_frame_lies_inside_the_toplevel(self):
+        """Compositors route input by the toplevel's bounds (Hyprland strictly): the title bar and
+        the toolbar are inside them, with the picture below the title bar."""
+        h = self.h
+        h.server_out()
+        h.s.apply_now()
+        out = h.server_out()
+        f = h.s.window.frame
+        dw, dh = h.s.content_size()
+        sub_pos = {o: args(p, "ii") for o, op, p in out if op == P.WL_SUBSURFACE_SET_POSITION}
+        self.assertEqual(sub_pos[f["title_sub"]], [0, 0])
+        self.assertEqual(sub_pos[f["toolbar_sub"]], [dw, 32])
+        self.assertEqual(sub_pos[LSUB], [0, 32])
+        top = [args(p, "ii") for o, op, p in out if o == V0]
+        self.assertEqual(top[-1], [dw + 40, dh + 32])
+        geo = [args(p, "iiii") for o, op, p in out if o == XS and op == P.XDG_SURFACE_SET_WINDOW_GEOMETRY]
+        self.assertEqual(geo[-1], [0, 0, dw + 40, dh + 32])
 
     def test_nav_glyphs_render(self):
         from palemu.session import frame

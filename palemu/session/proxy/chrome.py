@@ -125,6 +125,8 @@ class ChromeMixin:
         # maximized or tiled, the frame hugs the window and the picture is centred inside
         dw, dh = self.fill_area() or self.content_size()
         toolbar, title, border = fr.TOOLBAR_W, self.title_h, fr.BORDER
+        ix, iy = self.frame_inset()
+        ox, oy = ox + ix, oy + iy               # the picture area's top-left
         if not self.cfg.nested:
             out.append(msg(f["title_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox, oy - title))
         out.append(msg(f["toolbar_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox + dw, oy))

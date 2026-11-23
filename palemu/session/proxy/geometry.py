@@ -57,6 +57,20 @@ class GeometryMixin:
         """What the frame adds to the picture: the toolbar's width and the title bar's height."""
         return (fr.TOOLBAR_W, self.title_h) if self.framed else (0, 0)
 
+    def frame_inside(self) -> bool:
+        """The HWC's toplevel surface spans the frame too, with the picture below the title bar.
+
+        Compositors route input by the toplevel surface's bounds (Hyprland strictly), so a frame
+        hanging outside them misses most clicks. Android 11 draws its picture on the toplevel
+        itself, which can't be stretched over the frame: there the frame stays outside.
+        """
+        return bool(self.framed and not self.window.own_vp)
+
+    def frame_inset(self) -> Point:
+        """Where the picture's area starts in the toplevel surface: below the title bar when the
+        frame is inside it."""
+        return (0, self.title_h) if self.frame_inside() else (0, 0)
+
     @property
     def turn(self) -> int:
         """The wl_output transform that shows Android's picture upright.
@@ -105,7 +119,11 @@ class GeometryMixin:
     def content_offset(self) -> Point:
         """Where the HWC's subsurfaces go in its toplevel surface."""
         # Android 11 draws on the toplevel itself, which can't move: area_origin moves the rest
-        return (0, 0) if self.window and self.window.own_vp else self.centre_offset()
+        if self.window and self.window.own_vp:
+            return 0, 0
+        cx, cy = self.centre_offset()
+        ix, iy = self.frame_inset()
+        return cx + ix, cy + iy
 
     def area_origin(self) -> Point:
         """The fill area's top-left in the toplevel surface.
@@ -128,6 +146,8 @@ class GeometryMixin:
             return ox, oy, w.fs_size[0], w.fs_size[1]
         aw, ah = self.fill_area() or self.content_size()
         toolbar, title = self.frame_extent()
+        if self.frame_inside():
+            return 0, 0, aw + toolbar, ah + title
         return ox, oy - title, aw + toolbar, ah + title
 
     # -- mapping between the picture and Android ----------------------------------------------
@@ -156,7 +176,11 @@ class GeometryMixin:
     def scaled_dest(self, sid: int, w: int, h: int) -> Size:
         """The on-screen size of a surface the HWC sized (w, h) in Android's pixels."""
         if self.window and sid == self.window.surface:
-            return self.fill_area() or self.content_size()
+            aw, ah = self.fill_area() or self.content_size()
+            if self.frame_inside():
+                toolbar, title = self.frame_extent()
+                return aw + toolbar, ah + title
+            return aw, ah
         w, h = self._sideways(w, h)
         z = self.zoom or 1.0
         return at_least_one(w * z, h * z, math.ceil)       # up: no seam between layers
