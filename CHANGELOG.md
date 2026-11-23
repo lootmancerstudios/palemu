@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.3
+
+**A look of its own**
+- Palemu has its own icon: three screens fanned out, in the app menu, on every device's launcher
+  and in the About dialog. The main window is titled Palemu.
+- The About dialog shows what's new, the projects Palemu is built on, and a Troubleshooting page
+  with details to copy into a problem report.
+
+**Under the hood**
+- The window proxy, the daemon, the device sessions, the command line and the settings windows are
+  reorganised into smaller parts, each with one job. Nothing changes in how they work.
+- A notification still used the project's old name.
+
 ## 0.1.2
 
 **Warnings before anything that can't be taken back**

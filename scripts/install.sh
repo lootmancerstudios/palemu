@@ -76,7 +76,7 @@ echo "Installing to $D$LIBDIR"
 NEWLIB="$D$LIBDIR.new"
 rm -rf "$NEWLIB"
 mkdir -p "$NEWLIB"
-cp -r "$SRC/palemu" "$SRC/data" "$NEWLIB/"
+cp -r "$SRC/palemu" "$SRC/data" "$SRC/CHANGELOG.md" "$SRC/NOTICE" "$NEWLIB/"   # the last two: the About dialog
 find "$NEWLIB" -name __pycache__ -prune -exec rm -rf {} +
 chmod -R u=rwX,go=rX "$NEWLIB"
 chmod 755 "$NEWLIB"/data/*.sh

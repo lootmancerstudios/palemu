@@ -9,7 +9,6 @@ gi.require_version("Adw", "1")
 import dbus.mainloop.glib  # noqa: E402
 from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
-from .. import HOMEPAGE, __version__  # noqa: E402
 
 APP_ID = "com.palemu.Palemu"
 
@@ -37,13 +36,8 @@ class Application(Adw.Application):
         self.win.present()
 
     def about(self) -> None:
-        dlg = Adw.AboutDialog(application_name="Palemu", application_icon="palemu",
-                              version=__version__, license_type=Gtk.License.GPL_3_0,
-                              comments="Create and run Android devices with Waydroid: Android 11 to 17 with "
-                                       "Google Play, full GPU speed (NVIDIA too), side by side.")
-        if HOMEPAGE:
-            dlg.set_website(HOMEPAGE)
-        dlg.present(self.win)
+        from .about import about_dialog
+        about_dialog().present(self.win)
 
 
 def main() -> int:
