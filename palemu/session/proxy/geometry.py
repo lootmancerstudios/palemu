@@ -1,257 +1,294 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+"""Where Android's picture goes: its zoom, its rotation, and the window's size and placement.
+
+Android draws at its own resolution (``res``) in its display's natural orientation. The proxy
+shows that picture scaled by ``zoom`` and turned upright, inside a frame of our own, and lays
+the HWC's surfaces out to match. Everything here is arithmetic on that model, plus the messages
+that apply it to the compositor.
+"""
 import math
 import time
+from typing import Optional
+
 from .. import frame as fr
 from .. import wlproto as P
 from ..wlproto import msg
 from .common import PANEL_ALLOWANCE, ZOOM_MAX, ZOOM_MIN, rotate, rotate_rect
 
+Size = tuple[int, int]
+Point = tuple[int, int]
+
+UNSET_SOURCE = (-256,) * 4      # wp_viewport.set_source(-1, -1, -1, -1) in wl_fixed: no crop
+
+
+def clamp_zoom(z: float) -> float:
+    return max(ZOOM_MIN, min(ZOOM_MAX, z))
+
+
+def at_least_one(w: float, h: float, rounding=round) -> Size:
+    """A size the compositor accepts: whole pixels, never zero."""
+    return max(1, int(rounding(w))), max(1, int(rounding(h)))
+
 
 class GeometryMixin:
-    """Where the picture goes: zoom, rotation, the window's size and placement."""
+    """The picture's layout, and the messages that apply it."""
 
-    # -- geometry model -------------------------------------------------------------
-    @property
-    def framed(self):
-        return bool(self.cfg.frame and self.window and self.window.frame and not self.fullscreen)
+    # Android's display has to keep a new monitor mode this long before it follows it (seconds):
+    # display hotplugs in quick succession crash Android 13's SurfaceFlinger
+    FOLLOW_DELAY = 1.0
+
+    # -- the model ----------------------------------------------------------------------------
 
     @property
-    def fullscreen(self):
-        """The toplevel is, or (nested) the session's X11 window is: no frame."""
+    def fullscreen(self) -> bool:
+        """The window is fullscreen, or (nested) the session's X11 window is: no frame then."""
         return bool(self.window and (self.window.fullscreen or self.cfg.x11_fullscreen))
 
     @property
-    def title_h(self):
+    def framed(self) -> bool:
+        return bool(self.cfg.frame and self.window and self.window.frame and not self.fullscreen)
+
+    @property
+    def title_h(self) -> int:
+        # nested, the X11 window manager draws the title bar
         return 0 if self.cfg.nested else fr.TITLE_H
 
-    def frame_extent(self):
+    def frame_extent(self) -> Size:
+        """What the frame adds to the picture: the toolbar's width and the title bar's height."""
         return (fr.TOOLBAR_W, self.title_h) if self.framed else (0, 0)
 
     @property
-    def turn(self):
-        """wl_output transform that shows Android's picture upright. Android draws in its
-        display's natural orientation; its ROTATION_90 is the picture turned 90 degrees clockwise
-        there, so the compositor turns it back (transform 3: 270 degrees clockwise)."""
+    def turn(self) -> int:
+        """The wl_output transform that shows Android's picture upright.
+
+        Android's ROTATION_90 is its picture turned 90 degrees clockwise in the display's natural
+        orientation, so the compositor turns it back by 270 (transform 3). Compositors without
+        wl_compositor 2 can't turn buffers: the picture stays as Android draws it.
+        """
         return (4 - self.cfg.rotation) % 4 if self.comp_version >= 2 else 0
 
-    def view(self):
-        """Android's resolution as the picture is shown: res, turned with Android's display."""
-        if self.res and self.turn & 1:
-            return self.res[1], self.res[0]
-        return self.res
+    def _sideways(self, w, h):
+        """(w, h) as the turned picture shows them: swapped when it is a quarter turn round."""
+        return (h, w) if self.turn & 1 else (w, h)
 
-    def turned_pos(self, s):
-        """Where a subsurface the HWC placed in Android's frame goes in the turned picture."""
-        x, y = s.req_pos
-        if not self.turn or not self.res:
-            return x, y
-        # ponytail: a subsurface without a viewport counts as a point; the HWC's have viewports
-        w, h = s.req_dest or (0, 0)
-        return rotate_rect(x, y, w, h, *self.res, self.turn)[:2]
+    def view(self) -> Optional[Size]:
+        """Android's resolution the way the picture shows it."""
+        return self._sideways(*self.res) if self.res else self.res
 
-    def turned_src(self, src):
-        """A viewport source (wl_fixed) in the turned buffer's coordinates."""
-        if self.turn & 1 and src != (-256,) * 4:
-            # ponytail: exact for crops at the origin (the framebuffer target); a compositing
-            # HWC's other crops land on the mirrored region, still inside the buffer
-            return src[1], src[0], src[3], src[2]
-        return src
-
-    def turned_transform(self, t):
-        return (t & 4) | ((t + self.turn) & 3)
-
-    def content_size(self):
-        z = self.zoom or 1.0
+    def content_size(self) -> Size:
+        """The picture's size on screen: the view at the current zoom."""
         rw, rh = self.view() or (0, 0)
-        return max(1, int(round(rw * z))), max(1, int(round(rh * z)))
+        z = self.zoom or 1.0
+        return at_least_one(rw * z, rh * z)
 
-    def area(self):
-        """Size of the region the content is centred in (the HWC toplevel's size) when the
-        compositor dictates the window size (fullscreen, maximized, tiled); else None."""
+    def fill_area(self) -> Optional[Size]:
+        """The region the picture is centred in when the compositor sets the window's size
+        (fullscreen, maximized, tiled), without the frame; None while the window floats."""
         w = self.window
         if not w:
             return None
         if w.fullscreen and w.fs_size:
             return w.fs_size
         if w.fill_size:
-            b, t = self.frame_extent()
-            return max(1, w.fill_size[0] - b), max(1, w.fill_size[1] - t)
+            toolbar, title = self.frame_extent()
+            return max(1, w.fill_size[0] - toolbar), max(1, w.fill_size[1] - title)
         return None
 
-    def centring(self):
-        """How far the picture is from the area's top-left when it is centred in the area."""
-        a = self.area()
-        if not a or not self.res:
+    def centre_offset(self) -> Point:
+        """How far the picture sits from the fill area's top-left, centred in it."""
+        area = self.fill_area()
+        if not area or not self.res:
             return 0, 0
         dw, dh = self.content_size()
-        return max(0, (a[0] - dw) // 2), max(0, (a[1] - dh) // 2)
+        return max(0, (area[0] - dw) // 2), max(0, (area[1] - dh) // 2)
 
-    def content_offset(self):
-        """Where the HWC's subsurfaces go in the toplevel surface (see area_origin for Android 11)."""
-        return (0, 0) if self.window and self.window.own_vp else self.centring()
+    def content_offset(self) -> Point:
+        """Where the HWC's subsurfaces go in its toplevel surface."""
+        # Android 11 draws on the toplevel itself, which can't move: area_origin moves the rest
+        return (0, 0) if self.window and self.window.own_vp else self.centre_offset()
 
-    def area_origin(self):
-        """The area's top-left in the toplevel surface. Android 11 draws its picture on the toplevel
-        itself, which can't move: the window (geometry and frame) moves around it instead. Not in
-        fullscreen: GNOME centres a fullscreen window's surfaces on black itself, and would centre
-        our offset backdrop instead of the picture."""
-        if not self.window or not self.window.own_vp or self.window.fullscreen:
+    def area_origin(self) -> Point:
+        """The fill area's top-left in the toplevel surface.
+
+        Android 11 draws its picture on the toplevel, which can't move, so the window geometry and
+        the frame move around it instead. Not in fullscreen: GNOME centres a fullscreen window's
+        surfaces on black itself, and would centre our offset backdrop rather than the picture.
+        """
+        w = self.window
+        if not w or not w.own_vp or w.fullscreen:
             return 0, 0
-        cx, cy = self.centring()
+        cx, cy = self.centre_offset()
         return -cx, -cy
 
-    def output_logical(self):
-        out = None
-        if self.surface_output in self.outputs:
-            out = self.outputs[self.surface_output]
-        elif self.outputs:
-            out = max(self.outputs.values(), key=lambda o: (o.get("mode") or (0, 0))[0] * (o.get("mode") or (0, 0))[1])
-        if not out or not out.get("mode"):
-            return None
-        sc = max(1, out.get("scale", 1))
-        return out["mode"][0] // sc, out["mode"][1] // sc
-
-    def fit_zoom(self, avail_w, avail_h):
-        if not self.res:
-            return 1.0
-        b, t = (fr.TOOLBAR_W, self.title_h) if (self.cfg.frame and not self.fullscreen) else (0, 0)
-        vw, vh = self.view()
-        z = min((avail_w - b) / vw, (avail_h - t) / vh)
-        return max(ZOOM_MIN, min(ZOOM_MAX, z))
-
-    def initial_zoom(self):
-        if self.cfg.zoom not in (None, "", "auto"):
-            return max(ZOOM_MIN, min(ZOOM_MAX, float(self.cfg.zoom) / 100.0))
-        out = self.output_logical()
-        if not out or not self.res:
-            return 1.0
-        return min(1.0, self.fit_zoom(out[0] - 2 * fr.BORDER, out[1] - PANEL_ALLOWANCE))
-
-    def scaled_dest(self, sid, w, h):
-        z = self.zoom or 1.0
-        win = self.window
-        if win and sid == win.surface:
-            return self.area() or self.content_size()
-        if self.turn & 1:
-            w, h = h, w
-        return max(1, int(math.ceil(w * z))), max(1, int(math.ceil(h * z)))
-
-    def scaled_pos(self, x, y):
-        z = self.zoom or 1.0
-        cx, cy = self.content_offset()
-        return int(round(x * z)) + cx, int(round(y * z)) + cy
-
-    def geometry(self):
+    def geometry(self) -> tuple[int, int, int, int]:
+        """The window geometry (xdg_surface.set_window_geometry): picture plus frame."""
         w = self.window
         ox, oy = self.area_origin()
         if w and w.fullscreen and w.fs_size:
             return ox, oy, w.fs_size[0], w.fs_size[1]
-        aw, ah = self.area() or self.content_size()
-        b, t = self.frame_extent()
-        return ox, oy - t, aw + b, ah + t
+        aw, ah = self.fill_area() or self.content_size()
+        toolbar, title = self.frame_extent()
+        return ox, oy - title, aw + toolbar, ah + title
 
-    def unscale_point(self, sid, x_fixed, y_fixed, pointer=False):
-        """Compositor surface coords -> what the HWC expects (Android px at scale 1)."""
-        z = self.zoom or 1.0
-        x, y = P.fixed_to_float(x_fixed), P.fixed_to_float(y_fixed)
+    # -- mapping between the picture and Android ----------------------------------------------
+
+    def turned_pos(self, s) -> Point:
+        """Where a subsurface the HWC placed in Android's frame lands in the turned picture."""
+        x, y = s.req_pos
+        if not self.turn or not self.res:
+            return x, y
+        # shortcut: a subsurface without a viewport counts as a point; the HWC's all have one
+        w, h = s.req_dest or (0, 0)
+        return rotate_rect(x, y, w, h, *self.res, self.turn)[:2]
+
+    def turned_src(self, src):
+        """A viewport source (wl_fixed x, y, w, h) in the turned buffer's coordinates."""
+        if self.turn & 1 and src != UNSET_SOURCE:
+            # shortcut: exact for crops at the origin (the framebuffer target); a compositing
+            # HWC's other crops land on the mirrored region, still inside the buffer
+            return src[1], src[0], src[3], src[2]
+        return src
+
+    def turned_transform(self, t: int) -> int:
+        """A buffer transform the HWC asked for, with our turn added (flips kept)."""
+        return (t & 4) | ((t + self.turn) & 3)
+
+    def scaled_dest(self, sid: int, w: int, h: int) -> Size:
+        """The on-screen size of a surface the HWC sized (w, h) in Android's pixels."""
         if self.window and sid == self.window.surface:
+            return self.fill_area() or self.content_size()
+        w, h = self._sideways(w, h)
+        z = self.zoom or 1.0
+        return at_least_one(w * z, h * z, math.ceil)       # up: no seam between layers
+
+    def scaled_pos(self, x: int, y: int) -> Point:
+        """A subsurface position in Android's pixels, on screen."""
+        z = self.zoom or 1.0
+        cx, cy = self.content_offset()
+        return int(round(x * z)) + cx, int(round(y * z)) + cy
+
+    def unscale_point(self, sid: int, x_fixed: int, y_fixed: int, pointer: bool = False):
+        """A position on one of the compositor's surfaces, as the HWC expects it: Android's pixels,
+        in the natural orientation (Android's input reader turns input itself)."""
+        x, y = P.fixed_to_float(x_fixed), P.fixed_to_float(y_fixed)
+        on_window = bool(self.window and sid == self.window.surface)
+        if on_window:
             cx, cy = self.content_offset()
             x, y = x - cx, y - cy
             if self.res:
+                # the letterbox round the picture is no part of Android's display
                 dw, dh = self.content_size()
                 x, y = min(max(x, 0.0), dw - 0.01), min(max(y, 0.0), dh - 0.01)
+        z = self.zoom or 1.0
         x, y = x / z, y / z
+        # Android 11's mouse isn't orientation-aware: it takes positions in the turned frame
         if self.turn and self.res and not (pointer and self.cfg.logical_pointer):
-            # back to Android's natural orientation: its input reader turns touches itself
-            # the focus or drag surface may be gone already (destroyed before its leave)
-            size = None if self.window and sid == self.window.surface else \
-                getattr(self.surfaces.get(sid), "req_dest", None)
-            rw, rh = size or self.res     # HWC adds the layer's offset after receiving local input
-            if self.turn & 1:
-                rw, rh = rh, rw
+            # the HWC adds a layer's offset itself, so positions are relative to the surface; one
+            # destroyed before its leave event counts as the whole display
+            size = None if on_window else getattr(self.surfaces.get(sid), "req_dest", None)
+            rw, rh = self._sideways(*(size or self.res))
             x, y = rotate(x, y, rw, rh, (4 - self.turn) % 4)
         return P.float_to_fixed(x), P.float_to_fixed(y)
 
-    # -- applying geometry ----------------------------------------------------------------
-    def _apply_messages(self, commit=True):
-        """Messages that bring every tree surface and the frame up to date."""
-        w = self.window
-        if not w or not self.res or self.zoom is None:
-            return []
-        out = []
-        S = self.surfaces.get(w.surface)
-        if S is None:
-            return []
-        turning = bool(self.turn or self.shown_turn)
-        self.shown_turn = self.turn
-        if turning:
-            out.extend(self._turn_messages(S))
-        if S.viewport and S.req_dest:
-            out.append(msg(S.viewport, P.WP_VIEWPORT_SET_DESTINATION, "ii", *self.scaled_dest(S.id, *S.req_dest)))
-        elif not S.viewport and (w.own_vp or self._own_viewport()):
-            out.append(msg(w.own_vp, P.WP_VIEWPORT_SET_DESTINATION, "ii", *self.content_size()))
-        for cid in S.children:
-            c = self.surfaces.get(cid)
-            if not c or c.parent != S.id:
-                continue
-            if turning:
-                out.extend(self._turn_messages(c))
-            if c.sub and c.req_pos is not None:
-                out.append(msg(c.sub, P.WL_SUBSURFACE_SET_POSITION, "ii", *self.scaled_pos(*self.turned_pos(c))))
-            if c.viewport and c.req_dest:
-                out.append(msg(c.viewport, P.WP_VIEWPORT_SET_DESTINATION, "ii", *self.scaled_dest(cid, *c.req_dest)))
-            if commit and not c.dirty and (turning or (c.viewport and c.req_dest)):
-                out.append(msg(cid, P.WL_SURFACE_COMMIT))
-        if w.req_geometry is not None or w.committed:
-            out.append(msg(w.xdg_surface, P.XDG_SURFACE_SET_WINDOW_GEOMETRY, "iiii", *self.geometry()))
-        out.extend(self._frame_messages())
-        if commit and not S.dirty:
-            out.append(msg(S.id, P.WL_SURFACE_COMMIT))
-        return out
+    # -- zoom ---------------------------------------------------------------------------------
 
-    def _turn_messages(self, s):
-        """The buffer transform (and viewport source) a tree surface needs for the current turn."""
-        out = [msg(s.id, P.WL_SURFACE_SET_BUFFER_TRANSFORM, "i", self.turned_transform(s.req_transform))]
-        if s.viewport and s.req_src:
-            out.append(msg(s.viewport, P.WP_VIEWPORT_SET_SOURCE, "iiii", *self.turned_src(s.req_src)))
-        return out
+    def output_size(self) -> Optional[Size]:
+        """The logical size of the monitor the window is on (the largest one before it is shown)."""
+        out = self.outputs.get(self.surface_output)
+        if out is None and self.outputs:
+            out = max(self.outputs.values(), key=lambda o: (o.get("mode") or (0, 0))[0] * (o.get("mode") or (0, 0))[1])
+        if not out or not out.get("mode"):
+            return None
+        scale = max(1, out.get("scale", 1))
+        return out["mode"][0] // scale, out["mode"][1] // scale
 
-    def rotated(self):
-        """Android turned its display (cfg.rotation): turn the picture and the window with it. A
-        window the compositor sizes refits; a floating one keeps its zoom."""
-        w = self.window
-        if w and (w.fs_size or w.fill_size):
-            self.zoom = self.fit_zoom(*(w.fs_size or w.fill_size))
-        self.request_apply()
+    def fit_zoom(self, avail_w: int, avail_h: int) -> float:
+        """The zoom at which the picture and its frame fill (avail_w, avail_h)."""
+        if not self.res:
+            return 1.0
+        toolbar, title = (fr.TOOLBAR_W, self.title_h) if (self.cfg.frame and not self.fullscreen) else (0, 0)
+        vw, vh = self.view()
+        return clamp_zoom(min((avail_w - toolbar) / vw, (avail_h - title) / vh))
 
-    def _own_viewport(self):
-        """Android 11's HWC draws on its toplevel's surface and scales nothing: the zoom needs a
-        viewport of ours there."""
-        vpr = self._bind("wp_viewporter", 1)
-        if vpr:
-            self.window.own_vp = self.new_id("viewport")
-            self.to_server(msg(vpr, P.WP_VIEWPORTER_GET_VIEWPORT, "no", self.window.own_vp, self.window.surface))
-        return self.window.own_vp
+    def initial_zoom(self) -> float:
+        """The device's zoom setting, or (auto) the largest at which it fits on the monitor,
+        never above 100%."""
+        if self.cfg.zoom not in (None, "", "auto"):
+            return clamp_zoom(float(self.cfg.zoom) / 100.0)
+        out = self.output_size()
+        if not out or not self.res:
+            return 1.0
+        return min(1.0, self.fit_zoom(out[0] - 2 * fr.BORDER, out[1] - PANEL_ALLOWANCE))
 
-    def apply_now(self):
-        # Computed now, so the dirty flags reflect everything the HWC has sent
-        for m in self._apply_messages():
-            self.to_server(m)
-
-    def set_zoom(self, z, report=True):
+    def set_zoom(self, z: float, report: bool = True) -> None:
         if not self.res:
             return
-        self.zoom = max(ZOOM_MIN, min(ZOOM_MAX, z))
+        self.zoom = clamp_zoom(z)
         self.request_apply()
         if report:
             self._report_zoom()
 
-    def _report_zoom(self):
+    def _report_zoom(self) -> None:
+        """Tell the session, which saves it as the device's zoom."""
         if self.zoom:
             self.emit("zoom {}".format(int(round(self.zoom * 100))))
 
-    def _window_mapped(self):
-        """First commit of the full-UI toplevel: create the frame."""
+    def _refit(self) -> None:
+        """A window the compositor sizes fits its new size; a floating one keeps its zoom."""
+        w = self.window
+        if w and (w.fs_size or w.fill_size):
+            self.zoom = self.fit_zoom(*(w.fs_size or w.fill_size))
+
+    def rotated(self) -> None:
+        """Android turned its display (cfg.rotation): turn the picture and the window with it."""
+        self._refit()
+        self.request_apply()
+
+    # -- following the monitor (match-display devices) ----------------------------------------
+
+    def monitor_mode(self) -> Optional[Size]:
+        """The mode of the monitor showing the window, for a device that matches its display."""
+        w = self.window
+        if self.match and w and w.committed and not self.cfg.nested:
+            return self.outputs.get(self.surface_output, {}).get("mode")
+        return None
+
+    def follow_display(self) -> None:
+        """Schedule Android's display to take its monitor's mode, once that mode has held.
+
+        Android's display then follows the monitor (a Moonlight client setting the host's
+        resolution, say). The HWC hotplugs its display at the size of any sized configure, so it
+        gets one once a new mode has held for FOLLOW_DELAY, with the states it last had. From then on
+        the HWC ignores wl_output modes, so with several monitors the window's is the one that
+        counts. Not nested: Weston's output is our own window there.
+        shortcut: a monitor turned to portrait still gives its landscape mode; swap it by the
+        output's transform if users ask.
+        """
+        mode = self.monitor_mode()
+        if not mode or mode == self.res:
+            self.follow_due = None
+        elif not self.follow_due or self.follow_due[1] != mode:
+            self.follow_due = (time.monotonic() + self.FOLLOW_DELAY, mode)
+
+    def _apply_monitor_mode(self) -> bool:
+        """follow_display's change, now that it is due. True if messages were queued."""
+        w, mode = self.window, self.monitor_mode()
+        if not mode or mode == self.res:
+            return False
+        self.res = mode
+        self.to_client(msg(w.toplevel, P.XDG_TOPLEVEL_EV_CONFIGURE, "iia", mode[0], mode[1], w.raw_states))
+        # refit as a new window does, or to the size the compositor gives; never saved as the zoom
+        if w.fs_size or w.fill_size:
+            self._refit()
+        else:
+            self.zoom = self.initial_zoom()
+        self.request_apply()
+        return True
+
+    # -- applying the layout ------------------------------------------------------------------
+
+    def _window_mapped(self) -> None:
+        """The full-UI toplevel's first commit: the frame appears and the layout is applied."""
         if self.zoom is None:
             self.zoom = self.initial_zoom()
         if self.cfg.frame and self._can_frame():
@@ -259,40 +296,69 @@ class GeometryMixin:
         self.request_apply()
         self.follow_display()
 
-    FOLLOW_DELAY = 1.0
+    def apply_now(self) -> None:
+        # built now, so the surfaces' dirty flags account for everything the HWC has sent
+        for m in self._layout_messages():
+            self.to_server(m)
 
-    def follow_display(self):
-        """A match-display device: Android's display takes the mode of its window's monitor, and
-        follows it (a Moonlight client setting the host's resolution, say). The HWC hotplugs its
-        display at the size of any sized configure, so it gets one once a new mode has held for
-        FOLLOW_DELAY, with the states it last had: hotplugs in quick succession crash Android 13's
-        SurfaceFlinger. From then on the HWC ignores wl_output modes, so on several monitors it's
-        the window's that counts. Not nested: Weston's output is our own window there.
-        shortcut: a monitor turned to portrait still gives its landscape mode; swap the mode by
-        its wl_output transform if users ask."""
-        mode = self.display_mode()
-        if not mode or mode == self.res:
-            self.follow_due = None
-        elif not self.follow_due or self.follow_due[1] != mode:
-            self.follow_due = (time.monotonic() + self.FOLLOW_DELAY, mode)
-
-    def display_mode(self):
+    def _layout_messages(self, commit: bool = True) -> list:
+        """Messages that bring every surface of the picture, and the frame, up to date."""
         w = self.window
-        if self.match and w and w.committed and not self.cfg.nested:
-            return self.outputs.get(self.surface_output, {}).get("mode")
-        return None
+        if not w or not self.res or self.zoom is None:
+            return []
+        top = self.surfaces.get(w.surface)
+        if top is None:
+            return []
+        turning = bool(self.turn or self.shown_turn)
+        self.shown_turn = self.turn
+        out = self._top_layout(top, turning)
+        for cid in top.children:
+            child = self.surfaces.get(cid)
+            if child and child.parent == top.id:
+                out.extend(self._child_layout(child, turning, commit))
+        if w.req_geometry is not None or w.committed:
+            out.append(msg(w.xdg_surface, P.XDG_SURFACE_SET_WINDOW_GEOMETRY, "iiii", *self.geometry()))
+        out.extend(self._frame_messages())
+        if commit and not top.dirty:
+            out.append(msg(top.id, P.WL_SURFACE_COMMIT))
+        return out
 
-    def _follow_now(self):
-        """follow_display's change, once due. True if messages were queued."""
-        w, mode = self.window, self.display_mode()
-        if not mode or mode == self.res:
-            return False
-        self.res = mode
-        self.to_client(msg(w.toplevel, P.XDG_TOPLEVEL_EV_CONFIGURE, "iia", mode[0], mode[1], w.raw_states))
-        # refit as for a new window, or to the size the compositor gives; never saved as the zoom
-        if w.fs_size or w.fill_size:
-            self.zoom = self.fit_zoom(*(w.fs_size or w.fill_size))
-        else:
-            self.zoom = self.initial_zoom()
-        self.request_apply()
-        return True
+    def _top_layout(self, top, turning: bool) -> list:
+        """The toplevel surface's turn and size."""
+        w = self.window
+        out = self._rotation_messages(top) if turning else []
+        if top.viewport and top.req_dest:
+            out.append(msg(top.viewport, P.WP_VIEWPORT_SET_DESTINATION, "ii", *self.scaled_dest(top.id, *top.req_dest)))
+        elif not top.viewport and (w.own_vp or self._make_own_viewport()):
+            out.append(msg(w.own_vp, P.WP_VIEWPORT_SET_DESTINATION, "ii", *self.content_size()))
+        return out
+
+    def _child_layout(self, child, turning: bool, commit: bool) -> list:
+        """One of the HWC's subsurfaces: its turn, place and size, and a commit when it changed
+        and the HWC has nothing pending on it (committing would take that along too early)."""
+        out = self._rotation_messages(child) if turning else []
+        if child.sub and child.req_pos is not None:
+            out.append(msg(child.sub, P.WL_SUBSURFACE_SET_POSITION, "ii", *self.scaled_pos(*self.turned_pos(child))))
+        sized = bool(child.viewport and child.req_dest)
+        if sized:
+            out.append(msg(child.viewport, P.WP_VIEWPORT_SET_DESTINATION, "ii",
+                           *self.scaled_dest(child.id, *child.req_dest)))
+        if commit and not child.dirty and (turning or sized):
+            out.append(msg(child.id, P.WL_SURFACE_COMMIT))
+        return out
+
+    def _rotation_messages(self, s) -> list:
+        """The buffer transform, and viewport source, a surface needs for the current turn."""
+        out = [msg(s.id, P.WL_SURFACE_SET_BUFFER_TRANSFORM, "i", self.turned_transform(s.req_transform))]
+        if s.viewport and s.req_src:
+            out.append(msg(s.viewport, P.WP_VIEWPORT_SET_SOURCE, "iiii", *self.turned_src(s.req_src)))
+        return out
+
+    def _make_own_viewport(self):
+        """Android 11's HWC draws on its toplevel and scales nothing: zooming needs a viewport of
+        ours there. Its id, or None without wp_viewporter."""
+        viewporter = self._bind("wp_viewporter", 1)
+        if viewporter:
+            self.window.own_vp = self.new_id("viewport")
+            self.to_server(msg(viewporter, P.WP_VIEWPORTER_GET_VIEWPORT, "no", self.window.own_vp, self.window.surface))
+        return self.window.own_vp

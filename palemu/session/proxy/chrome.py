@@ -107,7 +107,7 @@ class ChromeMixin:
         out = []
         dw, dh = self.content_size()
         ox, oy = self.area_origin()
-        backdrop = self.area() if w.own_vp and not w.fullscreen else None
+        backdrop = self.fill_area() if w.own_vp and not w.fullscreen else None
         if f["sizes"].get("backdrop") != backdrop:
             f["sizes"]["backdrop"] = backdrop
             out.extend(self._backdrop_messages(backdrop))
@@ -126,7 +126,7 @@ class ChromeMixin:
                     out.append(msg(f[kind], P.WL_SURFACE_COMMIT))
                     f["sizes"][kind] = "hidden"
             return out
-        dw, dh = self.area() or (dw, dh)     # maximized/tiled: frame hugs the window, content centred
+        dw, dh = self.fill_area() or (dw, dh)     # maximized/tiled: frame hugs the window, content centred
         if not self.cfg.nested:
             out.append(msg(f["title_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox, oy - t))
         out.append(msg(f["toolbar_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox + dw, oy))
@@ -218,7 +218,7 @@ class ChromeMixin:
         now, queued = time.monotonic(), False
         if self.follow_due and now >= self.follow_due[0]:
             self.follow_due = None
-            queued = self._follow_now()
+            queued = self._apply_monitor_mode()
         if self.tip_due and now >= self.tip_due[0]:
             action, self.tip_due = self.tip_due[1], None
             queued = self._show_tip(action) or queued
@@ -408,7 +408,7 @@ class ChromeMixin:
             self.to_server(msg(w.toplevel, P.XDG_TOPLEVEL_SET_FULLSCREEN, "o", 0))
 
     def _toggle_fit(self):
-        out = self.output_logical()
+        out = self.output_size()
         if not out or not self.res:
             return
         fit = min(1.0, self.fit_zoom(out[0] - 2 * fr.BORDER, out[1] - PANEL_ALLOWANCE))
