@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2
+
+**Warnings before anything that can't be taken back**
+- Arch-based systems: setup stops while system updates are waiting (installing new packages over
+  an outdated system can break programs) or another package manager is running, and says what to
+  do when pacman can't install.
+- Setup asks before downloading Waydroid's Android again, which resets Waydroid's own settings.
+- Existing Waydroid users are told their apps and data stay; Snapper snapshots are noticed too.
+- `uninstall.sh --purge` asks for "delete" to be typed before removing every device's data.
+
 ## 0.1.1
 
 **Setup safety**
