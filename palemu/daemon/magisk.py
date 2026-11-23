@@ -7,8 +7,10 @@ import platform
 import shutil
 import threading
 import zipfile
+from typing import Optional
 
 from .. import paths
+from ..instance import Instance
 from .util import CommandError, download
 
 # Official v31.0: Zygisk knows the Zygote signatures of 11 to 17 (Magisk Delta 26.3 stopped at 13,
@@ -17,6 +19,7 @@ APK_URL = "https://github.com/topjohnwu/Magisk/releases/download/v31.0/Magisk-v3
 APK_SHA256 = "2c8a488b9a5293e578e95ae4f07e3c57aba4feec4a52ca4dd852a2692d6dd4e8"
 APK_CACHE = paths.STATE_DIR + "/magisk-v31.0.apk"
 STAMP = "magisk.sha256"  # in the instance dir: which build its lower layer holds
+AID_SHELL = 2000         # Magisk's files are root:shell, as in its own installs
 ABIS = {"x86_64": ("x86_64", "x86"), "aarch64": ("arm64-v8a", "armeabi-v7a")}
 # Waydroid runs Android without SELinux, which the daemon doesn't expect. (offset, was, becomes)
 # 1. It serves Zygisk only to clients whose SELinux label is u:r:zygote:s0, so every Zygisk request
@@ -120,7 +123,8 @@ mknod $T/.magisk/device/preinit b 0 0
 """
 
 
-def _abis():
+def _abis() -> tuple:
+    """(the 64-bit ABI, the 32-bit one) of Magisk's binaries for this machine."""
     abis = ABIS.get(platform.machine())
     if not abis:
         raise CommandError("the Root switch does not support the {} architecture".format(platform.machine()))
@@ -130,13 +134,13 @@ def _abis():
 _apk_lock = threading.Lock()
 
 
-def ensure_apk():
+def ensure_apk() -> str:
     """Download the pinned APK once; returns its path."""
     with _apk_lock:  # parallel starts share the cache and its temp file
         return download(APK_URL, APK_SHA256, APK_CACHE, "Magisk for the Root switch")
 
 
-def remove(inst, upper=True):
+def remove(inst: Instance, upper: bool = True) -> None:
     """Take Magisk out of the lower layer and, with upper, out of the instance's own changes."""
     for base in ("overlay", "overlay_rw/system")[:2 if upper else 1]:
         base = os.path.realpath(os.path.join(inst.dir, base))
@@ -154,7 +158,7 @@ def remove(inst, upper=True):
         os.unlink(os.path.join(inst.dir, STAMP))
 
 
-def install(inst):
+def install(inst: Instance) -> None:
     """Put the pinned build in the lower layer; a no-op when it is already there.
     The upper layer is left alone: it holds Magisk's own in-app updates."""
     abi, abi32 = _abis()
@@ -165,24 +169,12 @@ def install(inst):
     sh_text = SETUP_SH.format(m=MAGISK, t=TMP)
     # a new init script, setup script or patch reinstalls too
     build = hashlib.sha256((APK_SHA256 + rc_text + sh_text + repr(PATCH)).encode()).hexdigest()
-    try:
-        with open(stamp) as f:
-            if f.read() == build and os.path.isdir(mdir):
-                return
-    except OSError:
-        pass
+    if _installed(stamp, mdir) == build:
+        return
     apk = ensure_apk()  # before anything is torn down: a failed download changes nothing
     remove(inst, upper=False)
     os.makedirs(mdir)
-    with zipfile.ZipFile(apk) as z:
-        for name in z.namelist():
-            base = os.path.basename(name)
-            if name.startswith("lib/{}/lib".format(abi)) and base.endswith(".so"):
-                _put(z, name, os.path.join(mdir, base[3:-3]), 0o755)
-            elif name == "lib/{}/libmagisk.so".format(abi32):
-                _put(z, name, os.path.join(mdir, "magisk32"), 0o755)
-            elif name.startswith("assets/") and name.count("/") == 1 and base.endswith(".sh"):
-                _put(z, name, os.path.join(mdir, base), 0o644)
+    _unpack(apk, mdir, abi, abi32)
     for binary, patches in (("magisk", PATCH[abi]), ("magisk32", PATCH[abi32])):
         for patch in patches:
             _patch(os.path.join(mdir, binary), *patch)
@@ -191,22 +183,49 @@ def install(inst):
     # magiskd installs stub.apk when no Magisk app is installed, and trusts apps signed like it.
     # The full app instead of the real stub: no download on first open.
     shutil.copyfile(apk, os.path.join(mdir, "stub.apk"))
-    # Magisk's own updater rewrites bootanim.rc, so it keeps a pristine copy next to it
+    _write_init(root, rc_text)
+    for d, _, files in os.walk(mdir):
+        os.chown(d, 0, AID_SHELL)
+        os.chmod(d, 0o755)
+        for n in files:
+            os.chown(os.path.join(d, n), 0, AID_SHELL)
+    with open(stamp, "w") as f:
+        f.write(build)
+
+
+def _installed(stamp: str, mdir: str) -> Optional[str]:
+    """The build the lower layer holds, or None."""
+    try:
+        with open(stamp) as f:
+            return f.read() if os.path.isdir(mdir) else None
+    except OSError:
+        return None
+
+
+def _unpack(apk: str, mdir: str, abi: str, abi32: str) -> None:
+    """Magisk's binaries (lib<name>.so in the APK, <name> here) and its scripts."""
+    with zipfile.ZipFile(apk) as z:
+        for name in z.namelist():
+            base = os.path.basename(name)
+            if name.startswith("lib/{}/lib".format(abi)) and base.endswith(".so"):
+                _put(z, name, os.path.join(mdir, base[len("lib"):-len(".so")]), 0o755)
+            elif name == "lib/{}/libmagisk.so".format(abi32):
+                _put(z, name, os.path.join(mdir, "magisk32"), 0o755)
+            elif name.startswith("assets/") and name.count("/") == 1 and base.endswith(".sh"):
+                _put(z, name, os.path.join(mdir, base), 0o644)
+
+
+def _write_init(root: str, rc_text: str) -> None:
+    """Magisk's init script, in bootanim.rc. Magisk's own updater rewrites that file, so it keeps a
+    pristine copy next to it."""
     rc = os.path.join(root, "system/etc/init/bootanim.rc")
     with gzip.open(rc + ".gz", "wb") as f:
         f.write(BOOTANIM.encode())
     with open(rc, "w") as f:
         f.write(rc_text)
-    for d, _, files in os.walk(mdir):
-        os.chown(d, 0, 2000)
-        os.chmod(d, 0o755)
-        for n in files:
-            os.chown(os.path.join(d, n), 0, 2000)
-    with open(stamp, "w") as f:
-        f.write(build)
 
 
-def _patch(path, offset, was, becomes):
+def _patch(path: str, offset: int, was: str, becomes: str) -> None:
     with open(path, "r+b") as f:
         f.seek(offset)
         if f.read(len(was) // 2) != bytes.fromhex(was):
@@ -215,7 +234,7 @@ def _patch(path, offset, was, becomes):
         f.write(bytes.fromhex(becomes))
 
 
-def _put(z, name, dst, mode):
+def _put(z: zipfile.ZipFile, name: str, dst: str, mode: int) -> None:
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     with z.open(name) as src, open(dst, "wb") as out:
         shutil.copyfileobj(src, out)

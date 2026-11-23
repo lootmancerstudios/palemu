@@ -29,7 +29,7 @@ from .. import __version__, catalog, gpu, paths, stock
 from ..glibcompat import signal_add
 from ..instance import ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, Instance, validate_adb_key, validate_prop
 from ..netconfig import describe_blockers
-from . import container, graphics, images, nvidia, rootfs, rotation, storage, wallpaper
+from . import container, graphics, images, nvidia, rootfs, rotation, storage, streams, wallpaper
 from .core import ACTIVE, CoreMixin
 from .creating import MAX_PER_USER, CreateMixin
 from .errors import Error
@@ -344,7 +344,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
             except BaseException:
                 os.close(raw)
                 raise
-            return storage.install_apk(inst, raw, str(filename))
+            return streams.install_apk(inst, raw, str(filename))
         self.run_async(inst.id, work, reply, error, owner=uid)
 
     @_method("su", "")
@@ -384,7 +384,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
                 with self.locks[inst.id]:
                     container.unfreeze(inst)
                 GLib.idle_add(self._emit_state, inst.id)
-            return dbus.UInt64(storage.screenshot(inst, raw))
+            return dbus.UInt64(streams.screenshot(inst, raw))
         self.run_async(inst.id, work, reply, error, lock=False, owner=uid)
 
     @_async_method("sh", "")

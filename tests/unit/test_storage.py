@@ -9,7 +9,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from palemu.daemon import storage
+from palemu.daemon import storage, streams
 
 
 def xapk(**members):
@@ -30,9 +30,9 @@ class XapkInstallTest(unittest.TestCase):
             if args[0] == fail_on:
                 raise RuntimeError("install failed: boom")
             return "Success: created install session [42]" if args[0] == "install-create" else "Success"
-        with mock.patch.object(storage, "_pm", pm):
+        with mock.patch.object(streams, "_pm", pm):
             try:
-                storage._install_xapk(types.SimpleNamespace(id="1"), src)
+                streams._install_xapk(types.SimpleNamespace(id="1"), src)
             except RuntimeError:
                 pass
         return calls
@@ -51,7 +51,7 @@ class XapkInstallTest(unittest.TestCase):
 
     def test_not_a_zip(self):
         with self.assertRaisesRegex(RuntimeError, "not an XAPK"):
-            storage._install_xapk(types.SimpleNamespace(id="1"), io.BytesIO(b"nope"))
+            streams._install_xapk(types.SimpleNamespace(id="1"), io.BytesIO(b"nope"))
 
     def pm(self, script, src):
         """_pm with lxc-attach replaced by sh -c script; the child is always reaped."""
@@ -61,10 +61,10 @@ class XapkInstallTest(unittest.TestCase):
         def fake(cmd, **kw):
             procs.append(popen(["sh", "-c", script], **kw))
             return procs[-1]
-        with mock.patch("palemu.daemon.util.android_attach_env", return_value={}), \
+        with mock.patch.object(streams, "android_attach_env", return_value={}), \
                 mock.patch("subprocess.Popen", fake):
             try:
-                return storage._pm(types.SimpleNamespace(id="1", container="plm-1"), ["install"], src=src)
+                return streams._pm(types.SimpleNamespace(id="1", container="plm-1"), ["install"], src=src)
             finally:
                 self.assertIsNotNone(procs[0].returncode)
 
@@ -81,7 +81,7 @@ class XapkInstallTest(unittest.TestCase):
     def test_hung_pm_frees_the_caller_although_its_pipes_stay_open(self):
         # like lxc-attach: what holds the pipes (sleep) outlives the process _pm kills (sh)
         t = time.monotonic()
-        with mock.patch.object(storage, "PM_TIMEOUT", 0.5), self.assertRaises(RuntimeError):
+        with mock.patch.object(streams, "PM_TIMEOUT", 0.5), self.assertRaises(RuntimeError):
             self.pm("exec 3<&0; sleep 5 <&3 & wait", io.BytesIO(b"x" * (8 << 20)))
         self.assertLess(time.monotonic() - t, 3)
 
