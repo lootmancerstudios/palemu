@@ -37,7 +37,7 @@ class Application(Adw.Application):
         self.win.present()
 
     def about(self) -> None:
-        dlg = Adw.AboutDialog(application_name="Palemu", application_icon="waydroid",
+        dlg = Adw.AboutDialog(application_name="Palemu", application_icon="palemu",
                               version=__version__, license_type=Gtk.License.GPL_3_0,
                               comments="Create and run Android devices with Waydroid: Android 11 to 17 with "
                                        "Google Play, full GPU speed (NVIDIA too), side by side.")

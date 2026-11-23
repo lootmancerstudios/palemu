@@ -133,6 +133,7 @@ remove_files() {
           /usr/share/dbus-1/system.d/com.palemu.Manager.conf \
           /usr/share/dbus-1/system-services/com.palemu.Manager.service \
           /usr/share/applications/com.palemu.Palemu.desktop \
+          /usr/share/icons/hicolor/*/apps/palemu.png /usr/share/icons/hicolor/scalable/apps/palemu.svg \
           /usr/lib/udev/rules.d/70-palemu.rules \
           "$PREFIX/bin/palemu" "$PREFIX/bin/palemu-gui" "$PREFIX/bin/palemu-daemon"
     rm -rf "$LIBDIR" "$RUNDIR"

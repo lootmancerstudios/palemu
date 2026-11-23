@@ -20,6 +20,8 @@ import sys
 
 from .. import paths
 
+APP_ICON = "palemu"         # our icon in the icon theme (data/icons): devices, and apps without one
+
 
 @functools.lru_cache(maxsize=None)      # a PATH search per app entry otherwise
 def _exec_prefix() -> list:
@@ -99,9 +101,9 @@ def write_launcher(iid: str, name: str) -> str:
         "[Desktop Entry]",
         "Type=Application",
         "Name=" + ("Waydroid" if iid == "0" else "{} (Palemu)".format(_escape(name))),
-        "Comment=Waydroid instance '{}' (palemu)".format(iid),
+        "Comment=Android device #{} (Palemu)".format(iid),
         "Exec=" + _cmd("start", iid),
-        "Icon=waydroid",
+        "Icon=" + ("waydroid" if iid == "0" else APP_ICON),     # #0 is stock Waydroid's own device
         "Categories=X-WayDroid-App;",
         "StartupWMClass=palemu.{}".format(iid),
         "Actions=stop;",
@@ -190,7 +192,7 @@ def icons_dir(iid: str) -> str:
 
 
 def own_icon(iid: str, pkg: str, android_icons: str) -> tuple:
-    """(path, mtime) of the app's icon, copied out of Android's data into ours; ("waydroid", 0)
+    """(path, mtime) of the app's icon, copied out of Android's data into ours; (APP_ICON, 0)
     without one. Android writes its icons directory: an entry pointing in there would have the
     desktop open whatever Android puts under that name, such as a FIFO that hangs its icon loader
     or a link to one of the user's files. Only a small regular PNG is copied, never followed."""
@@ -199,11 +201,11 @@ def own_icon(iid: str, pkg: str, android_icons: str) -> tuple:
     try:
         fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
-        return "waydroid", 0
+        return APP_ICON, 0
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_size > ICON_MAX:
-            return "waydroid", 0
+            return APP_ICON, 0
         try:
             if os.stat(dst).st_mtime == st.st_mtime:
                 return dst, st.st_mtime          # copied already
@@ -212,7 +214,7 @@ def own_icon(iid: str, pkg: str, android_icons: str) -> tuple:
         with os.fdopen(os.dup(fd), "rb") as f:
             data = f.read(ICON_MAX + 1)
         if len(data) > ICON_MAX or not data.startswith(PNG_MAGIC):
-            return "waydroid", 0
+            return APP_ICON, 0
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + ".tmp"
         with open(tmp, "wb") as f:
@@ -221,7 +223,7 @@ def own_icon(iid: str, pkg: str, android_icons: str) -> tuple:
         os.replace(tmp, dst)
         return dst, st.st_mtime
     except OSError:
-        return "waydroid", 0
+        return APP_ICON, 0
     finally:
         os.close(fd)
 

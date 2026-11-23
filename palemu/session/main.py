@@ -117,8 +117,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.warn_software(render["mode"])
         self.copied = self.cpu_buffers(render)
         wl = self.start_proxy(upstream, cpu_buffers=self.copied)
-        if not os.path.exists(desktop.launcher_path(self.iid)):
-            desktop.write_launcher(self.iid, self.inst.name)
+        desktop.write_launcher(self.iid, self.inst.name)    # rewritten only when it changed (a new icon)
         self.session = self.session_dict(wl)
         if render["mode"] == "nvidia":
             self.session["venus_dir"] = self.start_renderer(render["renderer"])

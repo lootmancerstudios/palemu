@@ -88,7 +88,7 @@ class AppEntryTest(unittest.TestCase):
             with open(os.path.join(android, "a.text.png"), "w") as f:
                 f.write("not a png")
             for pkg in ("a.link", "a.fifo", "a.text", "a.missing"):
-                self.assertEqual(desktop.own_icon("1", pkg, android), ("waydroid", 0), pkg)
+                self.assertEqual(desktop.own_icon("1", pkg, android), (desktop.APP_ICON, 0), pkg)
 
 
 if __name__ == "__main__":

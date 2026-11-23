@@ -129,6 +129,13 @@ fi
 install -Dm644 "$SRC/data/udev/70-palemu.rules" "$D/usr/lib/udev/rules.d/70-palemu.rules"
 install -Dm644 "$SRC/data/applications/com.palemu.Palemu.desktop" \
     "$D/usr/share/applications/com.palemu.Palemu.desktop"
+# the icon, at each size the theme has (branding/make-icons.py draws them)
+for icon in $(cd "$SRC/data/icons" && find hicolor -name 'palemu.*'); do
+    install -Dm644 "$SRC/data/icons/$icon" "$D/usr/share/icons/$icon"
+done
+if [ -z "$DESTDIR" ] && command -v gtk-update-icon-cache >/dev/null; then
+    gtk-update-icon-cache -qtf /usr/share/icons/hicolor 2>/dev/null || true
+fi
 # a configuration file: never overwrite the user's copy
 if [ -n "$DESTDIR" ] || [ ! -f /etc/palemu/daemon.conf ]; then
     install -Dm644 "$SRC/data/daemon.conf" "$D/etc/palemu/daemon.conf"
