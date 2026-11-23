@@ -3,7 +3,8 @@ import math
 import time
 from .. import wlproto as P
 from ..wlproto import msg
-from .common import (FOCUSED, MOD_CONTROL, PINCH_IDLE_S, PINCH_IDS, PINCH_STEP_S, POINTER_AXIS_EVENTS, WHEEL_PINCH_PER_UNIT)
+from .common import (FOCUSED, MOD_CONTROL, PINCH_IDLE_S, PINCH_IDS, PINCH_STEP_S, POINTER_AXIS_EVENTS, TRACE,
+                     WHEEL_PINCH_PER_UNIT, trace)
 
 
 class InputMixin:
@@ -65,6 +66,10 @@ class InputMixin:
         if op == P.WL_POINTER_EV_ENTER:
             serial, sid, x, y = r.u(), r.o(), r.f(), r.f()
             self.last_serial = serial
+            if TRACE:
+                trace("<<", sid, 0, "pointer enters", "{} at {:.0f},{:.0f}".format(
+                    self.mine.get(sid) or ("android" if self.in_tree(sid) else "other"),
+                    P.fixed_to_float(x), P.fixed_to_float(y)))
             if sid in self.mine:
                 self.ptr_focus = ("mine", sid)
                 self.enter_serial = serial
