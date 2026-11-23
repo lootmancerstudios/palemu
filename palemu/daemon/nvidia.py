@@ -12,6 +12,7 @@ quinovax/waydroid-nvidia's:
 """
 import os
 import tarfile
+from typing import Optional
 
 from .. import paths
 from . import layers
@@ -27,7 +28,7 @@ GUEST = {"venus": [VENUS], "full13": [VENUS, PREBUILTS]}
 GRALLOC = {"venus": "minigbm_gbm_mesa", "full13": "gbm"}
 
 
-def _unpack(archive, tmp, place):
+def _unpack(archive: str, tmp: str, place) -> None:
     """Extract the members place(name) maps to a path under tmp (None: skip)."""
     with tarfile.open(archive) as t:
         for m in t.getmembers():
@@ -37,31 +38,32 @@ def _unpack(archive, tmp, place):
                 t.extract(m, tmp, filter="data")
 
 
-def _host_place(name):
+def _host_place(name: str) -> Optional[str]:
     """bin/ for the programs (layers.set_modes makes them executable), lib/ for the library."""
     if name in ("virgl_test_server", "virgl_render_server"):
         return "bin/" + name
     return "lib/" + name if name == "libvirglrenderer.so.1" else None
 
 
-def _layer(name, pin, place):
+def _layer(name: str, pin: tuple, place) -> str:
+    """One of NVIDIA's pinned archives, as a layer."""
     url, sha = pin
     d = os.path.join(paths.STATE_DIR, "nvidia", "{}-{}".format(name, sha[:12]))
     return layers.layer(d, url, sha, lambda a, tmp: _unpack(a, tmp, place), "NVIDIA support")
 
 
-def host_dir():
+def host_dir() -> str:
     """The renderer's directory: bin/virgl_test_server, bin/virgl_render_server, lib/."""
     return _layer("host", HOST, _host_place)
 
 
-def guest_layers(kind):
+def guest_layers(kind: str) -> list:
     """Layers holding vendor/... for the guest build kind (catalog "nvidia"). Only vendor/:
     the prebuilts' surfaceflinger is left out, the image's own works."""
     return [_layer("guest", pin, lambda n: n if n.startswith("vendor/") else None)
             for pin in GUEST[kind]]
 
 
-def available():
+def available() -> bool:
     """NVIDIA's proprietary driver is loaded."""
     return os.path.exists("/dev/nvidiactl")

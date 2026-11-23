@@ -13,6 +13,7 @@ import stat
 import subprocess
 import time
 import urllib.request
+from typing import Optional
 
 from .. import paths, stock
 
@@ -30,7 +31,8 @@ class CommandError(RuntimeError):
     pass
 
 
-def run(cmd, check=True, env=None, input=None, timeout=300):
+def run(cmd: list, check: bool = True, env: Optional[dict] = None, input: Optional[str] = None,
+        timeout: float = 300) -> subprocess.CompletedProcess:
     """Run a command, capture output, log it. Returns CompletedProcess."""
     log.debug("run: %s", " ".join(cmd))
     full_env = None
@@ -52,7 +54,7 @@ def run(cmd, check=True, env=None, input=None, timeout=300):
     return r
 
 
-def download(url, sha256, dest, what, attempts=5):
+def download(url: str, sha256: str, dest: str, what: str, attempts: int = 5) -> str:
     """Fetch url to dest unless dest already has the expected sha256; returns dest. An
     interrupted download resumes (also on the next call) from a part file named by the hash:
     one of another build is dropped, never extended.
@@ -89,7 +91,7 @@ def download(url, sha256, dest, what, attempts=5):
     return dest
 
 
-def mirror(url):
+def mirror(url: str) -> str:
     """SourceForge's automatic mirrors can crawl at ~100 KB/s: use its master server."""
     prefix = "https://sourceforge.net/projects/"
     if url.startswith(prefix) and "/files/" in url:
@@ -98,7 +100,7 @@ def mirror(url):
     return url
 
 
-def sha256_file(path):
+def sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -120,13 +122,13 @@ def write_atomic(path: str, data, mode: int = 0o644) -> None:
     os.replace(tmp, path)
 
 
-def bind_mount(src, dst):
+def bind_mount(src: str, dst: str) -> None:
     if _libc.mount(src.encode(), dst.encode(), None, MS_BIND, None) != 0:
         e = ctypes.get_errno()
         raise OSError(e, "bind mount {} -> {} failed: {}".format(src, dst, os.strerror(e)))
 
 
-def guard_mount(path):
+def guard_mount(path: str) -> None:
     """Bind path onto itself and make that mount nosuid,nodev. For trees Android writes as root
     that the host user can also reach: a setuid binary or device node planted there must not
     work from the host. Bind mounts copy their source's flags, so the container's own bind of
@@ -139,13 +141,13 @@ def guard_mount(path):
         raise OSError(e, "remount {} nosuid,nodev failed: {}".format(path, os.strerror(e)))
 
 
-def umount(path, lazy=False):
+def umount(path: str, lazy: bool = False) -> None:
     if _libc.umount2(path.encode(), MNT_DETACH if lazy else 0) != 0:
         e = ctypes.get_errno()
         raise OSError(e, "umount {} failed: {}".format(path, os.strerror(e)))
 
 
-def mounts_under(path):
+def mounts_under(path: str) -> list:
     """Mount points equal to or below path (deepest first)."""
     path = os.path.realpath(path)
     found = []
@@ -157,11 +159,11 @@ def mounts_under(path):
     return sorted(set(found), key=lambda p: p.count("/"), reverse=True)
 
 
-def is_mount(path):
+def is_mount(path: str) -> bool:
     return os.path.realpath(path) in mounts_under(path)
 
 
-def umount_tree(path):
+def umount_tree(path: str) -> None:
     """Unmount everything at or below path (trailing-slash safe, unlike stock)."""
     for _ in range(3):
         mps = mounts_under(path)
@@ -183,34 +185,37 @@ def umount_tree(path):
 # Our own mount helpers. Stock tools.helpers.mount runs commands through
 # run_core.foreground_pipe, which leaks a pipe and an epoll fd per call.
 
-def mount_image(image, target):
+def mount_image(image: str, target: str) -> None:
+    """Mount an Android image read-only."""
     os.makedirs(target, exist_ok=True)
     run(["mount", "-o", "ro", image, target])
     if not is_mount(target):
         raise RuntimeError("mount failed: {} -> {}".format(image, target))
 
 
-def overlay_opts(lowers, upper, work, writable):
+def overlay_opts(lowers: list, upper: str, work: str, writable: bool) -> str:
     if writable:
         return ",".join(["lowerdir=" + ":".join(lowers), "upperdir=" + upper, "workdir=" + work, "xino=off"])
     # The upper layer becomes the top read-only lower: earlier changes stay visible, nothing new is written.
     return "ro,lowerdir=" + ":".join([upper] + list(lowers)) + ",xino=off"
 
 
-def mount_overlay(lowers, target, upper, work, writable=False):
+def mount_overlay(lowers: list, target: str, upper: str, work: str, writable: bool = False) -> None:
     for d in (upper, work):
         os.makedirs(d, exist_ok=True)
     run(["mount", "-t", "overlay", "-o", overlay_opts(lowers, upper, work, writable), "overlay", target])
 
 
-def bind(src, dst):
+def bind(src: str, dst: str) -> None:
+    """Bind a directory, once."""
     if is_mount(dst):
         return
     os.makedirs(dst, exist_ok=True)
     bind_mount(src, dst)
 
 
-def bind_file(src, dst):
+def bind_file(src: str, dst: str) -> None:
+    """Bind a file, once; dst is made if it is missing."""
     if is_mount(dst):
         return
     if not os.path.exists(dst):
@@ -219,7 +224,7 @@ def bind_file(src, dst):
     bind_mount(src, dst)
 
 
-def apparmor_profile_loaded(name):
+def apparmor_profile_loaded(name: str) -> bool:
     try:
         with open("/sys/kernel/security/apparmor/profiles") as f:
             return any(line.split(" ")[0] == name for line in f)
@@ -227,7 +232,7 @@ def apparmor_profile_loaded(name):
         return False
 
 
-def _open_user_path(src_path, uid, flags, is_kind, kind):
+def _open_user_path(src_path: str, uid: int, flags: int, is_kind, kind: str) -> int:
     """O_PATH fd of a user's src_path: a real (non-symlink) kind owned by uid, under
     /run/user/<uid>. Binding it through /proc/self/fd mounts exactly the checked inode."""
     # shortcut: only logind's (or elogind's) runtime dirs are trusted; widen this check if a host
@@ -244,7 +249,7 @@ def _open_user_path(src_path, uid, flags, is_kind, kind):
     return fd
 
 
-def stage_socket(src_path, dst_path, uid):
+def stage_socket(src_path: str, dst_path: str, uid: int) -> None:
     """Validate a user's socket and bind it at a root-owned path."""
     fd = _open_user_path(src_path, uid, 0, stat.S_ISSOCK, "socket")
     try:
@@ -259,7 +264,7 @@ def stage_socket(src_path, dst_path, uid):
         os.close(fd)
 
 
-def stage_dir(src_path, dst_path, uid):
+def stage_dir(src_path: str, dst_path: str, uid: int) -> None:
     """Validate a user's directory and bind it at a root-owned path. A socket made anew in it
     (a restarted renderer) shows up there too, which a bind of the socket itself would miss."""
     fd = _open_user_path(src_path, uid, os.O_DIRECTORY, stat.S_ISDIR, "directory")
@@ -272,19 +277,20 @@ def stage_dir(src_path, dst_path, uid):
         os.close(fd)
 
 
-def chown_tree_top(path, uid, gid, mode):
+def chown_tree_top(path: str, uid: int, gid: int, mode: int) -> None:
+    """Make a directory (and its parents) and give it its owner and mode."""
     os.makedirs(path, exist_ok=True)
     os.chown(path, uid, gid)
     os.chmod(path, mode)
 
 
-def open_in_container(pid, rel, flags, mode=0o600):
+def open_in_container(pid: int, rel: str, flags: int, mode: int = 0o600) -> int:
     """Open rel inside a running container's root without following symlinks:
     an absolute link planted inside would otherwise resolve against the host."""
     return open_beneath("/proc/{}/root".format(int(pid)), rel, flags, mode)
 
 
-def beneath(root, rel, create_dir=True):
+def beneath(root: str, rel: str, create_dir: bool = True) -> str:
     """root/rel, checked to contain no symlink below root: each component must be a real
     directory (made if missing and create_dir) or, for the last, a real non-directory file.
     For mount targets in a rootfs whose overlays Android writes: a planted /vendor -> /etc
@@ -318,7 +324,7 @@ def beneath(root, rel, create_dir=True):
     return os.path.join(root, *parts)
 
 
-def open_beneath(root, rel, flags, mode=0o600):
+def open_beneath(root: str, rel: str, flags: int, mode: int = 0o600) -> int:
     """Open root/rel without following a symlink in rel: its components are written by
     Android or by the instance's owner, either of whom could point them at host files."""
     fd = os.open(root, os.O_PATH | os.O_DIRECTORY)
@@ -335,14 +341,14 @@ def open_beneath(root, rel, flags, mode=0o600):
 
 # -- LXC ---------------------------------------------------------------------
 
-def active_ids():
+def active_ids() -> set:
     """Ids of the instances whose container isn't stopped (one lxc-ls for all)."""
     r = run(["lxc-ls", "-P", paths.LXC_PATH, "--active", "-1"], check=False)
     return {n[len(paths.container_name("")):] for n in r.stdout.split()
             if n.startswith(paths.container_name(""))}
 
 
-def adb_disconnect(serial):
+def adb_disconnect(serial: str) -> None:
     """Drop an `adb connect` device from the local adb server while adbd still answers. Once the
     container is gone, adb keeps it in its reconnect loop as offline and ignores `adb disconnect`."""
     cmd = "host:disconnect:" + serial
@@ -355,7 +361,7 @@ def adb_disconnect(serial):
         pass        # no adb server running
 
 
-def container_pid(iid):
+def container_pid(iid: str) -> Optional[int]:
     """The container's init pid, or None when it isn't running."""
     r = run(["lxc-info", "-P", paths.LXC_PATH, "-n", paths.container_name(iid), "-pH"], check=False)
     pid = r.stdout.strip()
@@ -365,7 +371,7 @@ def container_pid(iid):
 LXC_STATES = ("RUNNING", "FROZEN", "STOPPED", "STARTING", "STOPPING", "FREEZING", "ABORTING")
 
 
-def lxc_state(iid):
+def lxc_state(iid: str) -> str:
     """The container's state, or UNKNOWN when lxc-info can't tell (it failed to run, under memory
     pressure say). Never STOPPED on a guess: callers clean up and stop a STOPPED instance, and
     would take a running one down with it."""
@@ -388,7 +394,9 @@ def lxc_state(iid):
 _classpath_cache = {}   # id -> (its container's cgroup inode, new at each start; classpath variables)
 
 
-def android_attach_env(iid):
+def android_attach_env(iid: str) -> dict:
+    """The environment Android's own shell has, for commands run in it: stock's, with the
+    classpaths Android writes at boot (pm and am need them)."""
     env = stock.android_env()
     try:
         ino = os.stat("/sys/fs/cgroup/lxc.payload." + paths.container_name(iid)).st_ino
@@ -411,7 +419,8 @@ def android_attach_env(iid):
     return env
 
 
-def attach(iid, argv, check=True, timeout=300, env=None):
+def attach(iid: str, argv: list, check: bool = True, timeout: float = 300,
+           env: Optional[dict] = None) -> subprocess.CompletedProcess:
     """Run argv inside the container as root with the Android environment."""
     env = env or android_attach_env(iid)
     cmd = ["lxc-attach", "-P", paths.LXC_PATH, "-n", paths.container_name(iid), "--clear-env"]

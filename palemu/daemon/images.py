@@ -20,6 +20,7 @@ import threading
 import time
 import urllib.request
 import zipfile
+from typing import Optional
 
 from .. import catalog, paths, stock
 from . import gapps
@@ -30,24 +31,27 @@ lock = threading.RLock()            # the store's sets and `current`; held while
 _install_lock = threading.Lock()    # downloads (minutes): never under `lock`, starts must not wait
 
 
-def stock_image_id(cfg=None):
+def stock_image_id(cfg=None) -> str:
+    """The id stock Waydroid's current images get in the store: their build times."""
     cfg = cfg or stock.load_stock_cfg()
     w = cfg["waydroid"]
     return "{}-{}".format(w.get("system_datetime", "0"), w.get("vendor_datetime", "0"))
 
 
-def current_id():
+def current_id() -> str:
+    """The store's copy of stock's images (the current link), or ""."""
     try:
         return os.path.basename(os.readlink(CURRENT))
     except OSError:
         return ""
 
 
-def image_dir(image_id):
+def image_dir(image_id: str) -> str:
     return os.path.join(paths.IMAGES_DIR, image_id)
 
 
-def available():
+def available() -> list:
+    """The complete image sets in the store."""
     try:
         return sorted(d for d in os.listdir(paths.IMAGES_DIR)
                       if d != "current" and "." not in d
@@ -56,13 +60,14 @@ def available():
         return []
 
 
-def read_cfg(image_id):
+def read_cfg(image_id: str) -> dict:
+    """An image set's image.cfg: its sdk, build, channel and the like."""
     cfg = configparser.ConfigParser(interpolation=None)
     cfg.read(os.path.join(image_dir(image_id), "image.cfg"))
     return dict(cfg["image"]) if "image" in cfg else {}
 
 
-def _write_cfg(d, **fields):
+def _write_cfg(d: str, **fields) -> None:
     cfg = configparser.ConfigParser(interpolation=None)
     cfg["image"] = {k: str(v) for k, v in fields.items()}
     with open(os.path.join(d, "image.cfg.tmp"), "w") as f:
@@ -70,7 +75,7 @@ def _write_cfg(d, **fields):
     os.replace(os.path.join(d, "image.cfg.tmp"), os.path.join(d, "image.cfg"))
 
 
-def probe(d, gms_layer=None):
+def probe(d: str, gms_layer: Optional[str] = None) -> tuple:
     """API levels of a set's system and vendor image, read from the images mounted read-only
     (ext4, squashfs and EROFS all occur). With gms_layer, also unpacks the system image's GMS
     APEX there."""
@@ -90,14 +95,15 @@ def probe(d, gms_layer=None):
 
 # -- #0: stock Waydroid's images ---------------------------------------------------------
 
-def sync():
+def sync() -> str:
     """Copy the stock images into the store (if not there yet) and make them
     the current set. Returns the image id."""
     with lock:
         return _sync()
 
 
-def _sync():
+def _sync() -> str:
+    """Copy stock's images into the store if they are new there, and point current at them."""
     cfg = stock.load_stock_cfg()
     iid = stock_image_id(cfg)
     src = stock.stock_images_path(cfg)
@@ -127,12 +133,13 @@ def _sync():
     return iid
 
 
-def stock_is_newer():
+def stock_is_newer() -> bool:
+    """Stock's images aren't the store's current ones."""
     cur = current_id()
     return cur != stock_image_id()
 
 
-def stock_busy():
+def stock_busy() -> bool:
     """True while stock Waydroid may be rewriting its images."""
     now = time.time()
     cfg = stock.load_stock_cfg()
@@ -157,7 +164,7 @@ def stock_busy():
     return False
 
 
-def ensure_synced(in_use):
+def ensure_synced(in_use) -> str:
     """Sync if the stock images changed and are stable (in_use: see gc). Returns the current id.
 
     Never raises for a busy stock install: the previous set stays current.
@@ -173,7 +180,7 @@ def ensure_synced(in_use):
         return iid
 
 
-def gc(in_use):
+def gc(in_use) -> None:
     """Remove the sets no device needs, never the current one. in_use(): (set id, Android
     version, "" for #0) of every device, read under the lock so no pick is missed. A device
     needs its set and the newest of its version, which it switches to at its next start."""
@@ -188,13 +195,13 @@ def gc(in_use):
 
 # -- Android versions (catalog) -----------------------------------------------------------
 
-def latest(key):
+def latest(key: str) -> str:
     """Newest installed set of Android key, or ''."""
     sets = [(read_cfg(d).get("built", ""), d) for d in available() if read_cfg(d).get("android") == key]
     return max(sets)[1] if sets else ""
 
 
-def _newest(channel, version):
+def _newest(channel: str, version: str) -> dict:
     """Newest entry of an OTA channel for a version: datetime, then the file name's date
     (a channel may list two builds with the same datetime)."""
     with urllib.request.urlopen(channel, timeout=60) as r:
@@ -204,7 +211,7 @@ def _newest(channel, version):
     return max(entries, key=lambda e: (e["datetime"], e["filename"]))
 
 
-def _build(key):
+def _build(key: str) -> tuple:
     """(set id, built, [(url, sha256)]) of the newest build of Android key."""
     v = catalog.VERSIONS[key]
     if "zip" in v:
@@ -219,7 +226,7 @@ def _build(key):
             [(system["url"], system["id"]), (vendor["url"], vendor["id"])])
 
 
-def install(key):
+def install(key: str) -> str:
     """The newest build of Android key, downloaded, checked and unpacked if it isn't here yet
     (with its Google Play layer). Returns its set id."""
     v = catalog.VERSIONS[key]
@@ -250,7 +257,7 @@ def install(key):
         return sid
 
 
-def _fetch(tmp, sources, v, key):
+def _fetch(tmp: str, sources, v, key: str) -> None:
     """Download a set's zip(s) and extract system.img and vendor.img into tmp."""
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
@@ -274,7 +281,7 @@ def _fetch(tmp, sources, v, key):
         os.chmod(os.path.join(tmp, f), 0o644)
 
 
-def update(in_use):
+def update(in_use) -> list:
     """Fetch newer builds of the versions the devices run (in_use: see gc) and sync stock's;
     returns the versions updated."""
     keys = sorted({k for _, k in in_use() if k})
@@ -286,7 +293,7 @@ def update(in_use):
     return done
 
 
-def gapps_layer(image_id):
+def gapps_layer(image_id: str) -> Optional[str]:
     """The Google Play layer a set runs with, or None (in the image itself, or stock's)."""
     cfg = read_cfg(image_id)
     # This factory GmsCore predates GET_ROLE_HOLDERS: an allowlist alone cannot grant it to updates.

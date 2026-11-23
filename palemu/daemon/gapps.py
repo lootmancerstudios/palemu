@@ -17,7 +17,7 @@ _MTG_SKIP = ("system/system_ext/priv-app/SetupWizard/",)
 _gms_lock = threading.Lock()
 
 
-def gms16_layer():
+def gms16_layer() -> str:
     """Replace 16's factory GmsCore and its permission list without touching instance data."""
     url, hashes = catalog.GMS16
     d = os.path.join(paths.STATE_DIR, "gapps", "gms16-" + "-".join(sha[:12] for sha in hashes))
@@ -52,13 +52,15 @@ def gms16_layer():
         return d
 
 
-def mtg_layer():
+def mtg_layer() -> str:
+    """MindTheGapps for Android 14, as a layer."""
     url, sha = catalog.MTG14
     d = os.path.join(paths.STATE_DIR, "gapps", "mtg14-" + sha[:12])
     return layers.layer(d, url, sha, _unpack_mtg, "MindTheGapps")
 
 
-def _unpack_mtg(zpath, tmp):
+def _unpack_mtg(zpath: str, tmp: str) -> None:
+    """MindTheGapps' system/ files, less _MTG_SKIP, with their APKs' native libraries unpacked."""
     with zipfile.ZipFile(zpath) as z:
         for name in z.namelist():
             if name.startswith("system/") and not name.endswith("/") and not name.startswith(_MTG_SKIP):
@@ -69,7 +71,7 @@ def _unpack_mtg(zpath, tmp):
     layers.extract_apk_libs(tmp)
 
 
-def flatten_gms_apex(system_root, d):
+def flatten_gms_apex(system_root: str, d: str) -> None:
     """Unpack the GMS APEX of a mounted system image into the layer d: its apps become ordinary
     privileged apps of /product, and the APEX itself is hidden. Returns d, or None without one."""
     apex_dir = os.path.join(system_root, "system/product/apex")

@@ -17,7 +17,7 @@ ABIS = ("x86_64", "x86")
 _lock = threading.Lock()
 
 
-def layer(d, url, sha256, unpack, what):
+def layer(d: str, url: str, sha256: str, unpack, what: str) -> str:
     """Directory d, built on first use by unpack(archive, tmp_dir) from the archive at url.
     Raises CommandError (download) or OSError/BadZipFile when it can't be built."""
     # ponytail: one lock for every layer; per-layer locks if parallel first downloads matter
@@ -37,7 +37,7 @@ def layer(d, url, sha256, unpack, what):
     return d
 
 
-def extract_apk_libs(root):
+def extract_apk_libs(root: str) -> None:
     """Put each APK's x86/x86_64 native libraries next to it (<app>/lib/<abi>/): Android can't
     extract them into a read-only system partition at install time."""
     for d, _, files in os.walk(root):
@@ -54,13 +54,13 @@ def extract_apk_libs(root):
                             shutil.copyfileobj(src, out)
 
 
-def whiteout(path):
+def whiteout(path: str) -> None:
     """Hide path of the layers below (an overlayfs whiteout)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     os.mknod(path, 0o600 | stat.S_IFCHR, os.makedev(0, 0))
 
 
-def set_modes(top):
+def set_modes(top: str) -> None:
     """root-owned, world-readable; executables and bin/ directories in the shell group, as on
     Android's own partitions. Whiteouts are left alone."""
     for d, dirs, files in os.walk(top):

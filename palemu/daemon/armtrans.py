@@ -4,6 +4,7 @@ import os
 import platform
 import shutil
 import zipfile
+from typing import Optional
 
 from .. import paths
 from . import layers
@@ -61,7 +62,7 @@ on property:ro.enable.native.bridge.exec=1
 """
 
 
-def layer(kind, sdk):
+def layer(kind: str, sdk: str) -> Optional[str]:
     """Directory to mount below the instance's own overlay layer, or None (off, an image with its
     own translation, no build for this Android, or the download failed: the instance then
     starts without ARM translation)."""
@@ -82,7 +83,7 @@ def layer(kind, sdk):
         return None
 
 
-def _unpack(zpath, tmp, kind):
+def _unpack(zpath: str, tmp: str, kind: str) -> None:
     """The zip's prebuilts/ become tmp/system/."""
     sysdir = os.path.join(tmp, "system")
     with zipfile.ZipFile(zpath) as z:

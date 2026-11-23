@@ -15,7 +15,7 @@ from .util import log
 BINDERFS = "/dev/binderfs"
 
 
-def ensure_binderfs(args):
+def ensure_binderfs(args) -> None:
     """Load binder and mount binderfs the way stock does (creating the stock
     anbox-* nodes too), so stock Waydroid never stacks a second binderfs on
     top of ours later."""
@@ -27,7 +27,8 @@ def ensure_binderfs(args):
         raise RuntimeError("binderfs is not available (is the binder_linux module loaded?)")
 
 
-def ensure_nodes(args, index):
+def ensure_nodes(args, index: int) -> list:
+    """The instance's own binder nodes in binderfs, made if missing; open to Android's uids."""
     nodes = list(binder_nodes(index).values())
     missing = [n for n in nodes if not os.path.exists(os.path.join(BINDERFS, n))]
     if missing:

@@ -14,6 +14,7 @@ from .wallpaper import SHARE_IN_ANDROID, share_dir, wallpaper_path
 
 
 def stock_args(inst: Instance, config: Optional[str] = None):
+    """The args stock Waydroid's tools take, for this instance (config: another config file)."""
     w = inst.cfg["waydroid"]
     return stock.make_args(
         inst.dir, config or inst.cfg_path,

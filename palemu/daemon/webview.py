@@ -21,6 +21,7 @@ import tempfile
 import threading
 import zipfile
 import zlib
+from typing import Optional
 
 from . import layers
 from .util import CommandError, log
@@ -37,7 +38,7 @@ _lock = threading.Lock()            # parallel starts of one image set share its
 _unpatched = set()                  # layer dirs no patch applies to: not read and hashed at every start
 
 
-def layer(system_root, d):
+def layer(system_root: str, d: str) -> Optional[str]:
     """The layer d with the patched WebView of the mounted system image, built on first use.
     Returns d, or None if no patch applies or the layer can't be built."""
     with _lock:
@@ -47,7 +48,7 @@ def layer(system_root, d):
         return d if os.path.isdir(d) else _build(system_root, d)
 
 
-def _drop_old(images_dir):
+def _drop_old(images_dir: str) -> None:
     """Remove the image set's layers of earlier revisions that no overlay has in its stack (an
     instance started before the upgrade keeps its own until it stops)."""
     with open("/proc/self/mountinfo") as f:
@@ -60,7 +61,8 @@ def _drop_old(images_dir):
             shutil.rmtree(old, ignore_errors=True)
 
 
-def _build(system_root, d):
+def _build(system_root: str, d: str) -> Optional[str]:
+    """The layer built from the image's WebView APK, or None if the image has none."""
     src = os.path.join(system_root, APK)
     if not os.path.isfile(src):
         return None
@@ -82,7 +84,7 @@ def _build(system_root, d):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def clear_use32bitabi(axml):
+def clear_use32bitabi(axml: bytes) -> Optional[bytes]:
     """The binary AndroidManifest.xml with every android:use32bitAbi="true" set to false, or
     None if it has none."""
     buf = bytearray(axml)
@@ -106,7 +108,7 @@ def clear_use32bitabi(axml):
     return bytes(buf) if changed else None
 
 
-def patch_apk(src, dst):
+def patch_apk(src: str, dst: str) -> None:
     """Write the compatible WebView, aligned and signed to dst. False if no patch applies."""
     with zipfile.ZipFile(src) as zin:
         manifest = clear_use32bitabi(zin.read("AndroidManifest.xml"))
@@ -140,7 +142,7 @@ def patch_apk(src, dst):
     return True
 
 
-def fast_user_agent(dex):
+def fast_user_agent(dex: bytes) -> Optional[bytes]:
     """Enable Chromium's async UA path in the image's WebView 150.0.7871.63 classes.dex."""
     # shortcut: pinned bytecode, revalidate against upstream SharedStatics.java on WebView upgrades.
     if hashlib.sha256(dex).hexdigest() != _UA_DEX_SHA256:
@@ -157,12 +159,13 @@ def fast_user_agent(dex):
     return bytes(buf)
 
 
-def _lp(b):
+def _lp(b: bytes) -> bytes:
     """A length-prefixed field of the APK signing block."""
     return struct.pack("<I", len(b)) + b
 
 
-def _ssl(args, data=None):
+def _ssl(args: list, data: Optional[bytes] = None) -> bytes:
+    """Run openssl; its output."""
     try:
         r = subprocess.run(["openssl"] + args, input=data, capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -172,7 +175,7 @@ def _ssl(args, data=None):
     return r.stdout
 
 
-def _digest(f, ranges):
+def _digest(f, ranges) -> bytes:
     """APK Signature Scheme v2 content digest (SHA-256 over 1 MiB chunks) of the file ranges."""
     chunks = []
     for start, end in ranges:
@@ -184,7 +187,7 @@ def _digest(f, ranges):
     return hashlib.sha256(b"\x5a" + struct.pack("<I", len(chunks)) + b"".join(chunks)).digest()
 
 
-def sign_v2(path):
+def sign_v2(path: str) -> None:
     """Sign the APK at path in place (APK Signature Scheme v2) with a throwaway key: a system
     app may change signer, and the image's WebView provider entry names no signature."""
     # ponytail: a new key per build; Android accepts a system app's signer changing, so a kept key buys nothing yet
