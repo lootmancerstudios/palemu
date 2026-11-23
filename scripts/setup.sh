@@ -159,9 +159,26 @@ if [ "$FAMILY" = ubuntu ]; then
     then run this again"
     ok "package system healthy"
 fi
-if [ -f /etc/timeshift/timeshift.json ]; then
-    note "Timeshift is set up: consider excluding /var/lib/waydroid and /var/lib/palemu from
-      snapshots (several GB of Android images and data)"
+if [ "$FAMILY" = arch ]; then
+    [ ! -e /var/lib/pacman/db.lck ] || die "another package manager is running (or crashed and left its
+    lock, /var/lib/pacman/db.lck): let it finish, or restart, then run this again"
+    # New packages over an outdated system mix old and new libraries ("partial upgrade"), which
+    # Arch doesn't support and which can break programs: the system is brought up to date first
+    waiting="$(pacman -Qu 2>/dev/null | wc -l)"
+    if [ "$waiting" -gt 0 ]; then
+        die "$waiting system updates are waiting. Installing new packages before them can break
+    programs on Arch-based systems, so update first, restart, then run this again:
+      sudo pacman -Syu"
+    fi
+    ok "no system updates waiting (as of your last package refresh)"
+fi
+if [ -f /etc/timeshift/timeshift.json ] || [ -d /etc/snapper/configs ]; then
+    note "system snapshots are set up (Timeshift or Snapper): consider excluding /var/lib/waydroid
+      and /var/lib/palemu from them (several GB of Android images and data)"
+fi
+if [ -d "$HOME/.local/share/waydroid/data" ]; then
+    note "you already use Waydroid: your apps and data there stay as they are, and $APP shows it
+      as device #0. Start it from either $APP or Waydroid, not both at once"
 fi
 
 # The packages, and which of them setup adds (the record keeps those)
@@ -244,8 +261,12 @@ $(echo "$sim" | tail -5)"
     fi
 else
     if [ -n "$NEW_PKGS" ]; then
+        # --noconfirm answers pacman's own questions with their defaults: a conflict that would
+        # remove a package defaults to no, and the install stops with nothing changed
         # shellcheck disable=SC2086
-        run pacman -S --needed --noconfirm $PKGS
+        run pacman -S --needed --noconfirm $PKGS || die "pacman couldn't install what $APP needs (above).
+    If it couldn't download them, update first, restart, and run this again:
+      sudo pacman -Syu"
         for p in $NEW_PKGS; do record package "$p"; done
     fi
 fi
@@ -334,8 +355,13 @@ if [ "$IMAGES_OK" = 1 ]; then
     ok "already set up"
 elif [ -f /var/lib/waydroid/waydroid.cfg ]; then
     # Waydroid writes its settings before the download: a download that failed leaves them
-    note "an earlier download didn't finish: downloading Android again (about 1 GB)"
-    run waydroid init -f -s GAPPS
+    note "Waydroid is set up but its Android image is missing (an earlier download didn't finish?).
+      Downloading it again resets Waydroid's own settings; apps and data you had in it stay."
+    if [ "$CHECK" = 1 ] || ask "Download Android again (about 1 GB)?"; then
+        run waydroid init -f -s GAPPS
+    else
+        die "Android isn't set up: $APP can't run without it"
+    fi
 else
     note "downloading the Android image from Waydroid's server: about 1 GB, it takes a while"
     run waydroid init -s GAPPS

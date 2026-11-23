@@ -218,6 +218,15 @@ undo_setup() {
     return 0
 }
 
+if [ "$PURGE" = 1 ] && [ -t 0 ] && [ -z "${PALEMU_YES:-}" ]; then
+    # every device's Android: apps, accounts, game progress not saved online
+    echo "--purge deletes every Palemu device and all its Android data: apps, accounts and"
+    echo "anything not saved online. This can't be undone."
+    printf 'Type delete to go on: '
+    read -r answer || answer=""
+    [ "$answer" = delete ] || { echo "Nothing was removed."; exit 1; }
+fi
+
 stop_all
 [ "$PURGE" = 1 ] && check_unmounted
 remove_files
