@@ -9,6 +9,7 @@ from ..wlproto import msg
 from .common import GRIP_KINDS, MY_ID_BASE, TRACE, trace
 from .geometry import GeometryMixin
 from .requests import RequestsMixin
+from .surfaces import SurfacesMixin
 from .buffers import BuffersMixin
 from .events import EventsMixin
 from .input import InputMixin
@@ -19,8 +20,8 @@ from .pinch import PinchMixin
 from .windowstate import WindowStateMixin
 
 
-class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, WindowStateMixin, InputMixin, ClipboardMixin,
-              PinchMixin, ChromeMixin, ActionsMixin):
+class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsMixin, WindowStateMixin,
+              InputMixin, ClipboardMixin, PinchMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
