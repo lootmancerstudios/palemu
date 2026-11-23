@@ -34,7 +34,8 @@ class Interface:
 
 
 @functools.lru_cache(maxsize=1)
-def load(proto_dir=PROTO_DIR):
+def load(proto_dir: str = PROTO_DIR) -> dict:
+    """The interfaces of the protocol XML files the proxy knows, by name (cached)."""
     ifaces = {}
     for path in sorted(glob.glob(os.path.join(proto_dir, "*.xml"))):
         root = ET.parse(path).getroot()
@@ -52,5 +53,5 @@ def load(proto_dir=PROTO_DIR):
     return ifaces
 
 
-def known(name):
+def known(name: str) -> bool:
     return name in load()

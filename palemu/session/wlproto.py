@@ -7,6 +7,7 @@ building messages. Argument types follow the Wayland wire format:
 (fd arguments travel out of band and never appear in the payload.)
 """
 import struct
+from typing import Optional
 
 HEADER = struct.Struct("=II")
 MAX_MSG = 4096
@@ -16,39 +17,40 @@ class ProtocolError(Exception):
     pass
 
 
-def fixed_to_float(v):
+def fixed_to_float(v: int) -> float:
     return v / 256.0
 
 
-def float_to_fixed(f):
+def float_to_fixed(f: float) -> int:
     return int(round(f * 256.0))
 
 
 class Reader:
-    def __init__(self, payload):
+    def __init__(self, payload: bytes):
         self.p = payload
         self.off = 0
 
-    def _take(self, n):
+    def _take(self, n: int) -> bytes:
         if self.off + n > len(self.p):
             raise ProtocolError("truncated message")
         b = self.p[self.off:self.off + n]
         self.off += n
         return b
 
-    def u(self):
+    def u(self) -> int:
         return struct.unpack("=I", self._take(4))[0]
 
-    def i(self):
+    def i(self) -> int:
         return struct.unpack("=i", self._take(4))[0]
 
-    def f(self):
+    def f(self) -> int:
+        """A fixed-point number, as its raw 24.8 int."""
         return self.i()
 
     o = u
     n = u
 
-    def s(self):
+    def s(self) -> Optional[str]:
         n = self.u()
         if n == 0:
             return None
@@ -57,13 +59,14 @@ class Reader:
             raise ProtocolError("bad string")
         return raw[:n - 1].decode("utf-8", "replace")
 
-    def a(self):
+    def a(self) -> bytes:
         n = self.u()
         raw = bytes(self._take((n + 3) & ~3))
         return raw[:n]
 
 
-def _enc(kind, v):
+def _enc(kind: str, v) -> bytes:
+    """One argument of a message, by its signature letter."""
     if kind in "uon":
         return struct.pack("=I", v & 0xffffffff)
     if kind in "if":
@@ -78,7 +81,7 @@ def _enc(kind, v):
     raise ValueError(kind)
 
 
-def msg(obj, opcode, sig="", *args):
+def msg(obj: int, opcode: int, sig: str = "", *args) -> bytes:
     """Build a message: msg(obj, op, "iis", 1, 2, "x")."""
     if len(sig) != len(args):
         raise ValueError("signature/argument mismatch")
@@ -89,7 +92,7 @@ def msg(obj, opcode, sig="", *args):
     return HEADER.pack(obj, (size << 16) | opcode) + payload
 
 
-def parse(stream_bytes):
+def parse(stream_bytes: bytes) -> list:
     """Split a byte string into (obj, opcode, payload) tuples (tests/debugging)."""
     out = []
     pos = 0

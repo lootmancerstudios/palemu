@@ -18,7 +18,7 @@ class _ImportFdModifier(ctypes.Structure):
 
 
 class Device:
-    def __init__(self, node):
+    def __init__(self, node: str):
         lib = self.lib = ctypes.CDLL(ctypes.util.find_library("gbm") or "libgbm.so.1")
         lib.gbm_create_device.argtypes, lib.gbm_create_device.restype = [ctypes.c_int], _P
         lib.gbm_bo_import.argtypes, lib.gbm_bo_import.restype = [_P, _U32, _P, _U32], _P
@@ -32,13 +32,13 @@ class Device:
             os.close(fd)
             raise OSError("libgbm can't use " + node)
 
-    def import_buffer(self, fd, width, height, fmt, offset, stride, modifier):
+    def import_buffer(self, fd: int, width: int, height: int, fmt: int, offset: int, stride: int, modifier: int):
         """The dmabuf as a gbm buffer (holding its own reference), or None."""
         data = _ImportFdModifier(width, height, fmt, 1, (ctypes.c_int * 4)(fd), (ctypes.c_int * 4)(stride),
                                  (ctypes.c_int * 4)(offset), modifier)
         return self.lib.gbm_bo_import(self.dev, IMPORT_FD_MODIFIER, ctypes.byref(data), 0) or None
 
-    def map_stride(self, bo, width, height):
+    def map_stride(self, bo, width: int, height: int) -> int:
         """The stride of rows as read() maps them (Mesa's staging copy, not the dmabuf's), or 0."""
         stride, handle = _U32(), _P()
         if not self.lib.gbm_bo_map(bo, 0, 0, width, height, TRANSFER_READ, ctypes.byref(stride),
@@ -47,7 +47,7 @@ class Device:
         self.lib.gbm_bo_unmap(bo, handle)
         return stride.value
 
-    def read(self, bo, width, height, mem, stride):
+    def read(self, bo, width: int, height: int, mem, stride: int) -> bool:
         """Copy the buffer's pixels into mem, rows stride bytes apart; False if it can't be mapped."""
         src_stride, handle = _U32(), _P()
         src = self.lib.gbm_bo_map(bo, 0, 0, width, height, TRANSFER_READ, ctypes.byref(src_stride),
@@ -66,7 +66,7 @@ class Device:
             self.lib.gbm_bo_unmap(bo, handle)
         return True
 
-    def free(self, bo):
+    def free(self, bo) -> None:
         self.lib.gbm_bo_destroy(bo)
 
 
@@ -89,7 +89,7 @@ class EglDevice:
     """Device's interface over EGL and GLES 3; for a GPU whose libgbm can't map buffers."""
     rgba = True     # read() always yields RGBA bytes, whatever the buffer's format
 
-    def __init__(self, node):
+    def __init__(self, node: str):
         egl = self.egl = ctypes.CDLL("libEGL.so.1")
         gl = self.gl = ctypes.CDLL("libGLESv2.so.2")
         gbm = ctypes.CDLL(ctypes.util.find_library("gbm") or "libgbm.so.1")
@@ -114,7 +114,7 @@ class EglDevice:
             raise OSError("no GLES context on " + node)
         gl.glPixelStorei(GL_PACK_ALIGNMENT, 1)
 
-    def import_buffer(self, fd, width, height, fmt, offset, stride, modifier):
+    def import_buffer(self, fd: int, width: int, height: int, fmt: int, offset: int, stride: int, modifier: int):
         attrs = [EGL_WIDTH, width, EGL_HEIGHT, height, EGL_LINUX_DRM_FOURCC_EXT, fmt,
                  EGL_DMA_BUF_PLANE0_FD_EXT, fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, offset,
                  EGL_DMA_BUF_PLANE0_PITCH_EXT, stride]
@@ -138,24 +138,24 @@ class EglDevice:
             return None
         return bo
 
-    def map_stride(self, bo, width, height):
+    def map_stride(self, bo, width: int, height: int) -> int:
         return width * 4
 
-    def read(self, bo, width, height, mem, stride):
+    def read(self, bo, width: int, height: int, mem, stride: int) -> bool:
         self.gl.glBindFramebuffer(GL_FRAMEBUFFER, bo[2])
         self.gl.glPixelStorei(GL_PACK_ROW_LENGTH, stride // 4)
         self.gl.glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE,
                              ctypes.addressof(ctypes.c_char.from_buffer(mem)))
         return True
 
-    def free(self, bo):
+    def free(self, bo) -> None:
         image, tex, fbo = bo
         self.gl.glDeleteFramebuffers(1, ctypes.byref(_U32(fbo.value)))
         self.gl.glDeleteTextures(1, ctypes.byref(_U32(tex.value)))
         self.egl.eglDestroyImage(self.dpy, image)
 
 
-def open_device(node):
+def open_device(node: str):
     """The reader for this GPU's buffers: libgbm's own mapping where it works (Mesa), EGL on NVIDIA."""
     try:
         driver = os.path.basename(os.path.realpath("/sys/class/drm/{}/device/driver".format(os.path.basename(node))))

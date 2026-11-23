@@ -4,6 +4,7 @@ finding it (by its client's pid, through libXRes), naming it after the device, a
 which kiosk Weston can't do itself."""
 import ctypes
 import ctypes.util
+from typing import Optional
 
 _P, _UL, _L = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long
 WESTON_CLASS = b"Weston Compositor"      # WM_CLASS class of each Weston output window
@@ -55,13 +56,13 @@ class Display:
         except OSError:
             self.xres = None
 
-    def close(self):
+    def close(self) -> None:
         self.x.XCloseDisplay(self.dpy)
 
-    def atom(self, name):
+    def atom(self, name: str) -> int:
         return self.x.XInternAtom(self.dpy, name.encode(), 0)
 
-    def _prop(self, win, name, length=4096):
+    def _prop(self, win: int, name: str, length: int = 4096) -> tuple:
         """(format, raw bytes) of a window property, or (0, b"")."""
         typ, fmt, n, after, data = _UL(), ctypes.c_int(), _UL(), _UL(), _P()
         if self.x.XGetWindowProperty(self.dpy, win, self.atom(name), 0, length, 0, 0, ctypes.byref(typ),
@@ -75,13 +76,13 @@ class Display:
         finally:
             self.x.XFree(data)
 
-    def weston_windows(self):
+    def weston_windows(self) -> set:
         """The managed windows of every Weston on this display."""
         fmt, raw = self._prop(self.root, "_NET_CLIENT_LIST")
         wins = list((_UL * (len(raw) // ctypes.sizeof(_UL))).from_buffer_copy(raw)) if fmt == 32 else []
         return {w for w in wins if WESTON_CLASS in self._prop(w, "WM_CLASS")[1].split(b"\0")}
 
-    def window_pid(self, win):
+    def window_pid(self, win: int) -> Optional[int]:
         """The pid of the client that made win, or None (no X-Resource, or a remote client)."""
         if self.xres is None:
             return None
@@ -94,19 +95,19 @@ class Display:
             self.xres.XResClientIdsDestroy(n, ids)
         return next((p for p in pids if p > 0), None)
 
-    def set_title(self, win, title):
+    def set_title(self, win: int, title: str) -> None:
         data = title.encode()
         for name in ("_NET_WM_NAME", "_NET_WM_ICON_NAME"):
             self.x.XChangeProperty(self.dpy, win, self.atom(name), self.atom("UTF8_STRING"), 8,
                                    PROP_MODE_REPLACE, data, len(data))
         self.x.XFlush(self.dpy)
 
-    def is_fullscreen(self, win):
+    def is_fullscreen(self, win: int) -> bool:
         fmt, raw = self._prop(win, "_NET_WM_STATE")
         states = (_UL * (len(raw) // ctypes.sizeof(_UL))).from_buffer_copy(raw) if fmt == 32 else ()
         return self.atom("_NET_WM_STATE_FULLSCREEN") in list(states)
 
-    def toggle_fullscreen(self, win):
+    def toggle_fullscreen(self, win: int) -> None:
         ev = _Event()
         ev.xclient = _ClientMessage(CLIENT_MESSAGE, 0, 1, self.dpy, win, self.atom("_NET_WM_STATE"), 32,
                                     (_L * 5)(NET_WM_STATE_TOGGLE, self.atom("_NET_WM_STATE_FULLSCREEN"), 0, 1, 0))

@@ -22,7 +22,8 @@ from .. import paths
 
 
 @functools.lru_cache(maxsize=None)      # a PATH search per app entry otherwise
-def _exec_prefix():
+def _exec_prefix() -> list:
+    """How a desktop entry runs palemu: the installed command, or this copy's Python."""
     exe = shutil.which("palemu")
     if exe:
         return [exe]
@@ -36,21 +37,22 @@ PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
-def valid_package(pkg):
+def valid_package(pkg) -> bool:
     return isinstance(pkg, str) and len(pkg) <= 255 and bool(PACKAGE_RE.match(pkg))
 
 
-def _cmd(*args):
+def _cmd(*args: str) -> str:
+    """An Exec= line running palemu with args."""
     # '%' starts a field code in Exec= and must be doubled
     return " ".join(shlex.quote(a) for a in list(_exec_prefix()) + list(args)).replace("%", "%%")
 
 
-def _escape(v):
+def _escape(v: str) -> str:
     """A value for a localestring key: no control characters (a newline would start a new key)."""
     return _CONTROL_RE.sub(" ", str(v).replace("\\", "\\\\"))
 
 
-def _write_entry(p, text, since=0):
+def _write_entry(p: str, text: str, since: float = 0) -> None:
     """Write a desktop entry whole (never seen half-written), and only if it changed or is older
     than since: every write makes the app grid reload."""
     try:
@@ -65,7 +67,7 @@ def _write_entry(p, text, since=0):
     os.replace(tmp, p)
 
 
-def launcher_path(iid):
+def launcher_path(iid: str) -> str:
     return os.path.join(paths.user_applications_dir(), "palemu.{}.desktop".format(iid))
 
 
@@ -73,7 +75,7 @@ STOCK_LAUNCHER = "Waydroid.desktop"   # stock Waydroid's entry, hidden while #0 
 MARK = "X-Palemu=true"           # our override, so uninstall removes only that
 
 
-def hide_stock_launcher():
+def hide_stock_launcher() -> None:
     """Hide stock's Waydroid icon for this user: #0's is the Waydroid icon. A window of stock
     Waydroid run by hand still gets its name and icon from this entry."""
     p = os.path.join(paths.user_applications_dir(), STOCK_LAUNCHER)
@@ -90,7 +92,8 @@ def hide_stock_launcher():
         f.write(text)
 
 
-def write_launcher(iid, name):
+def write_launcher(iid: str, name: str) -> str:
+    """The device's launcher in the app menu; returns its path."""
     os.makedirs(paths.user_applications_dir(), exist_ok=True)
     text = "\n".join([
         "[Desktop Entry]",
@@ -113,7 +116,7 @@ def write_launcher(iid, name):
     return p
 
 
-def cleanup_launchers(existing_ids):
+def cleanup_launchers(existing_ids: list) -> None:
     """Remove launchers of instances that no longer exist. With #0, stock's Waydroid icon is hidden."""
     d = paths.user_applications_dir()
     keep = set(existing_ids)
@@ -133,7 +136,7 @@ def cleanup_launchers(existing_ids):
                     pass
 
 
-def remove_launcher(iid):
+def remove_launcher(iid: str) -> None:
     for p in [launcher_path(iid)] + app_entries(iid):
         try:
             os.unlink(p)
@@ -141,7 +144,8 @@ def remove_launcher(iid):
             pass
 
 
-def app_entries(iid):
+def app_entries(iid: str) -> list:
+    """The device's app entries in the app menu."""
     d = paths.user_applications_dir()
     prefix = "palemu.{}.".format(iid)
     own = os.path.basename(launcher_path(iid))      # matches the prefix too, but isn't an app's
@@ -152,7 +156,8 @@ def app_entries(iid):
         return []
 
 
-def write_app_entry(iid, inst_name, app, icons_dir):
+def write_app_entry(iid: str, inst_name: str, app: dict, icons_dir: str) -> None:
+    """An app menu entry for one of Android's apps, with its icon."""
     pkg = app.get("packageName")
     if not valid_package(pkg):
         return
@@ -179,12 +184,12 @@ ICON_MAX = 1 << 20
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def icons_dir(iid):
+def icons_dir(iid: str) -> str:
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     return os.path.join(base, "palemu", "icons", str(iid))
 
 
-def own_icon(iid, pkg, android_icons):
+def own_icon(iid: str, pkg: str, android_icons: str) -> tuple:
     """(path, mtime) of the app's icon, copied out of Android's data into ours; ("waydroid", 0)
     without one. Android writes its icons directory: an entry pointing in there would have the
     desktop open whatever Android puts under that name, such as a FIFO that hangs its icon loader
@@ -221,7 +226,7 @@ def own_icon(iid, pkg, android_icons):
         os.close(fd)
 
 
-def remove_app_entry(iid, pkg):
+def remove_app_entry(iid: str, pkg: str) -> None:
     if not valid_package(pkg):
         return
     p = os.path.join(paths.user_applications_dir(), "palemu.{}.{}.desktop".format(iid, pkg))

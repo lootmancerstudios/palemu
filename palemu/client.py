@@ -9,6 +9,7 @@ import sys
 import time
 
 import dbus
+from typing import Optional
 
 from . import paths
 
@@ -19,7 +20,7 @@ class DaemonError(RuntimeError):
     pass
 
 
-def daemon_command(action):
+def daemon_command(action: str) -> Optional[list]:
     """The init's command to start or restart the daemon; None where D-Bus starts it on demand."""
     if paths.systemd_booted():
         return ["systemctl", action, "palemu"]
@@ -31,7 +32,8 @@ def daemon_command(action):
     return None
 
 
-def _clean(e):
+def _clean(e: dbus.DBusException) -> str:
+    """A D-Bus error's last line: the daemon's own message, without the traceback."""
     msg = e.get_dbus_message() or str(e)
     return msg.strip().splitlines()[-1] if msg else str(e)
 
@@ -39,7 +41,7 @@ def _clean(e):
 class Daemon:
     """Thin wrapper over the system-bus API."""
 
-    def __init__(self, bus=None):
+    def __init__(self, bus: Optional[dbus.Bus] = None):
         self.bus = bus or dbus.SystemBus()
         try:
             obj = self.bus.get_object(paths.DBUS_NAME, paths.DBUS_PATH)
@@ -47,7 +49,7 @@ class Daemon:
             raise DaemonError("palemu daemon is not available: {}".format(_clean(e)))
         self.iface = dbus.Interface(obj, paths.DBUS_IFACE)
 
-    def call(self, method, *args, timeout=LONG_TIMEOUT):
+    def call(self, method: str, *args, timeout: float = LONG_TIMEOUT):
         try:
             return getattr(self.iface, method)(*args, timeout=timeout)
         except dbus.DBusException as e:
@@ -55,30 +57,31 @@ class Daemon:
 
     @staticmethod
     def plain(v):
+        """D-Bus values as plain strings, lists of them and dicts of them."""
         if isinstance(v, (dbus.Array, list)):
             return [Daemon.plain(x) for x in v]
         if isinstance(v, (dbus.Dictionary, dict)):
             return {str(k): str(x) for k, x in v.items()}
         return str(v)
 
-    def info(self):
+    def info(self) -> dict:
         return self.plain(self.call("GetInfo", timeout=30))
 
-    def set_host_firewall(self, answer):
+    def set_host_firewall(self, answer: str) -> None:
         """Root only: allow or deny opening the host's own firewall for devices."""
         self.call("SetHostFirewall", answer, timeout=60)
 
-    def list(self):
+    def list(self) -> list:
         return self.plain(self.call("List", timeout=60))
 
-    def get(self, iid):
+    def get(self, iid: str) -> dict:
         return self.plain(self.call("Get", iid, timeout=60))
 
-    def create(self, opts):
+    def create(self, opts: dict) -> str:
         """Create (or clone, with opts['clone_from']) an instance; returns its number."""
         return str(self.call("Create", dbus.Dictionary(opts, signature="ss")))
 
-    def resolve(self, ref):
+    def resolve(self, ref: str) -> str:
         """Instance number for a reference: a number, 'default'/'0', or a display name."""
         ref = str(ref).strip()
         num = "0" if ref.lower() == "default" else ref.lstrip("#")
@@ -97,61 +100,62 @@ class Daemon:
         raise DaemonError("several instances are named '{}': {}".format(
             ref, ", ".join("#" + i["id"] for i in hits)))
 
-    def delete(self, iid):
+    def delete(self, iid: str) -> None:
         self.call("Delete", iid)
 
-    def set_config(self, iid, values):
+    def set_config(self, iid: str, values: dict) -> None:
         self.call("SetConfig", iid, dbus.Dictionary(values, signature="ss"), timeout=60)
 
-    def prepare_gpu(self, iid):
+    def prepare_gpu(self, iid: str) -> dict:
         """{"mode", "renderer"}: see the daemon's PrepareGpu (may download NVIDIA's binaries)."""
         return self.plain(self.call("PrepareGpu", iid))
 
-    def start(self, iid, session):
+    def start(self, iid: str, session: dict) -> None:
         self.call("Start", iid, dbus.Dictionary(session, signature="ss"), timeout=300)
 
-    def stop(self, iid):
+    def stop(self, iid: str) -> None:
         self.call("Stop", iid, timeout=300)
 
-    def freeze(self, iid):
+    def freeze(self, iid: str) -> None:
         self.call("Freeze", iid, timeout=60)
 
-    def unfreeze(self, iid):
+    def unfreeze(self, iid: str) -> None:
         self.call("Unfreeze", iid, timeout=60)
 
-    def report_close(self, iid):
+    def report_close(self, iid: str) -> None:
         self.call("ReportClose", iid, timeout=30)
 
-    def install_apk(self, iid, path):
+    def install_apk(self, iid: str, path: str) -> str:
         with open(path, "rb") as f:
             return str(self.call("InstallApk", iid, dbus.types.UnixFd(f), os.path.basename(path), timeout=900))
 
-    def set_wallpaper(self, iid, path):
+    def set_wallpaper(self, iid: str, path: Optional[str]) -> None:
         """path None clears it (sent as an empty file)."""
         import tempfile
         with (open(path, "rb") if path else tempfile.TemporaryFile()) as f:
             self.call("SetWallpaper", iid, dbus.types.UnixFd(f), timeout=60)
 
-    def gsf_id(self, iid):
+    def gsf_id(self, iid: str) -> str:
         return str(self.call("GetGsfId", iid, timeout=120))
 
-    def update_images(self):
+    def update_images(self) -> str:
         return str(self.call("UpdateImages"))
 
-    def images(self):
+    def images(self) -> list:
         return self.plain(self.call("Images", timeout=60))
 
 
 # -- binder access (CLI only: sync gbinder calls block the whole process) -------
 
-def instance_args(iid):
+def instance_args(iid: str) -> tuple:
+    """Stock's tools' args for the instance, and the instance."""
     from . import stock
     from .instance import Instance
     inst = Instance.load(iid)
     return stock.make_args(inst.dir, inst.cfg_path), inst
 
 
-def platform_service(iid, timeout=60):
+def platform_service(iid: str, timeout: float = 60):
     """IPlatform for an instance, or raise. Waits up to timeout for the service."""
     from . import stock
     t = stock.tools()
@@ -173,7 +177,8 @@ def platform_service(iid, timeout=60):
     raise DaemonError("Android in #{} did not become ready in {}s".format(iid, timeout))
 
 
-def statusbar_service(iid):
+def statusbar_service(iid: str):
+    """Android's status bar service, or None while Android's service manager isn't up."""
     from . import stock
     t = stock.tools()
     import gbinder
@@ -188,16 +193,16 @@ def statusbar_service(iid):
 
 # -- sessions (systemd --user transient units) ---------------------------------
 
-def session_unit(iid):
+def session_unit(iid: str) -> str:
     return "palemu-session-{}.service".format(iid)
 
 
-def _unit_active(iid):
+def _unit_active(iid: str) -> bool:
     return shutil.which("systemctl") is not None and subprocess.run(
         ["systemctl", "--user", "is-active", "-q", session_unit(iid)], stderr=subprocess.DEVNULL).returncode == 0
 
 
-def _session_pids(iid):
+def _session_pids(iid: str) -> list:
     """Our processes running #iid's session: without systemd --user they're in no unit."""
     r = subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "--",
                         r"-m palemu session {}( |$)".format(re.escape(iid))],
@@ -205,11 +210,11 @@ def _session_pids(iid):
     return [int(p) for p in r.stdout.split()]
 
 
-def session_active(iid):
+def session_active(iid: str) -> bool:
     return _unit_active(iid) or bool(_session_pids(iid))
 
 
-def run_unit(name, description, cmd, props=()):
+def run_unit(name: str, description: str, cmd: list, props=()) -> None:
     """Run cmd as the transient user unit palemu-<name>, so it has a cgroup of its own;
     a detached process without systemd-run. Nothing happens if the unit is already running."""
     unit = "palemu-{}.service".format(name)
@@ -233,7 +238,7 @@ def run_unit(name, description, cmd, props=()):
                          start_new_session=True, env=full_env)
 
 
-def start_session(iid, background=False):
+def start_session(iid: str, background: bool = False) -> None:
     """Start the per-instance session as a transient user unit."""
     cmd = [sys.executable, "-m", "palemu", "session", iid]
     if background:
@@ -245,7 +250,7 @@ def start_session(iid, background=False):
 SETTINGS_NAME = "com.palemu.Palemu.Settings"     # gui/settings.py's application id
 
 
-def open_settings(iid, restart=False):
+def open_settings(iid: str, restart: bool = False) -> None:
     """Handle the instance window's Settings or Restart button in gui/settings.py.
 
     It runs in its own unit: restarting stops the session's unit and everything in it.
@@ -267,7 +272,8 @@ def open_settings(iid, restart=False):
     start()
 
 
-def stop_session(iid):
+def stop_session(iid: str) -> bool:
+    """Stop the device's session, which stops the device; True if there was one."""
     if _unit_active(iid):
         subprocess.run(["systemctl", "--user", "stop", session_unit(iid)], check=False)
         return True
