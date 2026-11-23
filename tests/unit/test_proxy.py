@@ -11,15 +11,16 @@ import unittest
 from unittest import mock
 
 from palemu.session import wlproto as P
-from palemu.session.proxy import (actions, buffers, chrome, clipboard, common, dragdrop, events, geometry, ids,
-                                  input, model, pinch, requests, server, session, surfaces, windowstate, wire)
+from palemu.session.proxy import (actions, buffers, chrome, clipboard, common, connection, dragdrop, events,
+                                  geometry, ids, input, model, pinch, requests, server, session, surfaces,
+                                  windowstate, wire)
 
 
 def _namespace():
     """Everything the proxy's modules define, under one name for the tests."""
     ns = {}
     for m in (common, wire, ids, model, geometry, requests, surfaces, buffers, events, windowstate, input,
-              clipboard, dragdrop, chrome, actions, pinch, session, server):
+              clipboard, dragdrop, chrome, actions, pinch, session, connection, server):
         ns.update({k: v for k, v in vars(m).items() if not k.startswith("__")})
     return type("wp", (), {k: staticmethod(v) if callable(v) and not isinstance(v, type) and
                            type(v).__name__ == "function" else v for k, v in ns.items()})
@@ -832,7 +833,7 @@ class NestedWindowTest(unittest.TestCase):
         proxy = wp.Proxy("", "", h.s.cfg)
         proxy.conns = [mock.Mock(session=h.s)]
         r, w = os.pipe()
-        proxy.watch_rotation(r)
+        proxy.watch_control(r)
         os.write(w, b"fullscreen 1\n")
         proxy.on_event(None, None)
         self.assertEqual(h.s.frame_extent(), (0, 0))
@@ -1675,7 +1676,7 @@ class RotateButtonTest(unittest.TestCase):
         proxy = wp.Proxy("/nonexistent", "/nonexistent", cfg)
         r, w = os.pipe()
         self.addCleanup(os.close, r)
-        proxy.watch_rotation(r)
+        proxy.watch_control(r)
         os.write(w, b"size 1600 720\nsize nonsense\n")
         os.close(w)
         proxy.on_event(None, None)
