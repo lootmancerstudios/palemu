@@ -72,21 +72,27 @@ if [ -z "$DESTDIR" ] && { [ -d /usr/lib/waydroid-manager ] || [ -d /var/lib/wayd
 fi
 
 echo "Installing to $D$LIBDIR"
-rm -rf "$D$LIBDIR"
-mkdir -p "$D$LIBDIR"
-cp -r "$SRC/palemu" "$SRC/data" "$D$LIBDIR/"
-find "$D$LIBDIR" -name __pycache__ -prune -exec rm -rf {} +
-chmod -R u=rwX,go=rX "$D$LIBDIR"
-chmod 755 "$D$LIBDIR"/data/*.sh
-install -m755 "$SRC/scripts/uninstall.sh" "$D$LIBDIR/uninstall.sh"
-install -m755 "$SRC/scripts/migrate-from-waydroid-manager.sh" "$D$LIBDIR/migrate-from-waydroid-manager.sh"
+# copied next to the old one and swapped in at the end: a failed copy leaves the old one working
+NEWLIB="$D$LIBDIR.new"
+rm -rf "$NEWLIB"
+mkdir -p "$NEWLIB"
+cp -r "$SRC/palemu" "$SRC/data" "$NEWLIB/"
+find "$NEWLIB" -name __pycache__ -prune -exec rm -rf {} +
+chmod -R u=rwX,go=rX "$NEWLIB"
+chmod 755 "$NEWLIB"/data/*.sh
+install -m755 "$SRC/scripts/uninstall.sh" "$NEWLIB/uninstall.sh"
+install -m755 "$SRC/scripts/migrate-from-waydroid-manager.sh" "$NEWLIB/migrate-from-waydroid-manager.sh"
 # libgbinder with the protocols Android 15+ need (packaging/build-libgbinder.sh); without
 # it, the system's is used and those versions can't install apps or share the clipboard
 if [ -f "$SRC/build/lib/libgbinder.so.1" ]; then
-    install -Dm644 "$SRC/build/lib/libgbinder.so.1" "$D$LIBDIR/lib/libgbinder.so.1"
-    install -Dm644 "$SRC/build/lib/libgbinder.LICENSE" "$D$LIBDIR/lib/libgbinder.LICENSE"
+    install -Dm644 "$SRC/build/lib/libgbinder.so.1" "$NEWLIB/lib/libgbinder.so.1"
+    install -Dm644 "$SRC/build/lib/libgbinder.LICENSE" "$NEWLIB/lib/libgbinder.LICENSE"
 fi
-echo "$METHOD" > "$D$LIBDIR/install-method"
+echo "$METHOD" > "$NEWLIB/install-method"
+rm -rf "$D$LIBDIR.old"
+[ -d "$D$LIBDIR" ] && mv "$D$LIBDIR" "$D$LIBDIR.old"
+mv "$NEWLIB" "$D$LIBDIR"
+rm -rf "$D$LIBDIR.old"
 
 mkdir -p "$D$BINDIR"
 for tool in palemu:palemu palemu-gui:"palemu gui" \

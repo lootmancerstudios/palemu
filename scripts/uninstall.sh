@@ -3,6 +3,9 @@
 # Uninstall palemu.  Usage: sudo uninstall.sh [--purge] [PREFIX]
 #   --purge      also delete every instance (all their Android data) and the image store
 #   --stop-only  only stop everything and remove per-user launchers (the .deb's prerm)
+#   --undo-setup also undo what scripts/setup.sh added (its record in /var/lib/palemu): the
+#                Waydroid repository and key, the binder autoload file, services it switched;
+#                the packages it installed are listed with the command to remove them
 # install.sh copies this script to PREFIX/lib/palemu/uninstall.sh (the GUI runs
 # it from there through pkexec); PREFIX then defaults to the one it was installed to.
 # A .deb install is removed through apt, whose prerm calls back into --stop-only.
@@ -10,10 +13,12 @@ set -u
 
 PURGE=0
 STOP_ONLY=0
+UNDO_SETUP=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --purge) PURGE=1; shift ;;
         --stop-only) STOP_ONLY=1; shift ;;
+        --undo-setup) UNDO_SETUP=1; shift ;;
         *) break ;;
     esac
 done
@@ -179,6 +184,40 @@ if [ "$(cat "$LIBDIR/install-method" 2>/dev/null)" = deb ]; then
     exit $?
 fi
 
+# what setup.sh added (read before a purge deletes the state with the record in it)
+SETUP_RECORD=""
+[ -f "$STATE/install-record" ] && SETUP_RECORD="$(cat "$STATE/install-record")"
+undo_setup() {
+    [ -n "$SETUP_RECORD" ] || { echo "No setup record: nothing setup added to undo."; return; }
+    echo "Undoing what setup added"
+    pkgs=""
+    echo "$SETUP_RECORD" | while read -r kind value; do
+        case "$kind" in
+            repo|key|file)
+                case "$value" in
+                    /etc/apt/sources.list.d/waydroid.list|/usr/share/keyrings/waydroid.gpg|/etc/modules-load.d/palemu.conf)
+                        rm -f "$value" && echo "  removed $value" ;;
+                    *) echo "  left $value (not one setup makes)" ;;
+                esac ;;
+            service-enabled)
+                [ "$value" = waydroid-container ] && systemctl disable --now waydroid-container >/dev/null 2>&1 &&
+                    echo "  switched $value back off" ;;
+            service-disabled)
+                [ "$value" = lxc-net ] && systemctl enable --now lxc-net >/dev/null 2>&1 &&
+                    echo "  switched $value back on" ;;
+        esac
+    done
+    pkgs="$(echo "$SETUP_RECORD" | awk '$1 == "package" {printf " %s", $2}')"
+    if [ -n "$pkgs" ]; then
+        echo "  setup installed these packages; other programs may use them by now, so they stay."
+        echo "  To remove them yourself (apt shows what goes before it does anything):"
+        if command -v apt-get >/dev/null; then echo "    sudo apt remove$pkgs"
+        else echo "    sudo pacman -Rs$pkgs"; fi
+    fi
+    command -v apt-get >/dev/null && [ ! -f /etc/apt/sources.list.d/waydroid.list ] && apt-get update >/dev/null 2>&1
+    return 0
+}
+
 stop_all
 [ "$PURGE" = 1 ] && check_unmounted
 remove_files
@@ -188,4 +227,8 @@ if [ "$PURGE" = 1 ]; then
 else
     echo "Instances and images kept in $STATE (use --purge to delete them)."
 fi
-echo "Stock Waydroid was not touched."
+if [ "$UNDO_SETUP" = 1 ]; then
+    undo_setup
+elif [ -n "$SETUP_RECORD" ]; then
+    echo "What setup added (Waydroid's repository, packages, ...) stays: --undo-setup removes it."
+fi

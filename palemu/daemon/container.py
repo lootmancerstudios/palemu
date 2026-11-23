@@ -607,11 +607,10 @@ def private_nodes(inst, nodes):
         try:
             os.mknod(own, stat.S_IFCHR | 0o666, st.st_rdev)
             os.chmod(own, 0o666)            # past the umask
-        except OSError as err:              # a nodev /var/lib: the host's node, opened to all
-            log.warning("%s: no node of its own for %s (%s): opening the host's", inst.id, e[0], err)
-            os.chmod(e[0], st.st_mode | 0o666)
-            out.append(line)
-            continue
+        except OSError as err:
+            # never fall back to opening the host's node to every user on the machine
+            raise RuntimeError("can't make the device its own copy of {} in {} ({}): is that disk mounted "
+                               "nodev?".format(e[0], ddir, err))
         out.append("lxc.mount.entry = " + " ".join([own] + e[1:]))
     return out
 
