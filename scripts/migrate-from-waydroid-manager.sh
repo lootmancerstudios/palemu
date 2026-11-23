@@ -51,7 +51,12 @@ fi
 if [ -d "$OLD_STATE" ] && [ ! -e "$NEW_STATE" ]; then
     mv "$OLD_STATE" "$NEW_STATE"
     for d in "$NEW_STATE"/lxc/wdm-*; do
-        [ -d "$d" ] && mv "$d" "$NEW_STATE/lxc/plm-${d##*/wdm-}"
+        [ -d "$d" ] || continue
+        new="$NEW_STATE/lxc/plm-${d##*/wdm-}"
+        mv "$d" "$new"
+        # generated at every start, and full of the old paths: lxc can't read them where they are
+        rm -f "$new/config" "$new/config_nodes" "$new/config_session" "$new/waydroid.seccomp"
+        rm -rf "$new/dev"
     done
     find "$NEW_STATE" -maxdepth 3 \( -name 'instance.cfg' -o -name 'image.cfg' \) -type f |
     while read -r f; do
@@ -64,7 +69,7 @@ elif [ -d "$OLD_STATE" ]; then
 fi
 if [ -d "$OLD_ETC" ] && [ ! -e "$NEW_ETC" ]; then
     mv "$OLD_ETC" "$NEW_ETC"
-    sed -i 's/^bridge = wdm0$/bridge = plm0/' "$NEW_ETC/daemon.conf" 2>/dev/null || true
+    sed -i -e 's/^bridge = wdm0$/bridge = plm0/' -e 's/waydroid-manager/palemu/g' "$NEW_ETC/daemon.conf" 2>/dev/null || true
 fi
 
 # 4. The old program's files go (its devices are Palemu's now)
