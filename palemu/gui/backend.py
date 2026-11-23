@@ -10,25 +10,27 @@ import shutil
 import sys
 
 import dbus
+from typing import Callable
 from gi.repository import Gio, GLib
 
 from .. import paths
 
 
-def cli_argv(*args):
+def cli_argv(*args: str) -> list:
+    """How the GUI runs a palemu command: the installed one, or this copy's."""
     exe = shutil.which("palemu")
     if exe:
         return [exe] + list(args)
     return [sys.executable, "-m", "palemu"] + list(args)
 
 
-def _clean(e):
+def _clean(e) -> str:
     msg = e.get_dbus_message() if isinstance(e, dbus.DBusException) else str(e)
     return (msg or str(e)).strip().splitlines()[-1]
 
 
 class Backend:
-    def __init__(self, on_change):
+    def __init__(self, on_change: Callable[[], None]):
         self.on_change = on_change
         self.bus = dbus.SystemBus()
         self.iface = None
@@ -44,17 +46,18 @@ class Backend:
             self.iface = dbus.Interface(obj, paths.DBUS_IFACE)
         return self.iface
 
-    def _on_signal(self, *args):
+    def _on_signal(self, *args) -> None:
+        """Any of the daemon's signals: one refresh for a burst of them."""
         if not self._refresh_pending:
             self._refresh_pending = True
             GLib.timeout_add(150, self._fire_refresh)
 
-    def _fire_refresh(self):
+    def _fire_refresh(self) -> bool:
         self._refresh_pending = False
         self.on_change()
         return False
 
-    def call(self, method, *args, ok=None, fail=None, timeout=3600):
+    def call(self, method: str, *args, ok: Callable = None, fail: Callable = None, timeout: float = 3600) -> None:
         """Async D-Bus call; ok(result...) / fail(message)."""
         def reply(*res):
             if ok:
@@ -74,13 +77,14 @@ class Backend:
 
     @staticmethod
     def plain(v):
+        """D-Bus values as plain strings, lists of them and dicts of them."""
         if isinstance(v, (dbus.Array, list)):
             return [Backend.plain(x) for x in v]
         if isinstance(v, (dbus.Dictionary, dict)):
             return {str(k): str(x) for k, x in v.items()}
         return str(v)
 
-    def restart(self, iid, done):
+    def restart(self, iid: str, done: Callable[[bool, str], None]) -> None:
         """Stop the session, then start it with saved settings; done(ok, output)."""
         def stopped(ok, out):
             if ok:
@@ -89,7 +93,7 @@ class Backend:
                 done(False, out)
         self.run_cli(["stop", iid], stopped)
 
-    def run_cli(self, args, done=None):
+    def run_cli(self, args: list, done: Callable[[bool, str], None] = None) -> None:
         """Run 'palemu <args>' without blocking; done(ok, output)."""
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
         launcher.setenv("PYTHONPATH", os.path.dirname(paths.PKG_DIR), True)

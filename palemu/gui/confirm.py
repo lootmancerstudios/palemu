@@ -7,6 +7,7 @@ import argparse
 import sys
 
 import gi
+from typing import Optional
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -18,7 +19,7 @@ from .adwcompat import present_alone  # noqa: E402
 APP_ID = "com.palemu.Palemu"
 
 
-def main(argv=None):
+def main(argv: Optional[list] = None) -> int:
     p = argparse.ArgumentParser(prog="palemu-confirm")
     p.add_argument("--name", default="this instance")
     o = p.parse_args(argv)

@@ -7,6 +7,7 @@ import argparse
 import sys
 
 import gi
+from typing import Optional
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -15,7 +16,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from .confirm import APP_ID  # noqa: E402
 
 
-def apk_dialog(title):
+def apk_dialog(title: str) -> Gtk.FileDialog:
     """File dialog showing only .apk and .xapk files (also used by the manager's Install APK…)."""
     f = Gtk.FileFilter()
     f.set_name("Android packages")
@@ -26,7 +27,7 @@ def apk_dialog(title):
     return Gtk.FileDialog(title=title, filters=filters)
 
 
-def main(argv=None):
+def main(argv: Optional[list] = None) -> int:
     p = argparse.ArgumentParser(prog="palemu-pickapk")
     p.add_argument("--name", default="this instance")
     o = p.parse_args(argv)

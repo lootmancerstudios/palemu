@@ -19,7 +19,8 @@ class Application(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.win = None
 
-    def do_activate(self):
+    def do_activate(self) -> None:
+        """One main window, with the app menu's actions, raised on each activation."""
         if self.win is None:
             from .window import MainWindow
             self.win = MainWindow(self)
@@ -35,16 +36,17 @@ class Application(Adw.Application):
             self.add_action(q)
         self.win.present()
 
-    def about(self):
+    def about(self) -> None:
         dlg = Adw.AboutDialog(application_name="Palemu", application_icon="waydroid",
                               version=__version__, license_type=Gtk.License.GPL_3_0,
-                              comments="Create and run Android devices with Waydroid: Android 11 to 17 with Google Play, full GPU speed (NVIDIA too), side by side.")
+                              comments="Create and run Android devices with Waydroid: Android 11 to 17 with "
+                                       "Google Play, full GPU speed (NVIDIA too), side by side.")
         if HOMEPAGE:
             dlg.set_website(HOMEPAGE)
         dlg.present(self.win)
 
 
-def main():
+def main() -> int:
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     return Application().run(sys.argv[:1])
 

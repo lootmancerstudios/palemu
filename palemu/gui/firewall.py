@@ -7,6 +7,7 @@ import argparse
 import sys
 
 import gi
+from typing import Optional
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -16,7 +17,7 @@ from .adwcompat import present_alone  # noqa: E402
 from .confirm import APP_ID  # noqa: E402
 
 
-def main(argv=None):
+def main(argv: Optional[list] = None) -> int:
     p = argparse.ArgumentParser(prog="palemu-firewall")
     p.add_argument("--name", default="this instance")
     p.add_argument("--blocked", default="", help="the blocking tables, as GetInfo's firewall")

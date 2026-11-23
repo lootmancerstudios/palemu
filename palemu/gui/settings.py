@@ -12,6 +12,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import dbus.mainloop.glib  # noqa: E402
+from typing import Callable, Optional
 from gi.repository import Adw, Gio, GLib  # noqa: E402
 
 from .adwcompat import present_alone  # noqa: E402
@@ -32,7 +33,7 @@ class SettingsApp(Adw.Application):
         self.add_main_option("restart", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Restart the instance", None)
 
-    def do_startup(self):
+    def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         self.hold()             # runs on without a window, until quit_if_idle
         self.backend = Backend(self.quit_if_idle)       # called when an instance starts or stops
@@ -41,13 +42,15 @@ class SettingsApp(Adw.Application):
             a.connect("activate", lambda _a, iid, cb=cb: cb(iid.get_string()))
             self.add_action(a)
 
-    def do_command_line(self, cmd):
+    def do_command_line(self, cmd) -> int:
+        """`python -m palemu.gui.settings [--restart] ID...`: open each device's settings, or restart it."""
         action = self.restart if cmd.get_options_dict().contains("restart") else self.open
         for iid in cmd.get_arguments()[1:]:
             action(iid)
         return 0
 
-    def open(self, iid):
+    def open(self, iid: str) -> None:
+        """The device's settings window: raised if open, else fetched and shown."""
         if iid in self.windows:
             if self.windows[iid]:
                 self.windows[iid].present(None)         # already open: raise it
@@ -59,14 +62,15 @@ class SettingsApp(Adw.Application):
             self.alert("Could not open the settings", msg)
         self.backend.call("Get", iid, ok=self.show, fail=failed, timeout=30)
 
-    def show(self, info):
+    def show(self, info: dict) -> None:
         iid = info["id"]
         dlg = InstanceDialog("edit", lambda _iid, values: self.save(info, values), info=info)
         self.windows[iid] = dlg
         dlg.connect("closed", lambda *_: (self.windows.pop(iid, None), self.quit_if_idle()))
         present_alone(dlg)
 
-    def quit_if_idle(self):
+    def quit_if_idle(self) -> None:
+        """Quit once no window or message is open and no device runs: a running one's toolbar may want us again."""
         if self.windows or self.busy:
             return
 
@@ -75,12 +79,12 @@ class SettingsApp(Adw.Application):
                 self.quit()
         self.backend.call("List", ok=listed, fail=lambda _m: self.quit(), timeout=30)
 
-    def done(self):
+    def done(self) -> None:
         """A save, restart or error message is over."""
         self.busy -= 1
         self.quit_if_idle()
 
-    def alert(self, heading, msg, then=None):
+    def alert(self, heading: str, msg: str, then: Callable[[], None] = None) -> None:
         self.busy += 1
         lines = (msg or "").strip().splitlines()       # the CLI's error is its last line
         dlg = Adw.AlertDialog(heading=heading, body=lines[-1] if lines else "")
@@ -88,12 +92,13 @@ class SettingsApp(Adw.Application):
         dlg.connect("response", lambda *_: (then and then(), self.done()))
         present_alone(dlg)
 
-    def save(self, before, values):
+    def save(self, before: dict, values: dict) -> None:
         self.busy += 1
         save_settings(self.backend, before, values, lambda restart: self.saved(before["id"], restart),
                       lambda m: self.alert("Could not save the settings", m, self.done))
 
-    def saved(self, iid, needs_restart):
+    def saved(self, iid: str, needs_restart: bool) -> None:
+        """Saved: offer a restart if a changed setting needs one and the device runs."""
         def got(info):          # its state now, and its new name
             if info["state"] in ACTIVE:
                 present_alone(restart_dialog(info["name"], lambda: (self.restart(iid), self.done()), self.done))
@@ -104,7 +109,7 @@ class SettingsApp(Adw.Application):
         else:
             self.done()
 
-    def restart(self, iid):
+    def restart(self, iid: str) -> None:
         if iid in self.restarting:
             return
         self.restarting.add(iid)
@@ -123,7 +128,7 @@ class SettingsApp(Adw.Application):
         self.backend.call("Get", iid, ok=got, fail=lambda msg: done(False, msg), timeout=30)
 
 
-def main(argv=None):
+def main(argv: Optional[list] = None) -> int:
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     # Its windows have no application of their own: the prgname is their app id, which gives them
     # the manager's icon in the dock
