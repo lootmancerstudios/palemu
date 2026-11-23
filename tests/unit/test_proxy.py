@@ -12,14 +12,14 @@ from unittest import mock
 
 from palemu.session import wlproto as P
 from palemu.session.proxy import (actions, buffers, chrome, clipboard, pinch, common, events, geometry, ids, input,
-                                  model, requests, server, session, wire)
+                                  model, requests, server, session, windowstate, wire)
 
 
 def _namespace():
     """Everything the proxy's modules define, under one name for the tests."""
     ns = {}
-    for m in (common, wire, ids, model, geometry, requests, buffers, events, input, clipboard, chrome, actions, pinch,
-              session, server):
+    for m in (common, wire, ids, model, geometry, requests, buffers, events, windowstate, input, clipboard, chrome, actions,
+              pinch, session, server):
         ns.update({k: v for k, v in vars(m).items() if not k.startswith("__")})
     return type("wp", (), {k: staticmethod(v) if callable(v) and not isinstance(v, type) and
                            type(v).__name__ == "function" else v for k, v in ns.items()})

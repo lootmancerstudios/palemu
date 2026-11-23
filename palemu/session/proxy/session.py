@@ -16,9 +16,10 @@ from .clipboard import ClipboardMixin
 from .chrome import ChromeMixin
 from .actions import ActionsMixin
 from .pinch import PinchMixin
+from .windowstate import WindowStateMixin
 
 
-class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, InputMixin, ClipboardMixin,
+class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, WindowStateMixin, InputMixin, ClipboardMixin,
               PinchMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
