@@ -480,12 +480,12 @@ def cmd_shell(o, logcat=False):
 def cmd_log(o):
     if o.id and o.window:
         import signal as _signal
-        out = subprocess.run(["pgrep", "-f", "palemu.session.wlproxy .*--id {} ".format(o.id)],
+        out = subprocess.run(["pgrep", "-f", "palemu.session.proxy .*--id {} ".format(o.id)],
                              capture_output=True, text=True).stdout.split()
         for pid in out:
             os.kill(int(pid), _signal.SIGUSR1)
         time.sleep(0.5)
-        path = os.path.join(paths.user_cache_dir(), "wlproxy-{}.log".format(o.id))
+        path = os.path.join(paths.user_cache_dir(), "proxy-{}.log".format(o.id))
         if not os.path.exists(path):
             die("no window log for #{} (has it been started?)".format(o.id))
         os.execvp("tail", ["tail", "-n", str(max(o.lines, 400)), path])

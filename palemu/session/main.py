@@ -204,7 +204,7 @@ class Session:
         # Android's display rotation reaches the proxy on its stdin, written by the daemon (watch_rotation)
         rot_r, self.rotation_w = os.pipe()
         self.proxy = subprocess.Popen(
-            [sys.executable, "-m", "palemu.session.wlproxy", "--listen", listen,
+            [sys.executable, "-m", "palemu.session.proxy", "--listen", listen,
              "--upstream", upstream, "--id", self.iid, "--name", inst.name,
              "--width", inst.get("width"), "--height", inst.get("height"), "--zoom", inst.get("zoom"),
              "--theme", color_scheme(), "--close-action", inst.get("close_action"),
@@ -213,7 +213,7 @@ class Session:
             + (["--logical-pointer"] if android == "11" else [])
             + (["--nested"] if getattr(self, "weston", None) is not None else []),
             stdout=subprocess.PIPE, stdin=rot_r, env=env,
-            stderr=open(os.path.join(paths.user_runtime_dir(self.iid), "wlproxy.log"), "w")
+            stderr=open(os.path.join(paths.user_runtime_dir(self.iid), "proxy.log"), "w")
             if os.environ.get("PALEMU_PROXY_TRACE") == "1" else None)
         os.close(rot_r)
         # Read events with raw non-blocking reads: a buffered readline() under a
@@ -244,7 +244,7 @@ class Session:
             chunk = b""
         if not chunk:
             code = self.proxy.poll() if self.proxy else None
-            log.warning("Wayland proxy exited (code %s); see ~/.cache/palemu/wlproxy-%s.log",
+            log.warning("Wayland proxy exited (code %s); see ~/.cache/palemu/proxy-%s.log",
                         code, self.iid)
             if not self.stopping and getattr(self, "weston", None) is not None and self.weston.poll() is not None:
                 log.info("device window closed")      # its X11 window: Weston, then the proxy, ended

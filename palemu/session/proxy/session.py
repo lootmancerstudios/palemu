@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""One proxied HWC connection: its state, and the mixins that handle each job."""
+import os
+from .. import wlproto as P
+from ..wlproto import HEADER
+from ..wlproto import msg
+from .common import GRIP_KINDS, MY_ID_BASE, TRACE, trace
+from .geometry import GeometryMixin
+from .requests import RequestsMixin
+from .buffers import BuffersMixin
+from .events import EventsMixin
+from .input import InputMixin
+from .clipboard import ClipboardMixin
+from .chrome import ChromeMixin
+
+
+class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, InputMixin, ClipboardMixin, ChromeMixin):
+    """Protocol brain of one proxied connection (one HWC client)."""
+
+    def __init__(self, cfg, emit):
+        self.cfg = cfg
+        self.emit = emit
+        self.c2s = None          # Streams, set by the connection
+        self.s2c = None
+        self.objs = {}           # client object id -> interface name
+        self.registries = set()
+        self.globals = {}        # name -> (interface, version)
+        self.initial_sync = None
+        self.pending_outputs = []  # announce outputs last during the initial registry roundtrip
+        self.surfaces = {}       # id -> Surf
+        self.viewports = {}      # viewport id -> surface id
+        self.subsurfaces = {}    # subsurface id -> surface id
+        self.xdg_surfaces = {}   # xdg_surface id -> surface id
+        self.toplevels = {}      # toplevel id -> {"xdg": id, "surface": id, "app_id": str|None}
+        self.seat = None
+        self.pointer = None
+        self.keyboard = None
+        self.touch = None
+        self.outputs = {}        # output id -> {"mode": (w,h), "scale": int}
+        self.comp_version = 0    # of the HWC's wl_compositor (buffer transforms need 2)
+        self.surface_output = None
+        self.shown_turn = 0      # the turn the tree's buffer transforms were last set for
+        self.window = None
+        self.zoom = None         # current zoom factor (float), None until known
+        self.res = (cfg.width, cfg.height) if cfg.width and cfg.height else None
+        self.match = self.res is None    # 0x0: Android's display matches the monitor (follow_display)
+        # proxy-owned objects
+        self.next_id = MY_ID_BASE
+        self.mine = {}           # id -> kind
+        self.my_globals = {}     # interface -> our bound object id
+        self.shm = None          # the HWC's wl_shm, and the formats the compositor takes through it
+        self.shm_formats = set()
+        self.dmabuf_planes = {}  # cpu_buffers: params id -> [(fd copy, offset, stride, modifier)]
+        self.copies = {}         # cpu_buffers through a GPU: buffer id -> (gbm buffer, width, height, our memory, stride)
+        self.dmabuf_kept = set()  # (planes, modifier, format) passed on as dmabufs, noted once each
+        self.own_dmabuf = set()   # zwp_linux_dmabuf_v1 and params ids served here, not by the compositor
+        self.tr = None            # the connection's Translator
+        # input routing
+        self.last_serial = 0
+        self.ptr_focus = None    # ("mine", surface) | ("tree", surface) | None
+        self.ptr_pos = (0.0, 0.0)
+        self.ptr_group_forwarded = False
+        self.ptr_group_dropped = False
+        self.enter_serial = 0
+        self.touches = {}        # touch id -> "mine" | surface id
+        self.mods = 0            # the keyboard's depressed and latched modifiers
+        self.ptr_android = None  # (surface, x, y): the pointer over Android, in the HWC's coordinates
+        self.fake_touch = False  # the compositor has no touch: the HWC gets a wl_touch of ours
+        self.own_touch = None    # that wl_touch
+        self.pinch = None        # the pinch in progress (pinch_by)
+        self.gesture_due = None  # (monotonic time,) of its next step
+        self.touch_group = [False, False]   # forwarded, dropped
+        self.hover = {}          # our surface kind -> hovered action
+        self.pressed = None      # (surface kind, action)
+        self.last_title_click = 0.0
+        self.tip_due = None      # (monotonic time, toolbar action) to show a tooltip at
+        self.follow_due = None   # (monotonic time, monitor mode) to give Android at (follow_display)
+        self.tip_shown = None    # toolbar action whose tooltip is up
+        self.tb_scroll = 0       # how far the toolbar's entries are scrolled up (short windows)
+        self.cursor_dev = None
+        self.cursor_shown = None  # the shape we last set over our frame
+        self.cursor_surface = None  # the HWC's cursor (Android's pointer, drawn turned with its display)
+        self.pings = {}           # serial -> time the compositor pinged
+        self.ping_stats = {"pings": 0, "pongs": 0, "max_latency": 0.0, "last_latency": 0.0}
+        self.offers = {}          # wl_data_offer id -> mime types offered
+        self.clips = {}           # selection offer id -> Clip
+        self.clip_stats = {"answered": 0, "late": 0}
+        self.own_source = None    # the HWC's wl_data_source while it owns the selection
+        self.source_types = {}    # the HWC's wl_data_source id -> mime types it offers
+        self.data_device = None   # (wl_data_device_manager, wl_data_device) of the HWC
+        self.clip_source = None   # nested: our latest wl_data_source (_offer_x11_clipboard)
+        self.fresh_copy = False   # nested: the next selection is the HWC's new copy (not X11's)
+        self.dnd_version = 1      # of the HWC's wl_data_device_manager (actions and finish need 3)
+        self.file_drag = None     # offer of the file drag over the window, kept from the HWC
+        self.drag_action = 0      # what the compositor chose for it
+        self.watch = None         # (fd, done(bytes)) -> read fd to EOF from the main loop
+
+    # -- helpers ------------------------------------------------------------------
+    def new_id(self, kind):
+        i = self.next_id
+        self.next_id += 1
+        self.mine[i] = kind
+        return i
+
+    def to_server(self, data, fds=()):
+        if TRACE:
+            o, w = HEADER.unpack_from(data)
+            trace(">>+", o, w & 0xffff, self.objs.get(o) or self.mine.get(o), "injected")
+        self.c2s.inject(data, fds)
+
+    def to_client(self, data, fds=()):
+        if TRACE:
+            o, w = HEADER.unpack_from(data)
+            trace("<<+", o, w & 0xffff, self.objs.get(o) or self.mine.get(o), "injected")
+        self.s2c.inject(data, fds)
+
+    def in_tree(self, sid):
+        """Is the surface the full-UI toplevel or one of the HWC's subsurfaces of it?"""
+        w = self.window
+        if not w or sid is None:
+            return False
+        if sid == w.surface:
+            return True
+        s = self.surfaces.get(sid)
+        return bool(s and s.parent == w.surface)
+
+    def request_apply(self):
+        """Bring geometry/frame up to date, as soon as the HWC's stream allows."""
+        if self.c2s.feeding:
+            self._apply_wanted = True
+            return
+        self.apply_now()
+
+    def post_feed_c2s(self):
+        if getattr(self, "_apply_wanted", False):
+            self._apply_wanted = False
+            self.apply_now()
+
+    def _drop_window(self):
+        w = self.window
+        if not w:
+            return
+        if w.own_vp:
+            self.to_server(msg(w.own_vp, P.WP_VIEWPORT_DESTROY))
+        if w.frame:
+            for key in ("tip_sub", "title_sub", "toolbar_sub", "border_sub", "border_vp", "backdrop_sub",
+                        "backdrop_vp", "grip_left_sub", "grip_left_vp", "grip_bottom_sub", "grip_bottom_vp"):
+                oid = w.frame.get(key)
+                if oid:
+                    op = P.WL_SUBSURFACE_DESTROY if key.endswith("_sub") else P.WP_VIEWPORT_DESTROY
+                    self.to_server(msg(oid, op))
+            for key in ("tip", "title", "toolbar", "border", "backdrop") + GRIP_KINDS:
+                oid = w.frame.get(key)
+                if oid:
+                    self.to_server(msg(oid, P.WL_SURFACE_DESTROY))
+        self.window = None
+        self.tip_due = self.tip_shown = None
+
+    def _forget_surface(self, sid):
+        s = self.surfaces.pop(sid, None)
+        if s and s.parent in self.surfaces:
+            try:
+                self.surfaces[s.parent].children.remove(sid)
+            except ValueError:
+                pass
+
+    def _forget(self, oid):
+        iface = self.objs.pop(oid, None)
+        self.source_types.pop(oid, None)
+        if self.data_device and oid in self.data_device:
+            self.data_device = None
+        copy = self.copies.pop(oid, None)
+        if copy:
+            self.cfg.gpu.free(copy[0])
+            copy[3].close()
+        if iface == "wl_surface":
+            self._forget_surface(oid)
+        # libwayland-client reuses ids: a stale one would name an object of another interface
+        if oid == self.pointer and self.cursor_dev is not None:
+            self.to_server(msg(self.cursor_dev, 0))     # wp_cursor_shape_device_v1.destroy: made for it
+            self.cursor_dev = None
+        for attr in ("seat", "shm", "pointer", "keyboard", "touch", "cursor_surface", "own_source"):
+            if getattr(self, attr) == oid:
+                setattr(self, attr, None)
+        if getattr(self, "_dnd_surface", None) == oid:
+            self._dnd_surface = None
+        if self.ptr_focus and self.ptr_focus[1] == oid:
+            self.ptr_focus = None
+        self.viewports.pop(oid, None)
+        self.subsurfaces.pop(oid, None)
+        self.xdg_surfaces.pop(oid, None)
+        self.toplevels.pop(oid, None)
+        self.outputs.pop(oid, None)
+        self.registries.discard(oid)
+
+    def close(self):
+        """The connection is gone: let go of the GPU's buffers and the dmabuf fds kept for params."""
+        self._focus(False)
+        for oid in list(self.copies):
+            self._forget(oid)
+        for planes in self.dmabuf_planes.values():
+            for plane in planes:
+                os.close(plane[0])
+        self.dmabuf_planes.clear()

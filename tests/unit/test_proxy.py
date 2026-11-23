@@ -11,7 +11,21 @@ import unittest
 from unittest import mock
 
 from palemu.session import wlproto as P
-from palemu.session import wlproxy as wp
+from palemu.session.proxy import (buffers, chrome, clipboard, common, events, geometry, ids, input,
+                                  model, requests, server, session, wire)
+
+
+def _namespace():
+    """Everything the proxy's modules define, under one name for the tests."""
+    ns = {}
+    for m in (common, wire, ids, model, geometry, requests, buffers, events, input, clipboard, chrome,
+              session, server):
+        ns.update({k: v for k, v in vars(m).items() if not k.startswith("__")})
+    return type("wp", (), {k: staticmethod(v) if callable(v) and not isinstance(v, type) and
+                           type(v).__name__ == "function" else v for k, v in ns.items()})
+
+
+wp = _namespace()
 from palemu.session import wlschema
 from palemu.session.wlproto import Reader, msg, parse
 
@@ -1049,7 +1063,7 @@ class NestedClipboardTest(unittest.TestCase):
 
     def test_focus_offers_x11_text(self):
         h = self.h
-        with mock.patch.object(wp, "X11_PASTE", ("printf", "from x11")):
+        with mock.patch.object(clipboard, "X11_PASTE", ("printf", "from x11")):
             h.ev(msg(KBD, P.WL_KEYBOARD_EV_ENTER, "uoa", 5, S, b""))
             (_, create, p), (_, sel, q) = h.server_out()
             src = args(p, "n")[0]
@@ -1069,7 +1083,7 @@ class NestedClipboardTest(unittest.TestCase):
         self.addCleanup(wp.FOCUSED.clear)
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "x11")
-            with mock.patch.object(wp, "X11_COPY", ("sh", "-c", "cat > " + path)):
+            with mock.patch.object(clipboard, "X11_COPY", ("sh", "-c", "cat > " + path)):
                 h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", 40),
                       msg(40, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
                       msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", 40, 7))

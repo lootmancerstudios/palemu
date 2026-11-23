@@ -219,14 +219,14 @@ class AdminResaveTest(SetConfigAdminTest):
 
 class FocusTrackingTest(unittest.TestCase):
     def setUp(self):
-        from palemu.session import wlproxy
-        self.wlproxy = wlproxy
-        wlproxy.FOCUSED.clear()
-        self.addCleanup(wlproxy.FOCUSED.clear)
+        from palemu.session.proxy import common, session
+        self.session = session
+        common.FOCUSED.clear()
+        self.addCleanup(common.FOCUSED.clear)
         self.events = []
 
     def conn(self):
-        s = self.wlproxy.Session.__new__(self.wlproxy.Session)
+        s = self.session.Session.__new__(self.session.Session)
         s.emit = self.events.append
         return s
 

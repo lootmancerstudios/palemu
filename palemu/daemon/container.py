@@ -1230,7 +1230,7 @@ SIZE_PROPS = ("persist.waydroid.width", "persist.waydroid.height")
 
 def matches_display(inst):
     """A 0 width or height: Android's display takes its window's monitor's size, and follows it
-    (session/wlproxy.py follow_display). No prop may pin it then, stock's or the device's own."""
+    (session/proxy/geometry.py follow_display). No prop may pin it then, stock's or the device's own."""
     return inst.get("width") == "0" or inst.get("height") == "0"
 
 
