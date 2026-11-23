@@ -1,6 +1,19 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.1
+
+**Setup safety**
+- Checks free space, the package manager's health and Timeshift before changing anything, then
+  shows what it will do and asks.
+- apt runs a simulation first and stops if it would remove a package or bring in a kernel; it
+  waits for automatic updates instead of failing.
+- The newer kernel for NVIDIA on Ubuntu is offered only when NVIDIA's driver comes with it,
+  defaults to no, and setup says how to start the previous kernel.
+- A failed Android download is noticed and done again; Ubuntu's extra LXC bridge is switched off.
+- What setup adds is recorded: `uninstall.sh --undo-setup` takes it back out.
+- A failed install leaves the installed version working.
+
+## 0.1.0
 
 First version of Palemu.
 
