@@ -1,72 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Wayland proxy between an instance's hwcomposer (HWC) and the real compositor.
-
-It gives every instance window an identity and a frame:
-
-* **Labels**: ``xdg_toplevel.set_title/set_app_id`` become "Palemu · <name>"
-  and "palemu.<id>[.<pkg>]", so each instance is its own app in the dock.
-* **Zoom**: Android keeps rendering at its resolution while the window is shown
-  smaller or larger. The HWC's own viewport/subsurface/geometry requests are
-  scaled and input coordinates are scaled back. The HWC scale is normalised
-  to 1 (``wl_output.scale`` and fractional scale are rewritten), and configure
-  sizes are hidden from it (any real size triggers an Android display hotplug).
-  A device sized 0x0 (match the display) is the one exception: it gets one sized
-  configure whenever its window's monitor changes mode (follow_display).
-* **Frame** (full-UI window only): a title bar (move, minimize, close), an
-  attached side toolbar (Settings, Restart, Back, Home, Recents, volume, screenshot,
-  Install APK, fullscreen) with tooltips, and an invisible resize border. These are proxy-owned
-  subsurfaces; events for them are never forwarded to the HWC, which aborts on
-  unknown object ids.
-* **Clipboard**: the HWC reads a new selection on its only Wayland thread, blocking
-  until the owner has sent it, so a slow owner (or the HWC itself, after a copy in
-  Android) would stall it. The proxy fetches the text itself and answers the HWC's
-  reads (see Clip).
-* **Pings**: answered by the proxy, never the HWC: a frozen or busy Android would
-  leave them unanswered and the desktop would call the window not responding.
-* **APK drops**: files dragged onto the window are taken over from the HWC (it has no
-  use for them); the APKs and XAPKs among them are reported for installing.
-
-Toolbar keys are delivered as synthetic ``wl_keyboard.key`` events (the HWC
-forwards evdev codes and needs no focus; codes >= 239 are dropped, hence
-Alt+Tab for Recents).
-
-Run as a separate process (no gbinder here):
-  python3 -m palemu.session.proxy --listen SOCK --upstream SOCK --id ID --name NAME \\
-      [--width W --height H --zoom auto|PCT --theme dark|light --close-action stop|freeze|none]
-Events are written to stdout, one per line: "ready", "close", "zoom <pct>", "action <name>",
-"install <path>". Android's display rotation (0-3) is read from stdin, one per line: the picture
-and the window turn with it (wl_surface.set_buffer_transform), input is turned back.
-"""
-import argparse
-import array
+"""What the proxy's modules share: limits and protocol numbers, small helpers, and the error log."""
 import collections
-import gc
-import math
-import mmap
 import os
-import select
-import selectors
-import signal
-import socket
-import struct
-import subprocess
 import sys
-import threading
 import time
+import traceback
 import urllib.parse
 
-from .. import frame as fr
-from .. import gbm
-from .. import wlschema
-from ..wlproto import (HEADER, MAX_MSG, ProtocolError, Reader, msg)
-from .. import wlproto as P
+from ..wlproto import HEADER, MAX_MSG, ProtocolError
 
-MAX_FDS_PER_MSG = 28        # libwayland's MAX_FDS_OUT; receivers truncate beyond this
-RECV_SIZE = 65536
-HIGH_WATER = 4 * 1024 * 1024
-FULL_UI_APP_ID = "Waydroid"
-OWN_DMABUF_NAME = 0xfff00000  # registry name of the zwp_linux_dmabuf_v1 we serve ourselves (Session.own_dmabuf)
-# Pinch zoom (Session.pinch_by): two fingers of our own on the HWC's wl_touch. The HWC indexes its
+# -- limits and protocol numbers --------------------------------------------------------------
+MAX_FDS_PER_MSG = 28          # libwayland's MAX_FDS_OUT; receivers truncate beyond this
+RECV_SIZE = 65536             # bytes per socket read
+HIGH_WATER = 4 * 1024 * 1024  # bytes queued for one side before we stop reading the other
+FULL_UI_APP_ID = "Waydroid"   # the HWC's app id for the full-UI window (the HWC's name, not ours)
+OWN_DMABUF_NAME = 0xfff00000  # registry name of the zwp_linux_dmabuf_v1 we serve ourselves (buffers.py)
+# Pinch zoom (pinch.py): two fingers of our own on the HWC's wl_touch. The HWC indexes its
 # touch arrays by id, so they take small ids a touchscreen's first fingers leave free
 PINCH_IDS = (8, 9)
 PINCH_STEP_S = 0.016        # a motion per frame: games read touches once per frame
@@ -75,7 +24,7 @@ WHEEL_PINCH_PER_UNIT = 0.0093   # one wheel notch (15 units) pinches by about 15
 MOD_CONTROL = 4             # xkb's Control in wl_keyboard.modifiers
 POINTER_AXIS_EVENTS = (4, 6, 7, 8, 9, 10)   # axis, axis_source, _stop, _discrete, _value120, _relative_direction
 MY_ID_BASE = 0xfe000000      # proxy-created objects in client space (mapped to real ids by Translator)
-FULL_DAMAGE = 0x7fffffff
+FULL_DAMAGE = 0x7fffffff      # damage covering any surface
 GRIP_KINDS = ("grip_left", "grip_bottom")   # our resize strips inside the picture's edges
 ZOOM_MIN, ZOOM_MAX = 0.25, 2.0
 PANEL_ALLOWANCE = 64          # room for a desktop panel when fitting to the screen
@@ -93,7 +42,10 @@ X11_PASTE = ("xclip", "-selection", "clipboard", "-out", "-target", "UTF8_STRING
 URI_LIST = "text/uri-list"    # what file managers offer when files are dragged
 
 
-def apk_paths(uri_list):
+# -- helpers ----------------------------------------------------------------------------------
+
+
+def apk_paths(uri_list: bytes) -> list:
     """Local .apk and .xapk paths in a dropped text/uri-list."""
     paths = []
     for line in uri_list.decode("utf-8", "replace").splitlines():
@@ -105,43 +57,29 @@ def apk_paths(uri_list):
     return paths
 
 
-def rotate(x, y, w, h, t):
+def rotate(x: float, y: float, w: float, h: float, t: int) -> tuple:
     """Point (x, y) of a w x h frame, in that frame turned t * 90 degrees clockwise: what the
     compositor does to a buffer with wl_output transform t (0-3)."""
     return ((x, y), (h - y, x), (w - x, h - y), (y, w - x))[t & 3]
 
 
-def rotate_rect(x, y, rw, rh, w, h, t):
+def rotate_rect(x: float, y: float, rw: float, rh: float, w: float, h: float, t: int) -> tuple:
+    """A rectangle of a w x h frame, in that frame turned t * 90 degrees clockwise."""
     (ax, ay), (bx, by) = rotate(x, y, w, h, t), rotate(x + rw, y + rh, w, h, t)
     return min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
 
 
-def read_string(payload, off):
-    r = Reader(payload)
-    r.off = off
-    s = r.s()
-    return s, r.off
-
-
-def encode_string(s):
-    return P._enc("s", s)
-
-
-def build_message(obj, opcode, payload):
+def build_message(obj: int, opcode: int, payload: bytes) -> bytes:
     size = HEADER.size + len(payload)
     if size > MAX_MSG:
         raise ProtocolError("message too large")
     return HEADER.pack(obj, (size << 16) | opcode) + payload
 
 
-# -- stream plumbing ----------------------------------------------------------------
+# -- ids, errors and the log ------------------------------------------------------------------
 
-
-
-# -- object id translation -----------------------------------------------------------
-
-SERVER_ID_START = 0xff000000
-HIDDEN = ()      # Translator.event result for a deliberately hidden global
+SERVER_ID_START = 0xff000000  # ids the compositor creates, the same in both id spaces (ids.py)
+HIDDEN = ()                   # Translator.event's result for a deliberately hidden global
 TRACE = os.environ.get("PALEMU_PROXY_TRACE") == "1"
 FAIL_LIMIT, FAIL_WINDOW = 3, 60.0          # protocol errors that start a backoff (Proxy.connection_failed)
 BACKOFF_START, BACKOFF_MAX = 15.0, 300.0
@@ -153,14 +91,13 @@ LOG_ERRORS_MAX = 50       # tracebacks logged per process: a handler failing on 
 errors_seen = 0
 
 
-def recent_lines():
+def recent_lines() -> list:
     return ["  {} {}@{}.{} len={}".format(*r) for r in RECENT]
 
 
-def log_error(what, always=False):
+def log_error(what: str, always: bool = False) -> None:
     """Append a traceback and the recent message history to the proxy log (the first LOG_ERRORS_MAX)."""
     global errors_seen
-    import traceback
     errors_seen += 1
     if errors_seen > LOG_ERRORS_MAX and not always:
         return
@@ -177,7 +114,8 @@ def log_error(what, always=False):
             pass
 
 
-def trace(direction, obj, op, iface, note=""):
+def trace(direction: str, obj: int, op: int, iface, note: str = "") -> None:
+    """PALEMU_PROXY_TRACE=1: one line per message, to stderr (the session's log)."""
     if TRACE:
         sys.stderr.write("{} {}@{}.{} {}\n".format(direction, iface or "?", obj, op, note))
 
