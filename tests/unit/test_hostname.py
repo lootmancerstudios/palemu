@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from palemu.daemon import container
+from palemu.daemon import fixes
 
 
 class HostnameTest(unittest.TestCase):
@@ -25,8 +25,8 @@ class HostnameTest(unittest.TestCase):
                 self.assertEqual(os.stat(src).st_mode & 0o777, 0o644)
                 mounted.append(Path(src).read_bytes())
 
-            with mock.patch.object(container, "bind_mount", side_effect=bind):
-                container.write_hosts(inst, "192.168.241.11")
+            with mock.patch.object(fixes, "bind_mount", side_effect=bind):
+                fixes.write_hosts(inst, "192.168.241.11")
             self.assertEqual(mounted, [b"192.168.241.11 palemu-1\n" + original])
             self.assertEqual(hosts.read_bytes(), original)
 
@@ -36,7 +36,7 @@ class HostnameTest(unittest.TestCase):
             hosts.parent.mkdir(parents=True)
             hosts.symlink_to("/etc/hosts")
             with self.assertRaises(OSError):
-                container.write_hosts(SimpleNamespace(id="1", dir=tmp, rootfs=tmp), "192.168.241.11")
+                fixes.write_hosts(SimpleNamespace(id="1", dir=tmp, rootfs=tmp), "192.168.241.11")
 
     def test_rejects_oversized_hosts_without_truncating(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,7 +45,7 @@ class HostnameTest(unittest.TestCase):
             with hosts.open("wb") as f:
                 f.truncate((16 << 20) + 1)
             with self.assertRaisesRegex(ValueError, "hosts.*too large"):
-                container.write_hosts(SimpleNamespace(id="1", dir=tmp, rootfs=tmp), "192.168.241.11")
+                fixes.write_hosts(SimpleNamespace(id="1", dir=tmp, rootfs=tmp), "192.168.241.11")
             self.assertEqual(hosts.stat().st_size, (16 << 20) + 1)
 
 

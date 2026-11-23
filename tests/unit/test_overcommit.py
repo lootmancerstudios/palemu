@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from palemu.daemon import container
+from palemu.daemon import hostdev
 
 
 class OvercommitTest(unittest.TestCase):
@@ -14,9 +14,9 @@ class OvercommitTest(unittest.TestCase):
             path = os.path.join(tmp, "overcommit_memory")
             with open(path, "w") as f:
                 f.write(before + "\n")
-            with mock.patch.object(container, "OVERCOMMIT", path):
-                container.ensure_overcommit()
-            self.assertEqual(container._read(path).strip(), after)
+            with mock.patch.object(hostdev, "OVERCOMMIT", path):
+                hostdev.ensure_overcommit()
+            self.assertEqual(hostdev.read_text(path).strip(), after)
 
     def test_heuristic_becomes_always(self):
         self.check("0", "1")
@@ -26,8 +26,8 @@ class OvercommitTest(unittest.TestCase):
         self.check("1", "1")
 
     def test_unwritable_is_only_logged(self):
-        with mock.patch.object(container, "OVERCOMMIT", "/nonexistent/overcommit_memory"):
-            container.ensure_overcommit()
+        with mock.patch.object(hostdev, "OVERCOMMIT", "/nonexistent/overcommit_memory"):
+            hostdev.ensure_overcommit()
 
 
 if __name__ == "__main__":

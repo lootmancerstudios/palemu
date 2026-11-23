@@ -38,7 +38,7 @@ class SetConfigAdminTest(unittest.TestCase):
         self.m.check_android = mock.Mock()
         self.cur = mock.Mock(cfg={"properties": {}})
         for p in (mock.patch.object(main.Instance, "load", return_value=self.cur),
-                  mock.patch.object(main.container, "android_of", return_value="13"),
+                  mock.patch.object(main.rootfs, "android_of", return_value="13"),
                   mock.patch.object(main.GLib, "idle_add", side_effect=now)):
             p.start()
             self.addCleanup(p.stop)
@@ -259,8 +259,8 @@ class CloneOrderTest(unittest.TestCase):
             mock.patch.object(main.os.path, "isdir", return_value=False),
             mock.patch.object(main.os, "chown"),
             mock.patch.object(main.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_gid=1000)),
-            mock.patch.object(main.container, "ensure_dirs", side_effect=lambda i: order.append("dirs")),
-            mock.patch.object(main.container, "guard_data", side_effect=lambda i: order.append("guard")),
+            mock.patch.object(main.rootfs, "ensure_dirs", side_effect=lambda i: order.append("dirs")),
+            mock.patch.object(main.rootfs, "guard_data", side_effect=lambda i: order.append("guard")),
             mock.patch.object(main.storage, "copy_data", side_effect=lambda a, b: order.append("copy " + b)),
             mock.patch.object(main.storage, "reset_ids_offline"),
             mock.patch.object(main.GLib, "idle_add"),
@@ -316,13 +316,13 @@ if __name__ == "__main__":
 
 class DeviceNodeTest(unittest.TestCase):
     def test_risky_nodes_dropped_and_debugfs_narrowed(self):
-        from palemu.daemon import container
+        from palemu.daemon import hostdev
         nodes = ["lxc.mount.entry = /dev/video0 dev/video0 none bind,create=file,optional 0 0",
                  "lxc.mount.entry = /dev/fb0 dev/fb0 none bind,create=file,optional 0 0",
                  "lxc.mount.entry = /dev/uhid dev/uhid none bind,create=file,optional 0 0",
                  "lxc.mount.entry = /sys/kernel/debug sys/kernel/debug none rbind,create=dir,optional 0 0",
                  "lxc.mount.entry = /dev/null dev/null none bind,create=file,optional 0 0"]
-        out = container.harden_nodes(nodes)
+        out = hostdev.harden_nodes(nodes)
         text = "\n".join(out)
         for gone in ("/dev/video0", "/dev/fb0", "/dev/uhid", "/sys/kernel/debug sys"):
             self.assertNotIn(gone, text)
@@ -330,8 +330,8 @@ class DeviceNodeTest(unittest.TestCase):
         self.assertIn("/dev/null dev/null", text)
 
     def test_device_cgroup_denies_all_but_what_is_given(self):
-        from palemu.daemon import container
-        rules = container.device_rules(["lxc.mount.entry = /dev/null dev/null none bind 0 0",
+        from palemu.daemon import hostdev
+        rules = hostdev.device_rules(["lxc.mount.entry = /dev/null dev/null none bind 0 0",
                                         "lxc.mount.entry = tmpfs dev tmpfs nosuid 0 0"])
         lines = rules.splitlines()
         self.assertEqual(lines[0], "lxc.cgroup2.devices.deny = a")
@@ -340,14 +340,14 @@ class DeviceNodeTest(unittest.TestCase):
         self.assertFalse(any(" b 8:" in l or " c 10:223" in l or " c 10:239" in l for l in lines))  # disks, uinput, uhid
 
     def test_private_nodes_leave_the_hosts_alone(self):
-        from palemu.daemon import container
+        from palemu.daemon import hostdev
         with tempfile.TemporaryDirectory() as d:
             inst = mock.Mock(id="1", lxc_dir=d)
             fake = os.stat("/dev/null")
-            with mock.patch.object(container, "_char_dev", return_value=fake), \
-                    mock.patch.object(container.os, "mknod") as mknod, \
-                    mock.patch.object(container.os, "chmod") as chmod:
-                out = container.private_nodes(inst, ["lxc.mount.entry = /dev/dri/renderD128 dev/dri/renderD128 none bind 0 0",
+            with mock.patch.object(hostdev, "_char_dev", return_value=fake), \
+                    mock.patch.object(hostdev.os, "mknod") as mknod, \
+                    mock.patch.object(hostdev.os, "chmod") as chmod:
+                out = hostdev.private_nodes(inst, ["lxc.mount.entry = /dev/dri/renderD128 dev/dri/renderD128 none bind 0 0",
                                                      "lxc.mount.entry = /dev/null dev/null none bind 0 0"])
             own = os.path.join(d, "dev", "dri_renderD128")
             self.assertEqual(out[0], "lxc.mount.entry = {} dev/dri/renderD128 none bind 0 0".format(own))
@@ -366,7 +366,7 @@ class ReexecTest(unittest.TestCase):
 
 class WallpaperTest(unittest.TestCase):
     def test_only_images_are_kept(self):
-        from palemu.daemon import container
+        from palemu.daemon import wallpaper
         with tempfile.TemporaryDirectory() as d:
             inst = mock.Mock(dir=d)
 
@@ -376,13 +376,13 @@ class WallpaperTest(unittest.TestCase):
                 f.seek(0)
                 self.addCleanup(f.close)
                 return f.fileno()
-            container.set_wallpaper(inst, fd_of(b"\xff\xd8\xff\xe0jpeg"))
-            path = container.wallpaper_path(inst)
+            wallpaper.set_wallpaper(inst, fd_of(b"\xff\xd8\xff\xe0jpeg"))
+            path = wallpaper.wallpaper_path(inst)
             self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o644")
             with self.assertRaises(ValueError):
-                container.set_wallpaper(inst, fd_of(b"root:x:0:0:root:/root:/bin/bash\n"))   # not an image
+                wallpaper.set_wallpaper(inst, fd_of(b"root:x:0:0:root:/root:/bin/bash\n"))   # not an image
             self.assertTrue(os.path.exists(path))           # the old one stays
-            container.set_wallpaper(inst, None)
+            wallpaper.set_wallpaper(inst, None)
             self.assertFalse(os.path.exists(path))
 
 

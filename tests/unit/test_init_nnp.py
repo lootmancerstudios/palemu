@@ -7,16 +7,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from palemu.daemon import container
+from palemu.daemon import fixes
 
-CALL = container.INIT_NNP
+CALL = fixes.INIT_NNP
 
 
 class InitNoNewPrivsTest(unittest.TestCase):
     def test_only_a_single_call_is_patched(self):
-        self.assertEqual(container.init_without_nnp(b"ab" + CALL + b"cd"), b"ab\xbf\0" + CALL[2:] + b"cd")
-        self.assertIsNone(container.init_without_nnp(b"init before Android 16"))
-        self.assertIsNone(container.init_without_nnp(CALL + CALL))
+        self.assertEqual(fixes.init_without_nnp(b"ab" + CALL + b"cd"), b"ab\xbf\0" + CALL[2:] + b"cd")
+        self.assertIsNone(fixes.init_without_nnp(b"init before Android 16"))
+        self.assertIsNone(fixes.init_without_nnp(CALL + CALL))
 
     def test_mounts_an_executable_copy_and_leaves_the_guest_file(self):
         original = b"\0" * 100 + CALL + b"\0" * 100
@@ -32,25 +32,25 @@ class InitNoNewPrivsTest(unittest.TestCase):
                 self.assertEqual(os.stat(src).st_mode & 0o777, 0o755)
                 mounted.append(Path(src).read_bytes())
 
-            with mock.patch.object(container, "bind_mount", side_effect=bind):
-                container.fix_init(inst)
-            self.assertEqual(mounted, [container.init_without_nnp(original)])
+            with mock.patch.object(fixes, "bind_mount", side_effect=bind):
+                fixes.fix_init(inst)
+            self.assertEqual(mounted, [fixes.init_without_nnp(original)])
             self.assertEqual(path.read_bytes(), original)
 
     def test_older_init_and_missing_init_are_left_alone(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(container, "bind_mount") as bind:
-            container.fix_init(SimpleNamespace(id="5", dir=tmp, rootfs=tmp))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fixes, "bind_mount") as bind:
+            fixes.fix_init(SimpleNamespace(id="5", dir=tmp, rootfs=tmp))
             Path(tmp, "system/bin").mkdir(parents=True)
             Path(tmp, "system/bin/init").write_bytes(b"init before Android 16")
-            container.fix_init(SimpleNamespace(id="5", dir=tmp, rootfs=tmp))
+            fixes.fix_init(SimpleNamespace(id="5", dir=tmp, rootfs=tmp))
             bind.assert_not_called()
 
     def test_guest_symlink_is_rejected(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(container, "bind_mount") as bind:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fixes, "bind_mount") as bind:
             Path(tmp, "system/bin").mkdir(parents=True)
             Path(tmp, "system/bin/init").symlink_to("/etc/passwd")
             with self.assertRaises(OSError):
-                container.fix_init(SimpleNamespace(id="5", dir=tmp, rootfs=tmp))
+                fixes.fix_init(SimpleNamespace(id="5", dir=tmp, rootfs=tmp))
             bind.assert_not_called()
 
 

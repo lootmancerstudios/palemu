@@ -10,7 +10,7 @@ import types
 import unittest
 from unittest import mock
 
-from palemu.daemon import container
+from palemu.daemon import rotation
 from palemu.daemon import main
 
 
@@ -39,7 +39,7 @@ class SetConfigTest(unittest.TestCase):
         self.m.check_android = mock.Mock()
         self.cur = mock.Mock(cfg={"properties": {}})
         for p in (mock.patch.object(main.Instance, "load", return_value=self.cur),
-                  mock.patch.object(main.container, "android_of", return_value="13"),
+                  mock.patch.object(main.rootfs, "android_of", return_value="13"),
                   mock.patch.object(main.GLib, "idle_add", side_effect=now)):
             p.start()
             self.addCleanup(p.stop)
@@ -265,9 +265,9 @@ class RotationTest(unittest.TestCase):
             return procs[-1]
         r, w = os.pipe()
         inst = types.SimpleNamespace(id="1", container="plm-1")
-        with mock.patch.object(container, "lxc_state", return_value="RUNNING"), \
-                mock.patch.object(container.subprocess, "Popen", fake):
-            t = threading.Thread(target=container.watch_rotation, args=(inst, w), daemon=True)
+        with mock.patch.object(rotation, "lxc_state", return_value="RUNNING"), \
+                mock.patch.object(rotation.subprocess, "Popen", fake):
+            t = threading.Thread(target=rotation.watch_rotation, args=(inst, w), daemon=True)
             t.start()
             self.assertEqual(os.read(r, 16), b"1\n")
             os.close(r)

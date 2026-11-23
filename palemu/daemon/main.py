@@ -32,7 +32,7 @@ from ..instance import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, Instance, SETTIN
                         validate_adb_key, validate_id, validate_prop, validate_setting)
 from ..netconfig import describe_blockers, host_names
 from ..registry import allocate_index
-from . import container, images, nvidia, storage
+from . import binder, container, cpus, graphics, images, nvidia, rootfs, rotation, stockguard, storage, wallpaper
 from .network import Network, firewall_consent, set_firewall_consent
 from .util import active_ids, adb_disconnect, container_pid, log, lxc_state, open_beneath, open_in_container
 
@@ -133,7 +133,7 @@ class Manager(dbus.service.Object):
             inst = Instance.new("0", 0, uid, "", stock_waydroid_cfg(), {})  # image set picked at start
             inst.cfg["instance"]["name"] = "Stock Waydroid"
             inst.save()
-            container.ensure_dirs(inst)
+            rootfs.ensure_dirs(inst)
         except Exception:  # noqa: BLE001 - List works without #0; the next List tries again
             log.exception("creating #0 failed")
             shutil.rmtree(paths.instance_dir("0"), ignore_errors=True)
@@ -190,12 +190,12 @@ class Manager(dbus.service.Object):
 
     def cpus_busy(self, iid):
         """The other instances' (cpus limit, pinned CPUs), for iid's pick: called under
-        container._pin_lock right before iid's pick is written. A starting instance counts
+        cpus.pin_lock right before iid's pick is written. A starting instance counts
         once its pick is written (until then its config holds its last run's pin), a stopping
         or deleting one no longer does."""
         up = active_ids()
         self.picked.add(iid)
-        return [(i.get("cpus"), container.pinned_cpus(i)) for i in self.all_instances()
+        return [(i.get("cpus"), cpus.pinned_cpus(i)) for i in self.all_instances()
                 if i.id != iid and (i.id in self.picked or i.id in up and i.id not in self.transient)]
 
     def disk_used(self, inst):
@@ -256,7 +256,7 @@ class Manager(dbus.service.Object):
         d["ip"] = self.net.ip_for(inst)
         d["session"] = "yes" if inst.id in self.sessions else "no"
         d["pending_id_reset"] = inst.cfg["instance"].get("pending_id_reset", "false")
-        d["android"] = container.android_of(inst) or ""
+        d["android"] = rootfs.android_of(inst) or ""
         d["disk_used"] = self.disk_used(inst)
         d["adb_host"] = self.names.get(inst.id, "")
         d["mem_used"] = ""
@@ -603,7 +603,7 @@ class Manager(dbus.service.Object):
                 props.update(src.cfg["properties"])
                 android = src.get("android")
             else:
-                android = container.stock_android()
+                android = rootfs.stock_android()
                 if not android:
                     raise Error("stock Waydroid's Android version can't be cloned: it isn't one of "
                                 + ", ".join(catalog.VERSIONS), "InvalidArgs")
@@ -646,9 +646,9 @@ class Manager(dbus.service.Object):
             with images.lock:
                 inst.save()
             try:
-                container.ensure_dirs(inst)
+                rootfs.ensure_dirs(inst)
                 # before the copy: what it brings must never be usable from the host unguarded
-                container.guard_data(inst)
+                rootfs.guard_data(inst)
                 if src_data:
                     storage.copy_data(src_data, inst.data_dir)
                     if clone_from != "default" and copy_system:  # the source's own /system and /vendor changes
@@ -815,7 +815,7 @@ class Manager(dbus.service.Object):
                     cur.cfg["instance"]["wipe_overlay_rw"] = "true"
                 if len(cur.cfg["properties"]) > MAX_PROPS:
                     raise ValueError("at most {} properties per instance".format(MAX_PROPS))
-                self.check_android(container.android_of(cur), {k: cur.get(k) for k in SETTINGS})
+                self.check_android(rootfs.android_of(cur), {k: cur.get(k) for k in SETTINGS})
             except ValueError as e:
                 raise Error(e, "InvalidArgs")
             cur.save()
@@ -995,7 +995,7 @@ class Manager(dbus.service.Object):
         except (OSError, Error):
             os.close(raw)
             raise
-        threading.Thread(target=container.watch_rotation, args=(inst, raw), daemon=True,
+        threading.Thread(target=rotation.watch_rotation, args=(inst, raw), daemon=True,
                          name="rotation-" + inst.id).start()
 
     @dbus.service.method(paths.DBUS_IFACE, in_signature="sh", out_signature="t",
@@ -1036,9 +1036,9 @@ class Manager(dbus.service.Object):
         def work():
             try:
                 if os.fstat(raw).st_size == 0:
-                    container.set_wallpaper(Instance.load(inst.id), None)
+                    wallpaper.set_wallpaper(Instance.load(inst.id), None)
                 else:
-                    container.set_wallpaper(Instance.load(inst.id), raw)
+                    wallpaper.set_wallpaper(Instance.load(inst.id), raw)
             except ValueError as e:
                 raise Error(e, "InvalidArgs")
             finally:
@@ -1071,11 +1071,11 @@ class Manager(dbus.service.Object):
             return error(e)
 
         def prepare():
-            mode, node = container.render_for(inst)
+            mode, node = graphics.render_for(inst)
             if mode != "nvidia":
                 cpu = "shared" if mode == "vkms" else node if mode == "gpu" and gpu.nvidia_display() else ""
                 return {"mode": mode, "renderer": "", "cpu_buffers": cpu or ""}
-            nvidia.guest_layers(catalog.get(container.android_of(inst), "nvidia"))
+            nvidia.guest_layers(catalog.get(rootfs.android_of(inst), "nvidia"))
             # No GPU shows the desktop (gpu.mode): frames copied through NVIDIA's, to shared memory.
             # shortcut: the first NVIDIA card, the renderer's default; pick the renderer's card
             # when servers with mixed NVIDIA cards show up
@@ -1238,7 +1238,7 @@ class Manager(dbus.service.Object):
     def reconcile(self):
         try:
             a = stock.make_args(paths.STATE_DIR, paths.STATE_DIR + "/none.cfg")
-            container.binder.ensure_binderfs(a)
+            binder.ensure_binderfs(a)
         except Exception as e:  # noqa: BLE001
             log.warning("binder setup: %s", e)
         active = False
@@ -1263,13 +1263,13 @@ class Manager(dbus.service.Object):
                 self.start_helper(inst)
                 if inst.index == 0 and not paths.systemd_booted():
                     try:
-                        container.hold_stock()      # the old daemon's hold went with it
+                        stockguard.hold_stock()      # the old daemon's hold went with it
                     except Exception as e:  # noqa: BLE001
                         log.warning("%s: stock Waydroid isn't held back: %s", inst.id, e)
             else:
                 container.cleanup(inst)
             try:
-                container.guard_data(inst)
+                rootfs.guard_data(inst)
             except OSError as e:
                 log.warning("%s: data isn't guarded (nosuid,nodev): %s", inst.id, e)
         if active:

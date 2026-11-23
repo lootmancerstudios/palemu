@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from palemu import client, paths
-from palemu.daemon import container, network
+from palemu.daemon import network, stockguard
 
 
 def no_systemctl(cmd, *a, **kw):
@@ -84,29 +84,29 @@ class StockHoldTest(unittest.TestCase):
         self.bus.name_has_owner.side_effect = lambda _n: self.owned.pop(0) if self.owned else False
         self.service = mock.Mock(return_value=True)
         for p in (mock.patch.object(paths, "systemd_booted", return_value=False),
-                  mock.patch.object(container, "STOCK_WAS_ACTIVE", self.was_active),
-                  mock.patch.object(container, "run", side_effect=no_systemctl),
-                  mock.patch.object(container, "_stock_service", self.service),
-                  mock.patch.object(container.stockctl, "container_state", return_value="STOPPED"),
-                  mock.patch.object(container.dbus, "SystemBus", return_value=self.bus),
-                  mock.patch.object(container.dbus.service, "BusName"),
-                  mock.patch.object(container.os, "kill")):
+                  mock.patch.object(stockguard, "STOCK_WAS_ACTIVE", self.was_active),
+                  mock.patch.object(stockguard, "run", side_effect=no_systemctl),
+                  mock.patch.object(stockguard, "_stock_service", self.service),
+                  mock.patch.object(stockguard.stockctl, "container_state", return_value="STOPPED"),
+                  mock.patch.object(stockguard.dbus, "SystemBus", return_value=self.bus),
+                  mock.patch.object(stockguard.dbus.service, "BusName"),
+                  mock.patch.object(stockguard.os, "kill")):
             p.start()
             self.addCleanup(p.stop)
-        self.addCleanup(container._stock_name.clear)
+        self.addCleanup(stockguard._stock_name.clear)
 
     def test_idle_stock_service_is_stopped_held_back_and_restarted(self):
         self.owned = [True, True]
-        container.hold_stock()
+        stockguard.hold_stock()
         self.service.assert_called_once_with("stop")
-        container.dbus.service.BusName.assert_called_once_with(container.STOCK_BUS_NAME, self.bus,
+        stockguard.dbus.service.BusName.assert_called_once_with(stockguard.STOCK_BUS_NAME, self.bus,
                                                                do_not_queue=True)
         self.assertTrue(os.path.exists(self.was_active))
-        container.hold_stock()      # adopting a running #0 again: one hold
-        self.assertEqual(container.dbus.service.BusName.call_count, 1)
+        stockguard.hold_stock()      # adopting a running #0 again: one hold
+        self.assertEqual(stockguard.dbus.service.BusName.call_count, 1)
 
-        container.release_stock()
-        self.assertEqual(container._stock_name, [])
+        stockguard.release_stock()
+        self.assertEqual(stockguard._stock_name, [])
         self.service.assert_called_with("start")
         self.assertFalse(os.path.exists(self.was_active))
 
@@ -114,37 +114,37 @@ class StockHoldTest(unittest.TestCase):
         self.owned = [True]
         self.service.return_value = False
         self.bus.get_object.return_value.GetConnectionUnixProcessID.return_value = 4321
-        with mock.patch.object(container.dbus, "Interface", side_effect=lambda o, _i: o):
-            container.hold_stock()
-        container.os.kill.assert_called_once_with(4321, signal.SIGTERM)
+        with mock.patch.object(stockguard.dbus, "Interface", side_effect=lambda o, _i: o):
+            stockguard.hold_stock()
+        stockguard.os.kill.assert_called_once_with(4321, signal.SIGTERM)
 
     def test_stock_not_running_is_not_started_afterwards(self):
-        container.hold_stock()
+        stockguard.hold_stock()
         self.service.assert_not_called()
-        container.release_stock()
+        stockguard.release_stock()
         self.service.assert_not_called()
-        container.run.assert_not_called()
+        stockguard.run.assert_not_called()
 
     def test_unsupervised_service_is_started_through_dbus(self):
         self.owned = [True]
         self.service.return_value = False
-        with mock.patch.object(container.dbus, "Interface"):
-            container.hold_stock()
-        container.release_stock()
-        self.assertEqual(container.run.call_args[0][0][-2:], ["string:" + container.STOCK_BUS_NAME, "uint32:0"])
+        with mock.patch.object(stockguard.dbus, "Interface"):
+            stockguard.hold_stock()
+        stockguard.release_stock()
+        self.assertEqual(stockguard.run.call_args[0][0][-2:], ["string:" + stockguard.STOCK_BUS_NAME, "uint32:0"])
 
     def test_running_stock_container_is_left_alone(self):
         self.owned = [True]
-        container.stockctl.container_state.return_value = "RUNNING"
+        stockguard.stockctl.container_state.return_value = "RUNNING"
         with self.assertRaises(RuntimeError):
-            container.hold_stock()
+            stockguard.hold_stock()
         self.service.assert_not_called()
-        container.dbus.service.BusName.assert_not_called()
+        stockguard.dbus.service.BusName.assert_not_called()
 
     def test_name_still_taken(self):
-        container.dbus.service.BusName.side_effect = container.dbus.exceptions.NameExistsException("x")
+        stockguard.dbus.service.BusName.side_effect = stockguard.dbus.exceptions.NameExistsException("x")
         with self.assertRaisesRegex(RuntimeError, "didn't stop"):
-            container.hold_stock()
+            stockguard.hold_stock()
 
 
 @unittest.skipUnless(shutil.which("pgrep"), "needs pgrep")

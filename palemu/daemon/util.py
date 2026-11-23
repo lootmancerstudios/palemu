@@ -106,6 +106,20 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def read_text(path: str) -> str:
+    with open(path) as f:
+        return f.read()
+
+
+def write_atomic(path: str, data, mode: int = 0o644) -> None:
+    """Write text or bytes to path through a temporary file, so a reader never sees half of it."""
+    tmp = path + ".tmp"
+    with open(tmp, "wb" if isinstance(data, bytes) else "w") as f:
+        f.write(data)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
 def bind_mount(src, dst):
     if _libc.mount(src.encode(), dst.encode(), None, MS_BIND, None) != 0:
         e = ctypes.get_errno()

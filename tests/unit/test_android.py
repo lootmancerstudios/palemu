@@ -13,7 +13,8 @@ import zipfile
 from unittest import mock
 
 from palemu import catalog, gpu
-from palemu.daemon import container, gapps, images, layers, main, nvidia, storage, util
+from palemu.daemon import (container, cpus, fixes, gapps, graphics, hostdev, images, layers, lxcconf, main, nvidia,
+                           propareas, props, rootfs, storage, util)
 from palemu.instance import CREATE_ONLY, Instance, validate_setting
 
 
@@ -283,17 +284,17 @@ class LayerTest(unittest.TestCase):
 class PropsTest(unittest.TestCase):
     def test_one_line_per_key(self):
         # Android 14+ take a repeated key's first line, 13 its last: ours must be the only one
-        self.assertEqual(container.one_per_key(["ro.hardware.vulkan=radeon", "a=1", "", "ro.hardware.vulkan=virtio"]),
+        self.assertEqual(props.one_per_key(["ro.hardware.vulkan=radeon", "a=1", "", "ro.hardware.vulkan=virtio"]),
                          ["ro.hardware.vulkan=virtio", "a=1"])
 
     def test_stock_version(self):
         with mock.patch.object(images, "current_id", return_value="x"), \
                 mock.patch.object(images, "read_cfg", return_value={"sdk": "33"}):
-            self.assertEqual(container.stock_android(), "13")
-            self.assertEqual(container.android_of(Instance.new("0", 0, 1000, "", {}, {})), "13")
+            self.assertEqual(rootfs.stock_android(), "13")
+            self.assertEqual(rootfs.android_of(Instance.new("0", 0, 1000, "", {}, {})), "13")
         inst = Instance.new("4", 4, 1000, "", {}, {})
         inst.set("android", "16")       # create-only is enforced by the daemon, not the model
-        self.assertEqual(container.android_of(inst), "16")
+        self.assertEqual(rootfs.android_of(inst), "16")
 
 
 class StockStopTest(unittest.TestCase):
@@ -367,7 +368,7 @@ class GpuTest(unittest.TestCase):
         inst.cfg["instance"]["android"] = "15"
         with mock.patch.object(gpu, "mode", return_value=("software", None)), \
                 self.assertRaisesRegex(RuntimeError, "can't render in software"):
-            container.render_for(inst)
+            graphics.render_for(inst)
 
     def test_marketing_name_from_pci_ids(self):
         with tempfile.NamedTemporaryFile("w", suffix=".ids") as f:
@@ -412,13 +413,13 @@ class AppArmorTest(unittest.TestCase):
                  "profile lxc-waydroid flags=(attach_disconnected, complain) {\n"
                  "  /sys** rw,\n"
                  "  /system/bin/app_process Pix -> lxc-waydroid//&android_app,\n}\n")
-        text = container.apparmor_profile(stock, "lxc-waydroid")
+        text = hostdev.apparmor_profile(stock, "lxc-waydroid")
         self.assertIn("profile lxc-palemu flags=(attach_disconnected, complain) {\n"
                       "  deny /**/uevent w,\n", text)
         self.assertIn("-> lxc-palemu//&android_app", text)
         self.assertNotIn("profile lxc-waydroid ", text)
         with self.assertRaises(RuntimeError):     # never load something that could replace stock's
-            container.apparmor_profile("profile other {\n}\n", "lxc-waydroid")
+            hostdev.apparmor_profile("profile other {\n}\n", "lxc-waydroid")
 
 
 class StockPropsTest(unittest.TestCase):
@@ -429,9 +430,9 @@ class StockPropsTest(unittest.TestCase):
         inst = Instance.new(str(index), index, 1000, "", {}, {})
         inst.cfg["instance"].update(settings, android=android)
         cfg = {"properties": dict(self.STOCK)}
-        with mock.patch.object(container.stock, "load_stock_cfg", return_value=cfg), \
-                mock.patch.object(container, "stock_android", return_value=stock_android):
-            return container.stock_props(inst, arm, mode)
+        with mock.patch.object(props.stock, "load_stock_cfg", return_value=cfg), \
+                mock.patch.object(rootfs, "stock_android", return_value=stock_android):
+            return props.stock_props(inst, arm, mode)
 
     def test_stock_arm_translation_only_on_stock_android(self):
         self.assertIn("ro.dalvik.vm.native.bridge", self.props(3, "13"))       # its overlay has it
@@ -552,15 +553,15 @@ class EmulatorStealthTest(unittest.TestCase):
                 self.assertIn(os.path.join(n_dir, "system/lib64/libhoudini.so"), whiteouts)
 
     def test_cpuinfo_hides_host_x86_markers(self):
-        text = container.cpuinfo_text(4)
+        text = cpus.cpuinfo_text(4)
         self.assertEqual(text.count("processor\t:"), 4)
         for token in ("intel", "amd", "hypervisor"):
             self.assertNotIn(token, text.lower())
 
     def test_houdini_cpuinfo_templates_fit_its_line_buffer(self):
         # Houdini copies each template line into a 128-byte stack buffer
-        for name, features in container.HOUDINI_FEATURES.items():
-            text = container.cpuinfo_text(8, features)
+        for name, features in cpus.HOUDINI_FEATURES.items():
+            text = cpus.cpuinfo_text(8, features)
             self.assertLess(max(len(line) for line in text.splitlines()), 128, name)
             self.assertIn("Features\t: " + features + "\n", text)
 
@@ -599,10 +600,10 @@ class EmulatorStealthTest(unittest.TestCase):
                 inst = Instance.new("11", 11, 1000, "", {}, {})
                 inst.set("device_model", "pixel_8_pro")
                 inst.set("arm_translation", "libndk")
-                with mock.patch.object(container, "container_pid", return_value=os.getpid()), \
-                        mock.patch.object(container, "open_in_container",
+                with mock.patch.object(propareas, "container_pid", return_value=os.getpid()), \
+                        mock.patch.object(propareas, "open_in_container",
                                           side_effect=lambda _, rel, flags: util.open_beneath(d, rel, flags)):
-                    container.hide_emulator_props(inst)
+                    propareas.hide_emulator_props(inst)
                 with open(os.path.join(props_dir, "u:object_r:build_prop:s0"), "rb") as f:
                     build_data = f.read()
                 self.assertEqual(self.read_prop(build_data, "ro.product.cpu.abilist"),
@@ -639,14 +640,14 @@ class EmulatorStealthTest(unittest.TestCase):
             open(seccomp, "w").close()
             net = mock.Mock(cfg=mock.Mock(bridge="br", isolate=False))
             with mock.patch.object(Instance, "dir", d), mock.patch.object(Instance, "lxc_dir", d), \
-                    mock.patch.object(container, "stock_args"), \
-                    mock.patch.object(container.stock, "lxc_snippets"), \
-                    mock.patch.object(container.stock, "seccomp_profile", return_value=seccomp), \
-                    mock.patch.object(container.stock, "tools") as tools, \
-                    mock.patch.object(container.lxcconfig, "build_config", return_value=""), \
-                    mock.patch.object(container, "load_apparmor_profile", return_value=None):
+                    mock.patch.object(lxcconf, "stock_args"), \
+                    mock.patch.object(lxcconf.stock, "lxc_snippets"), \
+                    mock.patch.object(lxcconf.stock, "seccomp_profile", return_value=seccomp), \
+                    mock.patch.object(lxcconf.stock, "tools") as tools, \
+                    mock.patch.object(lxcconf.lxcconfig, "build_config", return_value=""), \
+                    mock.patch.object(lxcconf, "load_apparmor_profile", return_value=None):
                 tools.return_value.helpers.lxc.generate_nodes_lxc_config.return_value = []
-                container.write_lxc_config(inst, net)
+                lxcconf.write_lxc_config(inst, net)
             with open(os.path.join(d, "cmdline")) as f:
                 cmdline = f.read()
             with open(os.path.join(d, "config_nodes")) as f:
@@ -671,7 +672,7 @@ class EmulatorStealthTest(unittest.TestCase):
             inst.set("device_model", "pixel_8_pro")
             with mock.patch.object(Instance, "dir", d), \
                     mock.patch.object(Instance, "rootfs", os.path.join(d, "rootfs")):
-                dev, build = container.identity_props(inst)
+                dev, build = props.identity_props(inst)
         self.assertEqual(dev["ro.build.product"], "husky")
         self.assertEqual(build["ro.build.fingerprint"],
                          "google/husky/husky:16/BP4A.251205.006/{}:user/release-keys".format(
@@ -690,9 +691,9 @@ class EmulatorStealthTest(unittest.TestCase):
                 f.write(raw)
             with mock.patch.object(Instance, "dir", d), \
                     mock.patch.object(Instance, "rootfs", os.path.join(d, "rootfs")), \
-                    mock.patch.dict(container.NDK_TRANSLATION_PATCHES, {sha: (0x10, "4885db7407")}), \
-                    mock.patch.object(container, "bind_mount") as bm:
-                container.fix_ndk_translation(inst)
+                    mock.patch.dict(fixes.NDK_TRANSLATION_PATCHES, {sha: (0x10, "4885db7407")}), \
+                    mock.patch.object(fixes, "bind_mount") as bm:
+                fixes.fix_ndk_translation(inst)
                 bm.assert_called_once()
                 with open(os.path.join(d, "libndk_translation.so"), "rb") as f:
                     patched = f.read()
@@ -702,7 +703,7 @@ class EmulatorStealthTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             inst = Instance.new("4", 4, 1000, "", {}, {})
             with mock.patch.object(Instance, "dir", d):
-                container.write_zygote_restart_rc(inst)
+                fixes.write_zygote_restart_rc(inst)
             with open(os.path.join(d, "overlay/system/etc/init/zygote_restart.rc")) as f:
                 rc = f.read()
         # during boot Magisk restarts zygote on purpose, and the props aren't scrubbed yet
@@ -716,18 +717,18 @@ class EmulatorStealthTest(unittest.TestCase):
             rc = os.path.join(d, "rootfs/vendor/etc/init/waydroid-init.rc")
             os.makedirs(os.path.dirname(rc))
             with open(rc, "wb") as f:
-                f.write(b"on post-fs-data\n" + container.WAYDROID_INIT_EXEC)
+                f.write(b"on post-fs-data\n" + fixes.WAYDROID_INIT_EXEC)
             with mock.patch.object(Instance, "dir", d), \
                     mock.patch.object(Instance, "rootfs", os.path.join(d, "rootfs")), \
-                    mock.patch.object(container, "bind_mount") as bm:
-                container.fix_heap(inst)
+                    mock.patch.object(fixes, "bind_mount") as bm:
+                fixes.fix_heap(inst)
                 bm.assert_called_once()
                 with open(os.path.join(d, "waydroid-init.rc"), "rb") as f:
-                    self.assertEqual(f.read(), b"on post-fs-data\n" + container.WAYDROID_INIT_EXEC +
+                    self.assertEqual(f.read(), b"on post-fs-data\n" + fixes.WAYDROID_INIT_EXEC +
                                      b"    setprop dalvik.vm.heapsize 512m\n")
                 with open(rc, "w") as f:
                     f.write("on post-fs-data\n    start something_else\n")
-                container.fix_heap(inst)
+                fixes.fix_heap(inst)
                 bm.assert_called_once()     # an rc it doesn't know is left alone
 
 

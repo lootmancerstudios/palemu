@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from palemu.daemon import container
+from palemu.daemon import fixes
 
 
 class AnglePatchTest(unittest.TestCase):
@@ -32,9 +32,9 @@ class AnglePatchTest(unittest.TestCase):
                     self.assertEqual(os.stat(src).st_mode & 0o777, 0o644)
                     mounted.append(Path(src).read_bytes())
 
-                with mock.patch.object(container, "ANGLE_PATCHES", {sha: edits}), \
-                        mock.patch.object(container, "bind_mount", side_effect=bind):
-                    container.fix_angle(inst)
+                with mock.patch.object(fixes, "ANGLE_PATCHES", {sha: edits}), \
+                        mock.patch.object(fixes, "bind_mount", side_effect=bind):
+                    fixes.fix_angle(inst)
                 self.assertEqual(mounted, [bytes(patched)] if data == original else [])
                 self.assertEqual(path.read_bytes(), data)
                 self.assertFalse(Path(tmp, "libGLESv2_angle.so.tmp").exists())
@@ -42,8 +42,8 @@ class AnglePatchTest(unittest.TestCase):
     def test_image_without_angle_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(tmp + "/rootfs/system/lib64")
-            with mock.patch.object(container, "bind_mount") as bind:
-                container.fix_angle(SimpleNamespace(id="5", dir=tmp, rootfs=tmp + "/rootfs"))
+            with mock.patch.object(fixes, "bind_mount") as bind:
+                fixes.fix_angle(SimpleNamespace(id="5", dir=tmp, rootfs=tmp + "/rootfs"))
             bind.assert_not_called()
 
 
