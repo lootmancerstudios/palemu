@@ -186,6 +186,11 @@ class Config:
         self.x11_fullscreen = False   # nested: that window is fullscreen (stdin, from the session)
         self.clipboard = "focus"      # the instance's clipboard setting (instance.CLIPBOARD)
         self.wheel_zoom = "ctrl"      # what makes the wheel pinch in Android (instance.WHEEL_ZOOM)
+        # Invisible resize edges of our own (the border round the window, the grips inside the
+        # picture's edges), for desktops that leave resizing to windows with their own title bar,
+        # as GNOME does. Hyprland resizes windows itself, and blurs what is behind transparent
+        # surfaces: there the strips would show, and leave faint trails as the window moves.
+        self.resize_edges = not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
 
 
 class Proxy:

@@ -42,6 +42,7 @@ class Harness:
     def __init__(self, zoom="50", frame=False, width=1280, height=720, close_action="stop"):
         self.events = []
         cfg = wp.Config("3", "Game", width, height, zoom, frame, "dark", close_action)
+        cfg.resize_edges = True        # as on GNOME, whatever desktop runs the tests
         self.s = wp.Session(cfg, self.events.append)
         self.c2s = wp.Stream(self.s.on_request, self.s.post_feed_c2s)
         self.s2c = wp.Stream(self.s.on_event)
@@ -1702,3 +1703,22 @@ class DesktopCursorTest(unittest.TestCase):
         self.assertEqual([o for o, op, p in hide], [PTR])           # hiding still reaches the desktop
         for fd in h.c2s.fds:
             os.close(fd)
+
+
+class ResizeEdgesTest(unittest.TestCase):
+    def test_no_transparent_edges_where_the_compositor_resizes(self):
+        """Hyprland: no border or grips (blur would show through them); elsewhere they stay."""
+        for edges in (True, False):
+            h = Harness(zoom="50", frame=True)
+            h.s.cfg.resize_edges = edges
+            h.setup_globals(frame_globals=True)
+            h.create_window()
+            h.req(msg(V0, P.WP_VIEWPORT_SET_DESTINATION, "ii", 1280, 720),
+                  msg(LSUB, P.WL_SUBSURFACE_SET_POSITION, "ii", 0, 0))
+            h.req(msg(S, P.WL_SURFACE_COMMIT))
+            sizes = h.s.window.frame["sizes"]
+            shown = [p for p in ("border", "grip_left", "grip_bottom") if sizes.get(p) not in (None, "hidden")]
+            self.assertEqual(shown, ["border", "grip_left", "grip_bottom"] if edges else [])
+            self.assertNotIn(sizes.get("title"), (None, "hidden"))          # the title bar stays
+            for fd in h.c2s.fds:
+                os.close(fd)

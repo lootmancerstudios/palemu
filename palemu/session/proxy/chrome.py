@@ -135,6 +135,11 @@ class ChromeMixin:
             self._draw("title")
         if self._resized(f, "toolbar", (toolbar, dh)):
             self._draw("toolbar")
+        if not self.cfg.resize_edges:
+            for part in ("border",) + GRIP_KINDS:
+                if f["sizes"].get(part) != HIDDEN:
+                    out.extend(self._hide_part(f, part))
+            return out
         if self._resized(f, "border", (dw + toolbar + 2 * border, dh + title + 2 * border)):
             out.extend(self._clear_messages("border", *f["sizes"]["border"]))
         out.extend(self._grip_messages(f, ox, oy, dw, dh))
