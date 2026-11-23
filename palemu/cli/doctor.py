@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""`palemu doctor`: check what devices need of the host, and say what's missing."""
+import os
+import shutil
+import subprocess
+import sys
+from ctypes.util import find_library
+
+from .. import gpu, paths, stock
+from ..client import Daemon, DaemonError
+from .common import FIREWALL_HINT
+
+# kernel modules some Android versions need: (module, what needs it)
+MODULES = (("videodev", "Android 17"), ("squashfs", "Android 15's image"), ("erofs", "Android 16 and 17's images"))
+
+
+class Report:
+    """Prints each check as [ok] or [!!]; ok stays True until one fails."""
+
+    def __init__(self):
+        self.ok = True
+
+    def check(self, cond, good: str, bad: str) -> None:
+        print(("  [ok]   " + good) if cond else ("  [!!]   " + bad))
+        self.ok &= bool(cond)
+
+
+def cmd_doctor(o) -> None:
+    r = Report()
+    _stock(r)
+    _host_tools(r)
+    _desktop(r)
+    _graphics(r)
+    _kernel(r)
+    _daemon(r)
+    sys.exit(0 if r.ok else 1)
+
+
+def _stock(r: Report) -> None:
+    try:
+        v = stock.version()
+        r.check(stock.check_version() is None, "stock Waydroid " + v, stock.check_version() or "")
+    except RuntimeError as e:
+        r.check(False, "", str(e))
+    r.check(os.path.exists("/dev/binderfs/binder-control"), "binderfs mounted",
+            "binderfs not mounted (daemon mounts it on start)")
+    shipped = os.path.isfile(paths.GBINDER_LIB)
+    r.check("aidl6" in stock.known_sm_protocols(),
+            "libgbinder ({}) speaks Android 15-17's protocols".format("shipped" if shipped else "system"),
+            "libgbinder lacks Android 15-17's protocols: apps can't be installed there "
+            "(run packaging/build-libgbinder.sh, then scripts/install.sh)")
+
+
+def _host_tools(r: Report) -> None:
+    r.check(os.path.exists("/sys/fs/cgroup/cgroup.controllers"), "cgroup v2", paths.CGROUP_V2_NEEDED)
+    r.check(shutil.which("lxc-start"), "LXC installed", "LXC not installed")
+    r.check(shutil.which("dnsmasq"), "dnsmasq installed", "dnsmasq not installed")
+    r.check(shutil.which("openssl"), "openssl installed",
+            "openssl missing: apps with web content can crash on Android 16 and 17")
+
+
+def _desktop(r: Report) -> None:
+    if not os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY"):
+        r.check(shutil.which("weston"), "X11 session: devices open in a Weston window",
+                "X11 session: install weston to run devices")
+        r.check(shutil.which("xclip"), "xclip installed", "xclip missing: no clipboard sharing")
+    else:
+        r.check(os.environ.get("WAYLAND_DISPLAY"), "Wayland session", "WAYLAND_DISPLAY not set")
+        r.check(shutil.which("wl-copy"), "wl-clipboard installed", "wl-clipboard missing: no clipboard sharing")
+
+
+def _graphics(r: Report) -> None:
+    node = gpu.host_gpu()
+    if gpu.nvidia_display() or (not node and any(g.driver == "nvidia" for g in gpu.gpus())):
+        where = "the desktop is on NVIDIA" if gpu.nvidia_display() else "no GPU shows the desktop"
+        r.check(os.path.exists("/dev/nvidiactl"), where + ": devices render on NVIDIA (Graphics: auto)",
+                where + ", and NVIDIA's proprietary driver is missing: devices render in software")
+        r.check(find_library("epoxy") and find_library("gbm"),
+                "libepoxy and libgbm (NVIDIA's renderer, other GPUs' frames)",
+                "libepoxy or libgbm missing: NVIDIA's renderer can't run, nor another GPU's frames show")
+    else:
+        r.check(True, "devices render on {} (Graphics: auto)".format(node) if node else
+                "no usable GPU: devices render in software", "")
+    for g in gpu.gpus():
+        r.check(True, "{} ({}): config <id> set gpu {}".format(g.label, g.driver, g.pci), "")
+    r.check(gpu.vkms_supported(), "vkms module with configfs (rendering on NVIDIA, Android 14 and 17 in software)",
+            "no vkms module with configfs (Linux 6.19+): no rendering on NVIDIA, nor Android 14 and 17 in software")
+
+
+def _kernel(r: Report) -> None:
+    for mod, needs in MODULES:
+        r.check(subprocess.run(["modinfo", mod], capture_output=True).returncode == 0,
+                "{} module ({})".format(mod, needs), "no {} module: {} can't run".format(mod, needs))
+
+
+def _daemon(r: Report) -> None:
+    try:
+        info = Daemon().info()
+    except DaemonError as e:
+        return r.check(False, "", "daemon not reachable: {}".format(e))
+    r.check(True, "daemon {} running".format(info["version"]), "")
+    r.check(not info["warnings"], "no warnings", info["warnings"])
+    r.check(info["image"], "image store: " + (info["image"] or ""), "no image set yet: run 'palemu images update'")
+    from ..netconfig import NetConfig
+    cfg = NetConfig.load()
+    bad = cfg.overlapping_routes()
+    free = cfg.free_subnet() if bad and cfg.auto else None
+    r.check(not bad or free, "subnet {} is free".format(info["subnet"]) if not bad else
+            "subnet {} is in use; devices move to {} when they next start".format(info["subnet"], free),
+            "subnet overlaps: " + ", ".join(bad))
+    r.check(not info.get("firewall"), "your firewall lets devices through (checked whenever devices start)",
+            "your firewall blocks devices' network ({}). {}".format(info.get("firewall", "").replace("\n", "; "),
+                                                                    FIREWALL_HINT))

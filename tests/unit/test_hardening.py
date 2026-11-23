@@ -358,10 +358,10 @@ class DeviceNodeTest(unittest.TestCase):
 
 class ReexecTest(unittest.TestCase):
     def test_root_only_paths(self):
-        from palemu import cli
+        from palemu.cli import inside
         with tempfile.TemporaryDirectory() as d:
-            self.assertFalse(cli.root_only(d))          # the user's own directory
-        self.assertTrue(cli.root_only("/usr"))
+            self.assertFalse(inside.root_only(d))          # the user's own directory
+        self.assertTrue(inside.root_only("/usr"))
 
 
 class WallpaperTest(unittest.TestCase):
