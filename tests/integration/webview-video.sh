@@ -8,7 +8,7 @@ SERIAL=${1:?ADB serial required}
 SDK=${2:?Android SDK directory required}
 BT=$SDK/build-tools/36.0.0
 ANDROID_JAR=$SDK/platforms/android-35/android.jar
-PKG=io.github.waydroidmanager.compatprobe
+PKG=com.palemu.Palemu.compatprobe
 if adb -s "$SERIAL" shell pm path "$PKG" | grep -q '^package:'; then
     echo "Remove the existing $PKG test app before running this probe." >&2
     exit 1
@@ -23,7 +23,7 @@ mkdir "$TMP/classes" "$TMP/assets"
 if [ "$#" -gt 2 ]; then cp "$3" "$TMP/assets/sample.mp4"; fi
 cd "$TMP"
 javac -source 8 -target 8 -classpath "$ANDROID_JAR" -d classes "$SRC/Probe.java"
-"$BT/d8" --lib "$ANDROID_JAR" --output . classes/io/github/waydroidmanager/compatprobe/Probe.class
+"$BT/d8" --lib "$ANDROID_JAR" --output . classes/com/palemu/Palemu/compatprobe/Probe.class
 "$BT/aapt" package -f -M "$SRC/AndroidManifest.xml" -A assets -I "$ANDROID_JAR" -F unsigned.apk
 "$BT/aapt" add unsigned.apk classes.dex
 "$BT/zipalign" -f 4 unsigned.apk aligned.apk

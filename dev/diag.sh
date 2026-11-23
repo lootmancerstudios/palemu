@@ -15,12 +15,12 @@ TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 {
     echo "== getprop =="
-    waydroid-manager shell "$ID" getprop 2>&1 |
+    palemu shell "$ID" getprop 2>&1 |
         grep -E 'boot|init.svc|fingerprint|security_patch|native.bridge|product.model' || true
     echo "== logcat (errors and warnings) =="
-    waydroid-manager logcat "$ID" -d -b all '*:W' 2>&1 | tail -400
+    palemu logcat "$ID" -d -b all '*:W' 2>&1 | tail -400
     echo "== dmesg =="
-    dmesg 2>&1 | grep -iE 'binder|apex|loop|denied|wdm|waydroid|lxc' | tail -80 || true
+    dmesg 2>&1 | grep -iE 'binder|apex|loop|denied|plm|palemu|waydroid|lxc' | tail -80 || true
 } > "$TMP" 2>&1
 
 runuser -u "$OWNER" -- sh -c 'umask 077; cat > "$1"' sh "$OUT" < "$TMP"

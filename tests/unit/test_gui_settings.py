@@ -6,7 +6,7 @@ from unittest import mock
 
 try:
     from gi.repository import Gtk
-    from waydroid_manager.gui import adwcompat, dialogs, settings
+    from palemu.gui import adwcompat, dialogs, settings
     DISPLAY = Gtk.init_check()
 except (ImportError, ValueError):     # no GTK 4 / libadwaita typelibs (CI)
     settings = None

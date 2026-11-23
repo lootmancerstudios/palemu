@@ -3,8 +3,8 @@
 import unittest
 from unittest import mock
 
-from waydroid_manager import client
-from waydroid_manager.gui.backend import Backend
+from palemu import client
+from palemu.gui.backend import Backend
 
 
 class RestartTest(unittest.TestCase):
@@ -47,8 +47,8 @@ class RestartTest(unittest.TestCase):
                             bus.call_async.call_args.args[7](client.dbus.DBusException("App exited"))
                     if state != "warm":
                         run_unit.assert_called_once_with(
-                            "settings-1", "waydroid-manager settings for 1",
-                            [client.sys.executable, "-m", "waydroid_manager.gui.settings"]
+                            "settings-1", "palemu settings for 1",
+                            [client.sys.executable, "-m", "palemu.gui.settings"]
                             + (["--restart"] if restart else []) + ["1"])
 
 

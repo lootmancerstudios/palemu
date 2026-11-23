@@ -11,8 +11,8 @@ import threading
 import unittest
 from unittest import mock
 
-from waydroid_manager import client, paths
-from waydroid_manager.daemon import container, network
+from palemu import client, paths
+from palemu.daemon import container, network
 
 
 def no_systemctl(cmd, *a, **kw):
@@ -31,7 +31,7 @@ class DnsmasqTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.net = network.Network.__new__(network.Network)
-        self.net.cfg = mock.Mock(env=lambda: {"WDM_BRIDGE": "wdm0"})
+        self.net.cfg = mock.Mock(env=lambda: {"PLM_BRIDGE": "plm0"})
 
     def fake_dnsmasq(self):
         """A process named dnsmasq, its pid in the pidfile; reaped in the background like the
@@ -71,7 +71,7 @@ class DnsmasqTest(unittest.TestCase):
 
     def test_start_daemonizes_through_the_script(self):
         self.net._dnsmasq_start()
-        network.run.assert_called_once_with(["sh", paths.NET_SCRIPT, "start-dnsmasq"], env={"WDM_BRIDGE": "wdm0"})
+        network.run.assert_called_once_with(["sh", paths.NET_SCRIPT, "start-dnsmasq"], env={"PLM_BRIDGE": "plm0"})
 
 
 class StockHoldTest(unittest.TestCase):
@@ -151,7 +151,7 @@ class StockHoldTest(unittest.TestCase):
 class SessionTest(unittest.TestCase):
     def session(self, iid):
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
-                                 "-m", "waydroid_manager", "session", iid, "--background"])
+                                 "-m", "palemu", "session", iid, "--background"])
         self.addCleanup(proc.kill)
         threading.Thread(target=proc.wait, daemon=True).start()
         return proc
@@ -169,11 +169,11 @@ class SessionTest(unittest.TestCase):
 class DaemonCommandTest(unittest.TestCase):
     def test_per_init(self):
         with mock.patch.object(paths, "systemd_booted", return_value=True):
-            self.assertEqual(client.daemon_command("start"), ["systemctl", "start", "waydroid-manager"])
+            self.assertEqual(client.daemon_command("start"), ["systemctl", "start", "palemu"])
         with mock.patch.object(paths, "systemd_booted", return_value=False), \
                 mock.patch.object(client.os.path, "isfile", return_value=False), \
                 mock.patch.object(client.os.path, "exists", side_effect=lambda p: p.startswith("/var/service/")):
-            self.assertEqual(client.daemon_command("restart"), ["sv", "restart", "/var/service/waydroid-manager"])
+            self.assertEqual(client.daemon_command("restart"), ["sv", "restart", "/var/service/palemu"])
         with mock.patch.object(paths, "systemd_booted", return_value=False), \
                 mock.patch.object(client.os.path, "isfile", return_value=False), \
                 mock.patch.object(client.os.path, "exists", return_value=False):

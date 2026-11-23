@@ -1,0 +1,5 @@
+Palemu is free software under the GNU General Public License, version 3 or later (see LICENSE).
+
+It is a modified version of waydroid-manager 1.5.0, also licensed GPL-3.0-or-later, changed
+from 2026-11-17 on: renamed, its security, networking and reliability reworked, and new
+features added. CHANGELOG.md lists the changes.

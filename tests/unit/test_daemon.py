@@ -10,8 +10,8 @@ import types
 import unittest
 from unittest import mock
 
-from waydroid_manager.daemon import container
-from waydroid_manager.daemon import main
+from palemu.daemon import container
+from palemu.daemon import main
 
 
 def manager():
@@ -264,7 +264,7 @@ class RotationTest(unittest.TestCase):
             procs.append(real(["sh", "-c", "echo 1; exec sleep 30"], **kw))
             return procs[-1]
         r, w = os.pipe()
-        inst = types.SimpleNamespace(id="1", container="wdm-1")
+        inst = types.SimpleNamespace(id="1", container="plm-1")
         with mock.patch.object(container, "lxc_state", return_value="RUNNING"), \
                 mock.patch.object(container.subprocess, "Popen", fake):
             t = threading.Thread(target=container.watch_rotation, args=(inst, w), daemon=True)
@@ -287,9 +287,9 @@ class HostFirewallSyncTest(unittest.TestCase):
     ]}
 
     def sync(self, consent, ruleset=RULESET):
-        from waydroid_manager.daemon import network
+        from palemu.daemon import network
         net = network.Network.__new__(network.Network)
-        net.cfg = types.SimpleNamespace(bridge="wdm0")
+        net.cfg = types.SimpleNamespace(bridge="plm0")
         net.blockers = ["stale"]
         calls = []
         with tempfile.TemporaryDirectory() as d, mock.patch.object(network.paths, "RUN_DIR", d), \
@@ -310,7 +310,7 @@ class HostFirewallSyncTest(unittest.TestCase):
         blockers, calls = self.sync("allow")
         self.assertEqual(blockers, [])
         self.assertEqual(calls[0][-1], "close-firewall")
-        self.assertEqual([c[6:8] for c in calls[1:]], [["iifname", '"wdm0"'], ["oifname", '"wdm0"']])
+        self.assertEqual([c[6:8] for c in calls[1:]], [["iifname", '"plm0"'], ["oifname", '"plm0"']])
 
     def test_without_nft_nothing_runs(self):
         self.assertEqual(self.sync("allow", ruleset=None), ([], []))
@@ -318,7 +318,7 @@ class HostFirewallSyncTest(unittest.TestCase):
 
 class LxcStateTest(unittest.TestCase):
     def test_a_failed_lxc_info_is_unknown_not_stopped(self):
-        from waydroid_manager.daemon import util
+        from palemu.daemon import util
         bad = mock.Mock(stdout="", returncode=1)
         with mock.patch.object(util, "run", return_value=bad), mock.patch.object(util.time, "sleep"), \
                 mock.patch.object(util.os.path, "exists", return_value=True):

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package io.github.waydroidmanager.compatprobe;
+package com.palemu.Palemu.compatprobe;
 
 import android.app.Activity;
 import android.content.res.AssetFileDescriptor;

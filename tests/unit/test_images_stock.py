@@ -6,8 +6,8 @@ import types
 import unittest
 from unittest import mock
 
-from waydroid_manager import stock, stockctl
-from waydroid_manager.daemon import images
+from palemu import stock, stockctl
+from palemu.daemon import images
 
 
 class EnsureSyncedTest(unittest.TestCase):

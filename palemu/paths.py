@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Filesystem locations and fixed names used by palemu."""
+import os
+
+PKG_DIR = os.path.dirname(os.path.realpath(__file__))
+# Repo checkout and installed layout both keep data/ next to the package.
+DATA_DIR = os.environ.get("PALEMU_DATA", os.path.join(os.path.dirname(PKG_DIR), "data"))
+# The libgbinder we ship (installed layout only; a checkout uses the system one)
+GBINDER_LIB = os.path.join(os.path.dirname(PKG_DIR), "lib", "libgbinder.so.1")
+
+STATE_DIR = "/var/lib/palemu"
+INSTANCES_DIR = STATE_DIR + "/instances"
+LXC_PATH = STATE_DIR + "/lxc"
+IMAGES_DIR = STATE_DIR + "/images"
+RUN_DIR = "/run/palemu"
+NET_ENV_FILE = RUN_DIR + "/net.env"
+DHCP_HOSTS_FILE = RUN_DIR + "/dhcp-hosts"
+CONFIG_FILE = "/etc/palemu/daemon.conf"
+AUTO_SUBNET_FILE = STATE_DIR + "/subnet"
+DAEMON_LOG = "/var/log/palemu.log"       # without systemd's journal
+# "allow" or "deny" opening the host's own firewall for the bridge (none yet: ask)
+FIREWALL_CONSENT_FILE = STATE_DIR + "/host-firewall"
+
+STOCK_WORK = "/var/lib/waydroid"
+STOCK_CFG = STOCK_WORK + "/waydroid.cfg"
+STOCK_OVERLAY = STOCK_WORK + "/overlay"
+STOCK_HOST_PERMS = STOCK_WORK + "/host-permissions"
+
+NET_SCRIPT = os.path.join(DATA_DIR, "palemu-net.sh")
+POSTSTOP_SCRIPT = os.path.join(DATA_DIR, "palemu-poststop.sh")
+NET_UP_SCRIPT = os.path.join(DATA_DIR, "palemu-netup.sh")
+PIDLIMIT_SCRIPT = os.path.join(DATA_DIR, "palemu-pidlimit.sh")
+
+
+DBUS_NAME = "com.palemu.Manager"
+DBUS_PATH = "/com/palemu/Manager"
+DBUS_IFACE = "com.palemu.Manager1"
+
+
+CGROUP_V2_NEEDED = ("Palemu needs the unified cgroup hierarchy (cgroup v2). On OpenRC, set "
+                    "rc_cgroup_mode=\"unified\" in /etc/rc.conf and reboot.")
+
+
+def systemd_booted():
+    """systemd is the init system (what sd_booted() checks)."""
+    return os.path.isdir("/run/systemd/system")
+
+
+def instance_dir(iid):
+    return os.path.join(INSTANCES_DIR, iid)
+
+
+def container_name(iid):
+    return "plm-" + iid
+
+
+def lxc_dir(iid):
+    return os.path.join(LXC_PATH, container_name(iid))
+
+
+def staging_dir(iid):
+    return os.path.join(RUN_DIR, "instances", iid)
+
+
+def user_runtime_dir(iid, xdg_runtime_dir=None):
+    base = xdg_runtime_dir or os.environ.get("XDG_RUNTIME_DIR") or "/run/user/{}".format(os.getuid())
+    return os.path.join(base, "palemu", iid)
+
+
+def user_cache_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "palemu")
+
+
+def user_applications_dir():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "applications")

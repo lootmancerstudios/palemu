@@ -4,10 +4,10 @@
 #   tests/integration/adb.sh [11 13 14 15 16 17]
 set -eu
 SRC="$(cd "$(dirname "$0")/../.." && pwd)"
-if [ -n "${WDM_FROM_REPO:-}" ]; then
-    W="env PYTHONPATH=$SRC python3 -m waydroid_manager"
+if [ -n "${PLM_FROM_REPO:-}" ]; then
+    W="env PYTHONPATH=$SRC python3 -m palemu"
 else
-    W="waydroid-manager"
+    W="palemu"
 fi
 # Python's -m would otherwise import the checkout even through the installed wrapper.
 cd /
@@ -23,12 +23,12 @@ trap cleanup EXIT
 sh_in() { $W shell "$N" "$@"; }
 check_adb() {
     for _ in $(seq 1 30); do
-        if [ "$(timeout 5 adb -s "$SERIAL" shell getprop waydroid.manager.instance 2>/dev/null)" = "$N" ]; then
+        if [ "$(timeout 5 adb -s "$SERIAL" shell getprop palemu.instance 2>/dev/null)" = "$N" ]; then
             break
         fi
         sleep 1
     done
-    [ "$(timeout 5 adb -s "$SERIAL" shell getprop waydroid.manager.instance)" = "$N" ]
+    [ "$(timeout 5 adb -s "$SERIAL" shell getprop palemu.instance)" = "$N" ]
     [ "$(sh_in /system/bin/settings get global adb_enabled)" = 1 ]
     [ "$(sh_in /system/bin/getprop persist.sys.usb.config)" = adb ]
     [ "$(sh_in /system/bin/getprop init.svc.adbd)" = running ]

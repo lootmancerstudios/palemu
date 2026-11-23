@@ -3,12 +3,12 @@ import os
 import tempfile
 import unittest
 
-from waydroid_manager import lxcconfig
-from waydroid_manager.instance import (Instance, mac_for_index, validate_id, validate_prop,
+from palemu import lxcconfig
+from palemu.instance import (Instance, mac_for_index, validate_id, validate_prop,
                                      validate_setting)
-from waydroid_manager.netconfig import (HOSTS_BEGIN, HOSTS_END, NetConfig, describe_blockers, dhcp_hosts_text,
+from palemu.netconfig import (HOSTS_BEGIN, HOSTS_END, NetConfig, describe_blockers, dhcp_hosts_text,
                                         etc_hosts_text, firewall_blockers, host_names, opening_rules)
-from waydroid_manager.registry import allocate_index
+from palemu.registry import allocate_index
 
 # Shapes of the stock snippets (config_base + config_3 + config_4)
 BASE_162 = """# Waydroid LXC Config
@@ -39,9 +39,9 @@ CONFIG_4 = "lxc.pty.max = 10\nlxc.seccomp.allow_nesting = 1\n"
 
 
 def build(base, **kw):
-    args = dict(rootfs="/var/lib/waydroid-manager/instances/t1/rootfs",
-                lxc_dir="/var/lib/waydroid-manager/lxc/wdm-t1", bridge="wdm0",
-                mac="02:57:44:4d:00:01", veth="wdm1v", uts_name="waydroid-t1", arch="x86_64",
+    args = dict(rootfs="/var/lib/palemu/instances/t1/rootfs",
+                lxc_dir="/var/lib/palemu/lxc/plm-t1", bridge="plm0",
+                mac="02:57:44:4d:00:01", veth="plm1v", uts_name="palemu-t1", arch="x86_64",
                 kernel_release="7.0.0-38-generic",
                 pidlimit_hook="/x/pidlimit.sh",
                 apparmor_profile="lxc-waydroid", poststop_hook="/x/poststop.sh",
@@ -56,15 +56,15 @@ def values(text, key):
 
 class LxcConfigTest(unittest.TestCase):
     def check_common(self, text):
-        self.assertEqual(values(text, "lxc.rootfs.path"), ["/var/lib/waydroid-manager/instances/t1/rootfs"])
-        self.assertEqual(values(text, "lxc.include"), ["/var/lib/waydroid-manager/lxc/wdm-t1/config_nodes",
-                                                       "/var/lib/waydroid-manager/lxc/wdm-t1/config_session"])
-        self.assertEqual(values(text, "lxc.seccomp.profile"), ["/var/lib/waydroid-manager/lxc/wdm-t1/waydroid.seccomp"])
-        self.assertEqual(values(text, "lxc.net.0.link"), ["wdm0"])
+        self.assertEqual(values(text, "lxc.rootfs.path"), ["/var/lib/palemu/instances/t1/rootfs"])
+        self.assertEqual(values(text, "lxc.include"), ["/var/lib/palemu/lxc/plm-t1/config_nodes",
+                                                       "/var/lib/palemu/lxc/plm-t1/config_session"])
+        self.assertEqual(values(text, "lxc.seccomp.profile"), ["/var/lib/palemu/lxc/plm-t1/waydroid.seccomp"])
+        self.assertEqual(values(text, "lxc.net.0.link"), ["plm0"])
         self.assertEqual(values(text, "lxc.net.0.hwaddr"), ["02:57:44:4d:00:01"])
-        self.assertEqual(values(text, "lxc.net.0.veth.pair"), ["wdm1v"])
+        self.assertEqual(values(text, "lxc.net.0.veth.pair"), ["plm1v"])
         self.assertEqual(values(text, "lxc.net.0.script.up"), ["/x/netup.sh"])
-        self.assertEqual(values(text, "lxc.uts.name"), ["waydroid-t1"])
+        self.assertEqual(values(text, "lxc.uts.name"), ["palemu-t1"])
         self.assertEqual(values(text, "lxc.arch"), ["x86_64"])
         self.assertEqual(values(text, "lxc.apparmor.profile"), ["lxc-waydroid"])
         self.assertEqual(values(text, "lxc.hook.post-stop"), ["/x/poststop.sh"])
@@ -142,14 +142,14 @@ class LxcConfigTest(unittest.TestCase):
         self.assertEqual(lxcconfig.config_cpuset(lxcconfig.cgroup_limits("2")), [])
 
     def test_session_entries(self):
-        text = lxcconfig.session_entries("/run/waydroid-manager/instances/t1/wayland-0", "",
-                                         "/var/lib/waydroid-manager/instances/t1/data")
-        self.assertIn("lxc.mount.entry = /run/waydroid-manager/instances/t1/wayland-0 run/xdg/wayland-0 none rbind,create=file 0 0", text)
-        self.assertIn("lxc.mount.entry = /var/lib/waydroid-manager/instances/t1/data data none rbind 0 0", text)
+        text = lxcconfig.session_entries("/run/palemu/instances/t1/wayland-0", "",
+                                         "/var/lib/palemu/instances/t1/data")
+        self.assertIn("lxc.mount.entry = /run/palemu/instances/t1/wayland-0 run/xdg/wayland-0 none rbind,create=file 0 0", text)
+        self.assertIn("lxc.mount.entry = /var/lib/palemu/instances/t1/data data none rbind 0 0", text)
         self.assertNotIn("pulse", text)
         self.assertNotIn("venus", text)
-        text = lxcconfig.session_entries("/w", "", "/d", "/run/waydroid-manager/instances/t1/venus")
-        self.assertIn("/run/waydroid-manager/instances/t1/venus dev/venus none rbind,ro,create=dir 0 0", text)
+        text = lxcconfig.session_entries("/w", "", "/d", "/run/palemu/instances/t1/venus")
+        self.assertIn("/run/palemu/instances/t1/venus dev/venus none rbind,ro,create=dir 0 0", text)
         with self.assertRaises(lxcconfig.ConfigError):
             lxcconfig.session_entries("/run/a b", "", "/data")
 
@@ -181,7 +181,7 @@ class InstanceTest(unittest.TestCase):
 
     def test_resource_defaults_follow_host_memory(self):
         from unittest import mock
-        from waydroid_manager import instance
+        from palemu import instance
         with mock.patch.object(instance, "host_memory_bytes", return_value=30 * 1024 ** 3):
             self.assertEqual(instance.default_memory(), "4G")
         with mock.patch.object(instance, "host_memory_bytes", return_value=4 * 1024 ** 3):
@@ -191,7 +191,7 @@ class InstanceTest(unittest.TestCase):
 
     def test_unset_settings_read_as_defaults(self):
         inst = Instance.new("5", 5, 1000, "1-1", {}, {})
-        from waydroid_manager.instance import default_cpus, default_memory
+        from palemu.instance import default_cpus, default_memory
         self.assertEqual(inst.get("memory"), default_memory())
         self.assertEqual(inst.get("cpus"), default_cpus())
         self.assertEqual(inst.get("name"), "Instance 5")
@@ -221,7 +221,7 @@ class InstanceTest(unittest.TestCase):
             self.assertEqual(Instance.load("4", path=p).name, "100%(x)s")
 
     def test_open_in_container_refuses_symlinks(self):
-        from waydroid_manager.daemon.util import open_in_container
+        from palemu.daemon.util import open_in_container
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "real", "input"))
             open(os.path.join(d, "real", "input", "f"), "w").close()
@@ -236,10 +236,10 @@ class InstanceTest(unittest.TestCase):
 
     def test_new_instance_layout_and_roundtrip(self):
         inst = Instance.new("3", 3, 1000, "100-200", {"arch": "x86_64", "vendor_type": "MAINLINE"}, {"a.b": "1"})
-        self.assertEqual(inst.binder("binder"), "binderfs/wdm3-binder")
-        self.assertEqual(inst.binder("hwbinder"), "binderfs/wdm3-hwbinder")
+        self.assertEqual(inst.binder("binder"), "binderfs/plm3-binder")
+        self.assertEqual(inst.binder("hwbinder"), "binderfs/plm3-hwbinder")
         self.assertEqual(inst.mac, mac_for_index(3))
-        self.assertEqual(inst.veth, "wdm3v")
+        self.assertEqual(inst.veth, "plm3v")
         self.assertEqual(inst.get("close_action"), "stop")
         self.assertEqual(inst.get("name"), "Instance 3")
         with tempfile.TemporaryDirectory() as d:
@@ -260,8 +260,8 @@ class InstanceTest(unittest.TestCase):
 
 class AdbNamesTest(unittest.TestCase):
     def test_adb_key(self):
-        from waydroid_manager.instance import validate_adb_key
-        key = "QAAAA" + "b3BlbnNzaC1yc2E" * 30 + "= felipe@host"
+        from palemu.instance import validate_adb_key
+        key = "QAAAA" + "b3BlbnNzaC1yc2E" * 30 + "= user@host"
         self.assertEqual(validate_adb_key(key + "\n"), key)
         for bad in ("short= x@y", key + "\nsecond line", key.replace("@", "@$(reboot)"), key + "; rm"):
             with self.assertRaises(ValueError):
@@ -269,20 +269,20 @@ class AdbNamesTest(unittest.TestCase):
 
     def test_host_names(self):
         self.assertEqual(host_names([("2", "root dev"), ("0", "Stock Waydroid"), ("1", "Root-Dev!"), ("3", "日本")]),
-                         {"0": "waydroid-stock-waydroid", "1": "waydroid-root-dev", "2": "waydroid-root-dev-2",
-                          "3": "waydroid-3"})
+                         {"0": "palemu-stock-waydroid", "1": "palemu-root-dev", "2": "palemu-root-dev-2",
+                          "3": "palemu-3"})
         # the "-<id>" fallback can itself be taken
         names = host_names([("1", "a"), ("2", "a-3"), ("3", "a")])
         self.assertEqual(len(set(names.values())), 3)
 
     def test_etc_hosts_block_replaced_then_removed(self):
         base = "127.0.0.1 localhost\n::1 ip6-localhost\n"
-        one = etc_hosts_text(base, [("10.0.0.11", "waydroid-a")])
+        one = etc_hosts_text(base, [("10.0.0.11", "palemu-a")])
         self.assertTrue(one.startswith(base))
-        two = etc_hosts_text(one, [("10.0.0.12", "waydroid-b")])
+        two = etc_hosts_text(one, [("10.0.0.12", "palemu-b")])
         self.assertEqual(two.count(HOSTS_BEGIN), 1)
-        self.assertNotIn("waydroid-a", two)
-        self.assertIn("10.0.0.12 waydroid-b\n", two)
+        self.assertNotIn("palemu-a", two)
+        self.assertIn("10.0.0.12 palemu-b\n", two)
         self.assertEqual(etc_hosts_text(two, []), base)
 
     def test_etc_hosts_untouched_without_block(self):
@@ -291,25 +291,25 @@ class AdbNamesTest(unittest.TestCase):
 
     def test_etc_hosts_missing_end_keeps_user_lines(self):
         base = "127.0.0.1 localhost\n"
-        broken = etc_hosts_text(base, [("10.0.0.11", "waydroid-a")]).replace(HOSTS_END + "\n", "") + "1.2.3.4 mine\n"
-        fixed = etc_hosts_text(broken, [("10.0.0.12", "waydroid-b")])
+        broken = etc_hosts_text(base, [("10.0.0.11", "palemu-a")]).replace(HOSTS_END + "\n", "") + "1.2.3.4 mine\n"
+        fixed = etc_hosts_text(broken, [("10.0.0.12", "palemu-b")])
         self.assertEqual(fixed.count(HOSTS_BEGIN), 1)
-        self.assertNotIn("waydroid-a", fixed)
+        self.assertNotIn("palemu-a", fixed)
         self.assertIn("1.2.3.4 mine\n", fixed)
         self.assertEqual(etc_hosts_text(fixed, []), base + "1.2.3.4 mine\n")
 
 
 class NetConfigTest(unittest.TestCase):
     def test_addresses(self):
-        n = NetConfig("wdm0", "192.168.241.0/24")
+        n = NetConfig("plm0", "192.168.241.0/24")
         self.assertEqual(str(n.gateway), "192.168.241.1")
         self.assertEqual(str(n.ip_for_index(0)), "192.168.241.10")
         self.assertEqual(str(n.ip_for_index(1)), "192.168.241.11")
         self.assertEqual(str(n.ip_for_index(240)), "192.168.241.250")
         env = n.env()
-        self.assertEqual(env["WDM_BRIDGE"], "wdm0")
-        self.assertEqual(env["WDM_NFT_TABLE"], "waydroid_manager")
-        self.assertEqual(env["WDM_DHCP_START"], "192.168.241.0")
+        self.assertEqual(env["PLM_BRIDGE"], "plm0")
+        self.assertEqual(env["PLM_NFT_TABLE"], "palemu")
+        self.assertEqual(env["PLM_DHCP_START"], "192.168.241.0")
 
     def test_rejects_bad_config(self):
         for args in (("averyveryverylongbridge", "192.168.241.0/24"), ("br", "192.168.241.0/28"),
@@ -318,26 +318,26 @@ class NetConfigTest(unittest.TestCase):
                 NetConfig(*args)
 
     def test_overlap_detection(self):
-        n = NetConfig("wdm0", "192.168.241.0/24")
+        n = NetConfig("plm0", "192.168.241.0/24")
         routes = [{"dst": "default", "dev": "eth0"}, {"dst": "192.168.240.0/24", "dev": "waydroid0"},
-                  {"dst": "192.168.241.0/24", "dev": "wdm0"}, {"dst": "192.168.0.0/16", "dev": "tun0"}]
+                  {"dst": "192.168.241.0/24", "dev": "plm0"}, {"dst": "192.168.0.0/16", "dev": "tun0"}]
         self.assertEqual(n.overlapping_routes(routes), ["192.168.0.0/16 dev tun0"])
 
     def test_vpn_catch_all_routes_are_not_conflicts(self):
-        n = NetConfig("wdm0", "192.168.241.0/24")
+        n = NetConfig("plm0", "192.168.241.0/24")
         routes = [{"dst": "0.0.0.0/1", "dev": "tun0"}, {"dst": "128.0.0.0/1", "dev": "tun0"}]
         self.assertEqual(n.overlapping_routes(routes), [])
 
     def test_auto_subnet_moves_off_a_taken_one(self):
-        from waydroid_manager.netconfig import AUTO_SUBNETS
-        n = NetConfig("wdm0", AUTO_SUBNETS[0], auto=True)
+        from palemu.netconfig import AUTO_SUBNETS
+        n = NetConfig("plm0", AUTO_SUBNETS[0], auto=True)
         taken = [{"dst": "192.168.0.0/16", "dev": "eth0"}, {"dst": "172.16.0.0/12", "dev": "tun0"}]
         self.assertEqual(n.free_subnet(taken), "10.241.241.0/24")
         self.assertEqual(n.free_subnet([]), AUTO_SUBNETS[0])        # stays where it is when free
         remap = n.move_to("10.241.241.0/24")
         self.assertEqual(remap("192.168.241.11"), "10.241.241.11")
         self.assertEqual(str(n.ip_for_index(1)), "10.241.241.11")
-        self.assertEqual(n.env()["WDM_ADDR"], "10.241.241.1")
+        self.assertEqual(n.env()["PLM_ADDR"], "10.241.241.1")
         everything = [{"dst": "10.0.0.0/8", "dev": "a"}, {"dst": "172.16.0.0/12", "dev": "b"},
                       {"dst": "192.168.0.0/16", "dev": "c"}]
         self.assertIsNone(n.free_subnet(everything))
@@ -346,7 +346,7 @@ class NetConfigTest(unittest.TestCase):
         import os
         import tempfile
         from unittest import mock
-        from waydroid_manager import paths
+        from palemu import paths
         with tempfile.TemporaryDirectory() as d:
             conf = os.path.join(d, "daemon.conf")
             state = os.path.join(d, "subnet")
@@ -361,7 +361,7 @@ class NetConfigTest(unittest.TestCase):
                     f.write("[network]\nsubnet = auto\nisolate_instances = false\n")
                 n = NetConfig.load(conf)
                 self.assertEqual(str(n.network), "172.29.241.0/24")      # the one chosen before
-                self.assertEqual(n.env()["WDM_ISOLATE"], "false")
+                self.assertEqual(n.env()["PLM_ISOLATE"], "false")
 
     def test_hosts_file(self):
         self.assertEqual(dhcp_hosts_text([("02:..:02", "10.0.0.12"), ("02:..:01", "10.0.0.11")]),
@@ -386,14 +386,14 @@ RULESET = {"nftables": [
     _chain("inet", "filter", "input", "input", "drop"),
     _chain("inet", "filter", "forward", "forward", "drop"),
     {"chain": {"family": "inet", "table": "filter", "name": "helper", "handle": 3}},    # not a base chain
-    _chain("inet", "waydroid_manager", "forward", "forward", "drop"),
+    _chain("inet", "palemu", "forward", "forward", "drop"),
     _chain("inet", "firewalld", "filter_FORWARD", "forward", "accept"),
     _chain("ip6", "filter6", "forward6", "forward", "drop"),
     {"rule": {"family": "inet", "table": "filter", "chain": "input", "handle": 9, "comment": "allow sshd",
               "expr": [{"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}},
                                   "right": 22}}, {"accept": None}]}},
-    {"rule": {"family": "inet", "table": "filter", "chain": "forward", "handle": 12, "comment": "waydroid-manager",
-              "expr": [{"match": {"op": "==", "left": {"meta": {"key": "iifname"}}, "right": "wdm0"}},
+    {"rule": {"family": "inet", "table": "filter", "chain": "forward", "handle": 12, "comment": "palemu",
+              "expr": [{"match": {"op": "==", "left": {"meta": {"key": "iifname"}}, "right": "plm0"}},
                        {"accept": None}]}},
 ]}
 
@@ -416,14 +416,14 @@ class HostFirewallTest(unittest.TestCase):
         self.assertEqual(firewall_blockers({"nftables": [{"metainfo": {}}]}, "nft"), [])
 
     def test_opening_rules(self):
-        tag = ["comment", '"waydroid-manager"']
-        self.assertEqual(opening_rules(self.ARCH, "wdm0"), [
-            ["nft", "insert", "rule", "inet", "filter", "input", "iifname", '"wdm0"', "udp", "dport", "{ 53, 67 }",
+        tag = ["comment", '"palemu"']
+        self.assertEqual(opening_rules(self.ARCH, "plm0"), [
+            ["nft", "insert", "rule", "inet", "filter", "input", "iifname", '"plm0"', "udp", "dport", "{ 53, 67 }",
              "accept"] + tag,
-            ["nft", "insert", "rule", "inet", "filter", "input", "iifname", '"wdm0"', "tcp", "dport", "{ 53, 67 }",
+            ["nft", "insert", "rule", "inet", "filter", "input", "iifname", '"plm0"', "tcp", "dport", "{ 53, 67 }",
              "accept"] + tag,
-            ["nft", "insert", "rule", "inet", "filter", "forward", "iifname", '"wdm0"', "accept"] + tag,
-            ["nft", "insert", "rule", "inet", "filter", "forward", "oifname", '"wdm0"', "accept"] + tag,
+            ["nft", "insert", "rule", "inet", "filter", "forward", "iifname", '"plm0"', "accept"] + tag,
+            ["nft", "insert", "rule", "inet", "filter", "forward", "oifname", '"plm0"', "accept"] + tag,
         ])
 
     def test_description(self):
@@ -446,7 +446,7 @@ class RegistryTest(unittest.TestCase):
 
 class DevicesTest(unittest.TestCase):
     def test_preset_props(self):
-        from waydroid_manager import devices
+        from palemu import devices
         p = devices.props_for("galaxy_s24_ultra")
         self.assertEqual(p["ro.product.waydroid.model"], "SM-S928B")
         self.assertEqual(p["ro.build.product"], "e3q")
@@ -463,7 +463,7 @@ class DevicesTest(unittest.TestCase):
         self.assertEqual(custom, {"ro.product.waydroid.model": "X1", "ro.build.tags": "release-keys"})
 
     def test_build_props_report_a_production_build(self):
-        from waydroid_manager import devices
+        from palemu import devices
         image = {"ro.build.version.release": "13", "ro.build.id": "TQ3A.230901.001",
                  "ro.build.version.incremental": "eng.aleast.20260927.143833", "ro.lineage.device": "waydroid_x86_64",
                  "ro.lineage.version": "20.0-20260927-GAPPS-waydroid_x86_64", "ro.modversion": "20.0-GAPPS"}

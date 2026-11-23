@@ -1,4 +1,4 @@
-# Publish a GitHub release when a version tag is pushed (see CONTRIBUTING.md, "Releasing").
+# Publish a GitHub release with the .deb when a version tag (v*) is pushed.
 name: Release
 
 on:
@@ -19,7 +19,7 @@ jobs:
       - name: Check tag, version and branch
         run: |
           tag="${GITHUB_REF_NAME}"
-          version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' waydroid_manager/__init__.py)"
+          version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' palemu/__init__.py)"
           [ "$tag" = "v$version" ] || { echo "::error::tag $tag does not match __version__ $version"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
             { echo "::error::$tag is not on main (release from main only)"; exit 1; }
@@ -38,9 +38,9 @@ jobs:
           sudo apt-get install -y -qq git make gcc pkg-config libglib2.0-dev
           packaging/deb/build.sh
           dpkg-deb --info dist/*.deb
-          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/waydroid-manager/waydroid_manager/daemon/main.py'
-          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/waydroid-manager/lib/libgbinder.so.1'
-          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/waydroid-manager/lib/libgbinder.LICENSE'
+          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/palemu/palemu/daemon/main.py'
+          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/palemu/lib/libgbinder.so.1'
+          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/palemu/lib/libgbinder.LICENSE'
 
       - name: Release notes from CHANGELOG.md
         run: |
@@ -55,7 +55,7 @@ jobs:
           says: its package repository has `waydroid` and `python3-gbinder`, which this package needs.
           Then download the `.deb` below and install it (apt installs the rest):
           ```sh
-          sudo apt install ./waydroid-manager_*_amd64.deb
+          sudo apt install ./palemu_*_amd64.deb
           ```
           Other distributions: install from source, see the README.
           NOTES
@@ -64,4 +64,4 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --title "waydroid-manager $VERSION" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/*.deb --title "palemu $VERSION" --notes-file notes.md --verify-tag

@@ -10,10 +10,10 @@ import time
 import unittest
 from unittest import mock
 
-from waydroid_manager.session import wlproto as P
-from waydroid_manager.session import wlproxy as wp
-from waydroid_manager.session import wlschema
-from waydroid_manager.session.wlproto import Reader, msg, parse
+from palemu.session import wlproto as P
+from palemu.session import wlproxy as wp
+from palemu.session import wlschema
+from palemu.session.wlproto import Reader, msg, parse
 
 # HWC-side object ids used in the scenarios
 REG, COMP, SUBC, VPR, WM, SEAT, PTR, KBD, OUT, FRAC_MGR = 2, 3, 4, 5, 6, 7, 8, 9, 20, 21
@@ -123,8 +123,8 @@ class LabelTest(unittest.TestCase):
         h.setup_globals()
         out = h.create_window(app_id="waydroid.com.example.game")
         titles = {op: args(p, "s")[0] for o, op, p in out if o == TL}
-        self.assertEqual(titles[P.XDG_TOPLEVEL_SET_TITLE], "Waydroid · Game")
-        self.assertEqual(titles[P.XDG_TOPLEVEL_SET_APP_ID], "waydroid-manager.3.com.example.game")
+        self.assertEqual(titles[P.XDG_TOPLEVEL_SET_TITLE], "Palemu · Game")
+        self.assertEqual(titles[P.XDG_TOPLEVEL_SET_APP_ID], "palemu.3.com.example.game")
         self.assertIsNone(h.s.window)       # not the full-UI window
 
     def test_full_ui_labels(self):
@@ -132,7 +132,7 @@ class LabelTest(unittest.TestCase):
         h.setup_globals()
         out = h.create_window()
         app = [args(p, "s")[0] for o, op, p in out if o == TL and op == P.XDG_TOPLEVEL_SET_APP_ID]
-        self.assertEqual(app, ["waydroid-manager.3"])
+        self.assertEqual(app, ["palemu.3"])
         self.assertIsNotNone(h.s.window)
 
 
@@ -755,7 +755,7 @@ class WindowStateTest(unittest.TestCase):
         self.assertEqual(h.ev(msg(KBD, 2, "uo", 5, title)), [])
 
     def test_nav_glyphs_render(self):
-        from waydroid_manager.session import frame
+        from palemu.session import frame
         data, w, h_, stride = frame.render_toolbar(400, 1, "dark")
         self.assertEqual(len(data), stride * h_)
 
@@ -1331,7 +1331,7 @@ class FileDropTest(unittest.TestCase):
 
 class TranslatorTest(unittest.TestCase):
     def setUp(self):
-        from waydroid_manager.session import wlschema
+        from palemu.session import wlschema
         self.tr = wp.Translator(wlschema.load())
 
     def req(self, data):
@@ -1445,7 +1445,7 @@ class ProxyIntegrationTest(unittest.TestCase):
             for _level, _type, payload in anc:
                 fds.extend(array.array("i", payload[:len(payload) - len(payload) % 4]))
         msgs = parse(got)
-        self.assertEqual(args(msgs[7][2], "s"), ["Waydroid · Nine"])
+        self.assertEqual(args(msgs[7][2], "s"), ["Palemu · Nine"])
         self.assertEqual(len(fds), 1)
         os.write(w, b"ok")
         self.assertEqual(os.read(fds[0], 2), b"ok")

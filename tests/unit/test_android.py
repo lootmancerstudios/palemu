@@ -12,9 +12,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from unittest import mock
 
-from waydroid_manager import catalog, gpu
-from waydroid_manager.daemon import container, gapps, images, layers, main, nvidia, storage, util
-from waydroid_manager.instance import CREATE_ONLY, Instance, validate_setting
+from palemu import catalog, gpu
+from palemu.daemon import container, gapps, images, layers, main, nvidia, storage, util
+from palemu.instance import CREATE_ONLY, Instance, validate_setting
 
 
 class CatalogTest(unittest.TestCase):
@@ -413,9 +413,9 @@ class AppArmorTest(unittest.TestCase):
                  "  /sys** rw,\n"
                  "  /system/bin/app_process Pix -> lxc-waydroid//&android_app,\n}\n")
         text = container.apparmor_profile(stock, "lxc-waydroid")
-        self.assertIn("profile lxc-waydroid-manager flags=(attach_disconnected, complain) {\n"
+        self.assertIn("profile lxc-palemu flags=(attach_disconnected, complain) {\n"
                       "  deny /**/uevent w,\n", text)
-        self.assertIn("-> lxc-waydroid-manager//&android_app", text)
+        self.assertIn("-> lxc-palemu//&android_app", text)
         self.assertNotIn("profile lxc-waydroid ", text)
         with self.assertRaises(RuntimeError):     # never load something that could replace stock's
             container.apparmor_profile("profile other {\n}\n", "lxc-waydroid")
@@ -530,7 +530,7 @@ class EmulatorStealthTest(unittest.TestCase):
         return data[idx - 92:idx - 92 + length].decode()
 
     def test_armtrans_keeps_houdinis_name_and_whiteouts_it_for_libndk(self):
-        from waydroid_manager.daemon import armtrans
+        from palemu.daemon import armtrans
         with tempfile.TemporaryDirectory() as d:
             zpath = os.path.join(d, "arm.zip")
             with zipfile.ZipFile(zpath, "w") as z:

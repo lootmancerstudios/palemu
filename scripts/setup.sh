@@ -13,7 +13,7 @@
 set -eu
 
 APP="Palemu"
-CMD=waydroid-manager                 # the installed command (renamed with the rebrand)
+CMD=palemu                 # the installed command (renamed with the rebrand)
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
 # The Waydroid project's apt signing key (repo.waydro.id, kept by Waydroid maintainer Czarek

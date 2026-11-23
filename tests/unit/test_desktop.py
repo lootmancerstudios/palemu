@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from waydroid_manager.session import desktop
+from palemu.session import desktop
 
 
 def read(path):
@@ -40,7 +40,7 @@ class AppEntryTest(unittest.TestCase):
             desktop.write_app_entry("1", "One", self.APP, d)
             desktop.write_launcher("12", "Twelve")
             self.assertEqual([os.path.basename(p) for p in desktop.app_entries("1")],
-                             ["waydroid-manager.1.org.example.desktop"])
+                             ["palemu.1.org.example.desktop"])
 
     def test_unchanged_app_entries_are_not_rewritten(self):
         with tempfile.TemporaryDirectory() as d, \

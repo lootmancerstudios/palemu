@@ -1,0 +1,16 @@
+[Unit]
+Description=palemu daemon (multiple Waydroid instances)
+After=network.target dbus.service
+
+[Service]
+Type=dbus
+BusName=com.palemu.Manager
+ExecStart=@BINDIR@/palemu-daemon
+UMask=0022
+# Containers (own cgroups) and the dnsmasq unit keep running across daemon
+# restarts; the restarted daemon adopts them.
+KillMode=process
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

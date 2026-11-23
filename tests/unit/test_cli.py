@@ -4,7 +4,7 @@ import argparse
 import unittest
 from unittest import mock
 
-from waydroid_manager import cli
+from palemu import cli
 
 
 class FullUITest(unittest.TestCase):

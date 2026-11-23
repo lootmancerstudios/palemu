@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from waydroid_manager.daemon.container import HWC_NVIDIA_ROUNDTRIP
+from palemu.daemon.container import HWC_NVIDIA_ROUNDTRIP
 
 ROOT = Path(__file__).resolve().parents[2]
 

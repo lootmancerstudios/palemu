@@ -6,11 +6,11 @@ import types
 import unittest
 from unittest import mock
 
-from waydroid_manager.daemon import util
-from waydroid_manager.instance import ADMIN_SETTINGS, validate_prop, validate_setting
-from waydroid_manager.session import desktop, services
+from palemu.daemon import util
+from palemu.instance import ADMIN_SETTINGS, validate_prop, validate_setting
+from palemu.session import desktop, services
 
-from waydroid_manager.daemon import main
+from palemu.daemon import main
 
 from .test_daemon import manager, now
 
@@ -113,7 +113,7 @@ class DesktopEntryTest(unittest.TestCase):
                 mock.patch.object(desktop.paths, "user_applications_dir", return_value=d):
             app = {"packageName": "org.example", "name": "Ex\nExec=evil\r\x1b", "categories": self.LAUNCHER}
             desktop.write_app_entry("1", "One\nX", app, d)
-            with open(os.path.join(d, "waydroid-manager.1.org.example.desktop")) as f:
+            with open(os.path.join(d, "palemu.1.org.example.desktop")) as f:
                 lines = f.read().splitlines()
             self.assertEqual(sum(1 for line in lines if line.startswith("Exec=")), 1)
             self.assertFalse(any("\x1b" in line for line in lines))
@@ -219,7 +219,7 @@ class AdminResaveTest(SetConfigAdminTest):
 
 class FocusTrackingTest(unittest.TestCase):
     def setUp(self):
-        from waydroid_manager.session import wlproxy
+        from palemu.session import wlproxy
         self.wlproxy = wlproxy
         wlproxy.FOCUSED.clear()
         self.addCleanup(wlproxy.FOCUSED.clear)
@@ -290,7 +290,7 @@ class CopyIntoGuardTest(unittest.TestCase):
     """A guarded data dir is a directory bound onto itself: os.path.ismount() can't see that."""
 
     def test_copies_into_a_guarded_dir_without_replacing_it(self):
-        from waydroid_manager.daemon import storage
+        from palemu.daemon import storage
         with tempfile.TemporaryDirectory() as d:
             dst = os.path.join(d, "data")
             os.makedirs(dst)
@@ -302,7 +302,7 @@ class CopyIntoGuardTest(unittest.TestCase):
             self.assertEqual(run.call_args[0][0][-1], dst + "/")
 
     def test_refuses_a_guarded_dir_that_is_not_empty(self):
-        from waydroid_manager.daemon import storage
+        from palemu.daemon import storage
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "left"), "w").close()
             with mock.patch.object(storage, "is_mount", return_value=True):
@@ -316,7 +316,7 @@ if __name__ == "__main__":
 
 class DeviceNodeTest(unittest.TestCase):
     def test_risky_nodes_dropped_and_debugfs_narrowed(self):
-        from waydroid_manager.daemon import container
+        from palemu.daemon import container
         nodes = ["lxc.mount.entry = /dev/video0 dev/video0 none bind,create=file,optional 0 0",
                  "lxc.mount.entry = /dev/fb0 dev/fb0 none bind,create=file,optional 0 0",
                  "lxc.mount.entry = /dev/uhid dev/uhid none bind,create=file,optional 0 0",
@@ -330,7 +330,7 @@ class DeviceNodeTest(unittest.TestCase):
         self.assertIn("/dev/null dev/null", text)
 
     def test_device_cgroup_denies_all_but_what_is_given(self):
-        from waydroid_manager.daemon import container
+        from palemu.daemon import container
         rules = container.device_rules(["lxc.mount.entry = /dev/null dev/null none bind 0 0",
                                         "lxc.mount.entry = tmpfs dev tmpfs nosuid 0 0"])
         lines = rules.splitlines()
@@ -340,7 +340,7 @@ class DeviceNodeTest(unittest.TestCase):
         self.assertFalse(any(" b 8:" in l or " c 10:223" in l or " c 10:239" in l for l in lines))  # disks, uinput, uhid
 
     def test_private_nodes_leave_the_hosts_alone(self):
-        from waydroid_manager.daemon import container
+        from palemu.daemon import container
         with tempfile.TemporaryDirectory() as d:
             inst = mock.Mock(id="1", lxc_dir=d)
             fake = os.stat("/dev/null")
@@ -358,7 +358,7 @@ class DeviceNodeTest(unittest.TestCase):
 
 class ReexecTest(unittest.TestCase):
     def test_root_only_paths(self):
-        from waydroid_manager import cli
+        from palemu import cli
         with tempfile.TemporaryDirectory() as d:
             self.assertFalse(cli.root_only(d))          # the user's own directory
         self.assertTrue(cli.root_only("/usr"))
@@ -366,7 +366,7 @@ class ReexecTest(unittest.TestCase):
 
 class WallpaperTest(unittest.TestCase):
     def test_only_images_are_kept(self):
-        from waydroid_manager.daemon import container
+        from palemu.daemon import container
         with tempfile.TemporaryDirectory() as d:
             inst = mock.Mock(dir=d)
 
@@ -388,7 +388,7 @@ class WallpaperTest(unittest.TestCase):
 
 class CloneSignOutTest(unittest.TestCase):
     def test_reset_removes_the_account_databases(self):
-        from waydroid_manager.daemon import storage
+        from palemu.daemon import storage
         with tempfile.TemporaryDirectory() as d:
             made = []
             for rel in ("system_ce/0/accounts_ce.db", "system_ce/0/accounts_ce.db-journal",
@@ -402,7 +402,7 @@ class CloneSignOutTest(unittest.TestCase):
             self.assertEqual([os.path.exists(p) for p in made], [False, False, False, False, True])
 
     def test_a_failed_clear_leaves_the_reset_pending(self):
-        from waydroid_manager.daemon import storage
+        from palemu.daemon import storage
         res = {"list": mock.Mock(stdout="package:com.google.android.gms\n"),
                "clear": mock.Mock(stdout="Error: busy", stderr="")}
         with mock.patch.object(storage, "attach",

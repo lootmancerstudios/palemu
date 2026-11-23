@@ -5,10 +5,10 @@
 #   tests/integration/smoke.sh [path/to/test.apk]
 set -u
 cd "$(dirname "$0")/../.."
-if command -v waydroid-manager >/dev/null && [ -z "${WDM_FROM_REPO:-}" ]; then
-    W="waydroid-manager"
+if command -v palemu >/dev/null && [ -z "${PLM_FROM_REPO:-}" ]; then
+    W="palemu"
 else
-    W="env PYTHONPATH=$PWD python3 -m waydroid_manager"
+    W="env PYTHONPATH=$PWD python3 -m palemu"
 fi
 APK="${1:-}"
 FAIL=0
@@ -54,7 +54,7 @@ sh_in "$n1" /system/bin/ping -c1 -W2 "waydroid-$n1" | grep -q "($ip1)" && pass "
 sh_in "$n1" /system/bin/ping -c1 -W3 1.1.1.1 | grep -q " 0% packet loss" && pass "#$n1 internet" || fail "#$n1 internet"
 sh_in "$n1" /system/bin/ping -c1 -W2 "$ip2" | grep -q " 0% packet loss" && fail "#$n1 can reach #$n2" || pass "#$n1 cannot reach #$n2"
 [ "$(sh_in "$n1" /system/bin/wm size | grep -o '[0-9]*x[0-9]*')" = "800x450" ] && pass "#$n1 screen 800x450" || fail "#$n1 screen"
-[ "$(cat /sys/fs/cgroup/lxc.payload.wdm-$n2/memory.high 2>/dev/null)" = "3221225472" ] && pass "#$n2 memory.high" || fail "#$n2 memory.high"
+[ "$(cat /sys/fs/cgroup/lxc.payload.plm-$n2/memory.high 2>/dev/null)" = "3221225472" ] && pass "#$n2 memory.high" || fail "#$n2 memory.high"
 [ "$(sh_in "$n2" /system/bin/getprop ro.product.model)" = "Pixel 7" ] && pass "#$n2 device model Pixel 7" || fail "#$n2 device model"
 
 if [ -n "$APK" ]; then
@@ -90,16 +90,16 @@ id3=$(sh_in "$n3" /system/bin/settings get secure android_id)
 echo "== daemon restart keeps instances"
 # through whatever runs the installed daemon; fails (SKIP) for one started by hand
 restart_daemon() {
-    if systemctl is-active -q waydroid-manager 2>/dev/null; then
-        sudo systemctl restart waydroid-manager
-    elif [ -f /etc/init.d/waydroid-manager ]; then
-        sudo rc-service waydroid-manager restart >/dev/null
-    elif [ -e /run/runit/service/waydroid-manager ] || [ -e /var/service/waydroid-manager ]; then
-        sudo sv restart /run/runit/service/waydroid-manager 2>/dev/null ||
-            sudo sv restart /var/service/waydroid-manager
-    elif grep -qs '^Exec=.*waydroid-manager-daemon' \
-            /usr/share/dbus-1/system-services/io.github.waydroidmanager.Manager.service; then
-        sudo pkill -f -- '-m waydroid_manager\.daemon\.main'      # the next call D-Bus-starts it
+    if systemctl is-active -q palemu 2>/dev/null; then
+        sudo systemctl restart palemu
+    elif [ -f /etc/init.d/palemu ]; then
+        sudo rc-service palemu restart >/dev/null
+    elif [ -e /run/runit/service/palemu ] || [ -e /var/service/palemu ]; then
+        sudo sv restart /run/runit/service/palemu 2>/dev/null ||
+            sudo sv restart /var/service/palemu
+    elif grep -qs '^Exec=.*palemu-daemon' \
+            /usr/share/dbus-1/system-services/com.palemu.Manager.service; then
+        sudo pkill -f -- '-m palemu\.daemon\.main'      # the next call D-Bus-starts it
     else
         return 1
     fi
@@ -115,15 +115,15 @@ fi
 echo "== stop, delete, number reuse"
 for n in $n1 $n2 $n3; do $W stop "$n" >/dev/null 2>&1; done
 [ "$(state "$n2")" = "STOPPED" ] && [ "$(state "$n3")" = "STOPPED" ] && pass "stopped" || fail "stop"
-findmnt -rn -o TARGET | grep -qE "waydroid-manager/instances/($n1|$n2|$n3)/" && fail "mounts left" || pass "no mounts left"
+findmnt -rn -o TARGET | grep -qE "palemu/instances/($n1|$n2|$n3)/" && fail "mounts left" || pass "no mounts left"
 $W delete -y "$n1" >/dev/null && pass "deleted #$n1" || fail "delete"
 n4=$($W create --name "Smoke Four" --no-launcher | num)
 CREATED="$n2 $n3 $n4"
 [ "$n4" = "$n1" ] && pass "freed number #$n1 reused" || fail "number reuse (got #$n4)"
-sudo test -d "/var/lib/waydroid-manager/instances/$n1/data/system" && fail "old data left in #$n1" || pass "reused number starts clean"
+sudo test -d "/var/lib/palemu/instances/$n1/data/system" && fail "old data left in #$n1" || pass "reused number starts clean"
 cleanup
 CREATED=""
-sudo test -d "/var/lib/waydroid-manager/instances/$n2" && fail "instance dir left" || pass "instance dirs removed"
+sudo test -d "/var/lib/palemu/instances/$n2" && fail "instance dir left" || pass "instance dirs removed"
 [ "$($W list | awk '$1=="0"{print $(NF-4)}')" = "$stock_before" ] && pass "stock Waydroid unchanged" || fail "stock state changed"
 
 echo

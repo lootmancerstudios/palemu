@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install stock Waydroid (Android 13 GAPPS) and waydroid-manager from this checkout.
+# Install stock Waydroid (Android 13 GAPPS) and palemu from this checkout.
 # Run as: sudo sh dev/bootstrap-host.sh (dev machine only; the real installer comes later)
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"

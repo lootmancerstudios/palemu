@@ -6,8 +6,8 @@ import time
 import unittest
 from unittest import mock
 
-from waydroid_manager.instance import Instance
-from waydroid_manager.session import main
+from palemu.instance import Instance
+from palemu.session import main
 
 
 class ProxyStartupTest(unittest.TestCase):
@@ -72,12 +72,12 @@ class NestedWestonTest(unittest.TestCase):
             # another device's, one starting with ours, ours
             display.return_value.weston_windows.side_effect = [{0x10}, {0x10, 0x18, 0x20}]
             display.return_value.window_pid.side_effect = {0x18: 99, 0x20: popen.return_value.pid}.get
-            sock = os.path.join(xdg, "waydroid-manager-3-weston")
+            sock = os.path.join(xdg, "palemu-3-weston")
             open(sock + ".lock", "w").close()                   # left by a Weston that died
             popen.return_value.poll.side_effect = lambda: open(sock, "w").close()
             self.assertEqual(session.start_nested(), sock)
             argv = popen.call_args.args[0]
-            self.assertIn("--socket=waydroid-manager-3-weston", argv)
+            self.assertIn("--socket=palemu-3-weston", argv)
             self.assertIn("--backend=x11", argv)
             self.assertIn("--width=400", argv)
             self.assertFalse(os.path.exists(sock + ".lock"))
@@ -131,7 +131,7 @@ class AppEntrySyncTest(unittest.TestCase):
                 mock.patch.object(main.Instance, "load", return_value=inst), \
                 mock.patch.object(main.desktop.paths, "user_applications_dir", return_value=d):
             main.desktop.write_launcher("1", "One")
-            stale = os.path.join(d, "waydroid-manager.1.org.example.desktop")
+            stale = os.path.join(d, "palemu.1.org.example.desktop")
             open(stale, "w").close()
             session.sync_app_entries()
             self.assertFalse(os.path.exists(stale))

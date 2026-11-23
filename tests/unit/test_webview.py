@@ -10,7 +10,7 @@ import zipfile
 import zlib
 from unittest.mock import mock_open, patch
 
-from waydroid_manager.daemon import webview
+from palemu.daemon import webview
 
 
 def manifest(use32bitabi):

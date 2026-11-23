@@ -1,5 +1,0 @@
-[D-BUS Service]
-Name=io.github.waydroidmanager.Manager
-Exec=@DBUS_EXEC@
-User=root
-SystemdService=waydroid-manager.service

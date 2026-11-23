@@ -3,16 +3,16 @@
 set -e
 # byte-compile now (prerm removes the caches again), so nothing unowned appears later
 if [ "$1" = configure ]; then
-    python3 -m compileall -q /usr/lib/waydroid-manager/waydroid_manager >/dev/null 2>&1 || true
+    python3 -m compileall -q /usr/lib/palemu/palemu >/dev/null 2>&1 || true
 fi
 if [ "$1" = configure ]; then
-    /usr/lib/waydroid-manager/migrate-from-waydroid-multi.sh || true
+    /usr/lib/palemu/migrate-from-waydroid-manager.sh || true
 fi
 if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     systemctl reload dbus >/dev/null 2>&1 || true
-    systemctl enable waydroid-manager.service >/dev/null 2>&1 || true
+    systemctl enable palemu.service >/dev/null 2>&1 || true
     # also on upgrades: a restarted daemon adopts the running instances
-    systemctl restart waydroid-manager.service || true
+    systemctl restart palemu.service || true
 fi
 exit 0

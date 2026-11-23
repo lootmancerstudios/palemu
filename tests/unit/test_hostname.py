@@ -7,12 +7,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from waydroid_manager.daemon import container
+from palemu.daemon import container
 
 
 class HostnameTest(unittest.TestCase):
     def test_mounts_own_address_first_and_preserves_hosts(self):
-        original = b"127.0.0.1 localhost\n::1 ip6-localhost\n10.0.0.99 waydroid-1\n10.0.0.20 custom\n"
+        original = b"127.0.0.1 localhost\n::1 ip6-localhost\n10.0.0.99 palemu-1\n10.0.0.20 custom\n"
         with tempfile.TemporaryDirectory() as tmp:
             inst = SimpleNamespace(id="1", dir=tmp, rootfs=tmp + "/rootfs")
             hosts = Path(inst.rootfs, "system/etc/hosts")
@@ -27,7 +27,7 @@ class HostnameTest(unittest.TestCase):
 
             with mock.patch.object(container, "bind_mount", side_effect=bind):
                 container.write_hosts(inst, "192.168.241.11")
-            self.assertEqual(mounted, [b"192.168.241.11 waydroid-1\n" + original])
+            self.assertEqual(mounted, [b"192.168.241.11 palemu-1\n" + original])
             self.assertEqual(hosts.read_bytes(), original)
 
     def test_rejects_guest_symlink(self):

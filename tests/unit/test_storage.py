@@ -9,7 +9,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from waydroid_manager.daemon import storage
+from palemu.daemon import storage
 
 
 def xapk(**members):
@@ -61,10 +61,10 @@ class XapkInstallTest(unittest.TestCase):
         def fake(cmd, **kw):
             procs.append(popen(["sh", "-c", script], **kw))
             return procs[-1]
-        with mock.patch("waydroid_manager.daemon.util.android_attach_env", return_value={}), \
+        with mock.patch("palemu.daemon.util.android_attach_env", return_value={}), \
                 mock.patch("subprocess.Popen", fake):
             try:
-                return storage._pm(types.SimpleNamespace(id="1", container="wdm-1"), ["install"], src=src)
+                return storage._pm(types.SimpleNamespace(id="1", container="plm-1"), ["install"], src=src)
             finally:
                 self.assertIsNotNone(procs[0].returncode)
 

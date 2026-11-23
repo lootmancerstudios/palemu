@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from waydroid_manager.daemon import container
+from palemu.daemon import container
 
 
 class OvercommitTest(unittest.TestCase):

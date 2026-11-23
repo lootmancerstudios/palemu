@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from waydroid_manager.daemon import container
+from palemu.daemon import container
 
 
 class HwcStartupTest(unittest.TestCase):

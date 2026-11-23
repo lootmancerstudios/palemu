@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build the libgbinder Waydroid Manager ships: Android 15+ need servicemanager protocols
+# Build the libgbinder Palemu ships: Android 15+ need servicemanager protocols
 # (aidl5, aidl6) that Waydroid's own libgbinder 1.1.43 lacks. Output: build/lib/libgbinder.so.1
 # and its license (BSD-3-Clause), build/lib/libgbinder.LICENSE
 # It links the system libglibutil (>= 1.0.52); libglibutil's source is only used for headers.

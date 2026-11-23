@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -e
 # Only on removal: upgrades keep instances running (postinst restarts the daemon)
-if [ "$1" = remove ] && [ -x /usr/lib/waydroid-manager/uninstall.sh ]; then
-    /usr/lib/waydroid-manager/uninstall.sh --stop-only || true
+if [ "$1" = remove ] && [ -x /usr/lib/palemu/uninstall.sh ]; then
+    /usr/lib/palemu/uninstall.sh --stop-only || true
 fi
 # byte-code caches made by postinst (or by Python itself): not in the package
-find /usr/lib/waydroid-manager -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
+find /usr/lib/palemu -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
 exit 0
