@@ -1,191 +1,217 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+"""The window's frame: a title bar, a toolbar, an invisible resize border, and tooltips.
+
+All of it is surfaces of our own, subsurfaces of the HWC's toplevel, that the HWC never hears
+about: input on them is handled here and never forwarded. Pixels come from frame.py, drawn into
+shared-memory buffers; the invisible parts use single-pixel buffers stretched by a viewport.
+"""
 import os
 import time
+from typing import Optional
+
 from .. import frame as fr
 from .. import wlproto as P
 from ..wlproto import msg
-from .common import FULL_DAMAGE, GRIP_KINDS, PANEL_ALLOWANCE
+from .common import FULL_DAMAGE, GRIP_KINDS
+
+HIDDEN = "hidden"           # a frame part's size while it shows nothing
+DRAWN = ("title", "toolbar")                # parts with pixels; the rest are invisible strips
+INPUT_PARTS = ("title", "toolbar", "border") + GRIP_KINDS
+DOUBLE_CLICK_S = 0.4
+TIP_GAP = 6                 # px between a tooltip and the toolbar
 
 
 class ChromeMixin:
-    """The window's frame: title bar, toolbar, tooltips, and what its buttons do."""
+    """Builds the frame, keeps it sized to the picture, and handles the pointer on it."""
 
-    def _my_event(self, obj, op, payload):
-        kind = self.mine.get(obj)
-        if kind in ("buffer_shm", "buffer_pixel") and op == 0:     # wl_buffer.release
-            # Once: Hyprland can release a buffer twice, and a second destroy (before the
-            # compositor's delete_id) names a dead object, which ends the connection
-            self.mine[obj] = kind + " (destroyed)"
-            self.to_server(msg(obj, P.WL_BUFFER_DESTROY))
+    # a tooltip shows once the pointer has rested on a button this long (s), as in GTK
+    TIP_DELAY = 0.5
 
+    # -- globals the frame needs --------------------------------------------------------------
 
-    # -- frame ------------------------------------------------------------------------------
-    def _global(self, interface):
-        best = None
-        for name, (gi, ver) in self.globals.items():
-            if gi == interface:
-                best = (name, ver)
-        return best
+    def _global(self, interface: str):
+        """(name, version) of the compositor's newest global of an interface, or None."""
+        found = None
+        for name, (iface, version) in self.globals.items():
+            if iface == interface:
+                found = (name, version)
+        return found
 
-    def _can_frame(self):
-        return bool(self.registries) and all(self._global(i) for i in
-                                             ("wl_compositor", "wl_subcompositor", "wl_shm", "wp_viewporter"))
+    def _can_frame(self) -> bool:
+        return bool(self.registries) and all(
+            self._global(i) for i in ("wl_compositor", "wl_subcompositor", "wl_shm", "wp_viewporter"))
 
-    def _bind(self, interface, version):
+    def _bind(self, interface: str, version: int):
+        """Our own binding of a global, made once; None when the compositor lacks it."""
         if interface in self.my_globals:
             return self.my_globals[interface]
-        g = self._global(interface)
-        if not g:
+        found = self._global(interface)
+        if not found:
             return None
-        reg = next(iter(self.registries))
         oid = self.new_id(interface)
-        self.to_server(msg(reg, P.WL_REGISTRY_BIND, "usun", g[0], interface, min(version, g[1]), oid))
+        self.to_server(msg(next(iter(self.registries)), P.WL_REGISTRY_BIND, "usun",
+                           found[0], interface, min(version, found[1]), oid))
         self.my_globals[interface] = oid
         return oid
 
-    def _create_frame(self):
+    # -- building it --------------------------------------------------------------------------
+
+    def _create_frame(self) -> None:
+        """The frame's surfaces, once the full-UI window first shows."""
         w = self.window
-        comp = self._bind("wl_compositor", 4)
-        subc = self._bind("wl_subcompositor", 1)
         self._bind("wl_shm", 1)
-        vp = self._bind("wp_viewporter", 1)
         self._bind("wp_single_pixel_buffer_manager_v1", 1)
         self._bind("wp_cursor_shape_manager_v1", 1)
-        f = {}
-        for kind in ("title", "toolbar", "border"):
-            sid = self.new_id("surface_" + kind)
-            self.to_server(msg(comp, P.WL_COMPOSITOR_CREATE_SURFACE, "n", sid))
-            sub = self.new_id("subsurface")
-            self.to_server(msg(subc, P.WL_SUBCOMPOSITOR_GET_SUBSURFACE, "noo", sub, sid, w.surface))
-            f[kind], f[kind + "_sub"] = sid, sub
-        self.to_server(msg(f["title_sub"], P.WL_SUBSURFACE_SET_DESYNC))
-        self.to_server(msg(f["toolbar_sub"], P.WL_SUBSURFACE_SET_DESYNC))
-        self.to_server(msg(f["border_sub"], P.WL_SUBSURFACE_PLACE_BELOW, "o", w.surface))
-        self.to_server(msg(f["border_sub"], P.WL_SUBSURFACE_SET_DESYNC))
-        f["border_vp"] = self.new_id("viewport")
-        self.to_server(msg(vp, P.WP_VIEWPORTER_GET_VIEWPORT, "no", f["border_vp"], f["border"]))
-        # Android 11 draws on the toplevel itself, which has nothing behind its picture: black there
-        # when the window is bigger than the picture (maximized, fullscreen; a turned picture)
-        f["backdrop"], f["backdrop_sub"] = self.new_id("surface_backdrop"), self.new_id("subsurface")
-        self.to_server(msg(comp, P.WL_COMPOSITOR_CREATE_SURFACE, "n", f["backdrop"]))
-        self.to_server(msg(subc, P.WL_SUBCOMPOSITOR_GET_SUBSURFACE, "noo", f["backdrop_sub"], f["backdrop"],
-                           w.surface))
-        self.to_server(msg(f["backdrop_sub"], P.WL_SUBSURFACE_PLACE_BELOW, "o", w.surface))
-        self.to_server(msg(f["backdrop_sub"], P.WL_SUBSURFACE_SET_DESYNC))
-        f["backdrop_vp"] = self.new_id("viewport")
-        self.to_server(msg(vp, P.WP_VIEWPORTER_GET_VIEWPORT, "no", f["backdrop_vp"], f["backdrop"]))
-        # Resize grips just inside the picture's left and bottom edges (the title bar and toolbar
-        # grip the others), above it: invisible strips, like the border
-        for kind in GRIP_KINDS:
-            f[kind], f[kind + "_sub"] = self.new_id("surface_" + kind), self.new_id("subsurface")
-            self.to_server(msg(comp, P.WL_COMPOSITOR_CREATE_SURFACE, "n", f[kind]))
-            self.to_server(msg(subc, P.WL_SUBCOMPOSITOR_GET_SUBSURFACE, "noo", f[kind + "_sub"], f[kind], w.surface))
-            self.to_server(msg(f[kind + "_sub"], P.WL_SUBSURFACE_SET_DESYNC))
-            f[kind + "_vp"] = self.new_id("viewport")
-            self.to_server(msg(vp, P.WP_VIEWPORTER_GET_VIEWPORT, "no", f[kind + "_vp"], f[kind]))
-        # Tooltip: a child of the toolbar (whose commits we control: subsurface positions are
-        # parent state), left of it over the picture, with an empty input region so clicks
-        # and hover go through to whatever is below
-        f["tip"], f["tip_sub"] = self.new_id("surface_tip"), self.new_id("subsurface")
-        self.to_server(msg(comp, P.WL_COMPOSITOR_CREATE_SURFACE, "n", f["tip"]))
-        self.to_server(msg(subc, P.WL_SUBCOMPOSITOR_GET_SUBSURFACE, "noo", f["tip_sub"], f["tip"], f["toolbar"]))
-        self.to_server(msg(f["tip_sub"], P.WL_SUBSURFACE_SET_DESYNC))
+        f = {"sizes": {}}
+        for part in ("title", "toolbar"):
+            self._frame_part(f, part, w.surface)
+        # around the window, under the picture: where the compositor's resize grabs start
+        self._frame_part(f, "border", w.surface, below=True, viewport=True)
+        # Android 11 draws on the toplevel itself, with nothing behind its picture: black there
+        # when the window is bigger than the picture (maximized, fullscreen, turned)
+        self._frame_part(f, "backdrop", w.surface, below=True, viewport=True)
+        # resize grips just inside the picture's left and bottom edges (the title bar and the
+        # toolbar grip the others): invisible strips above the picture
+        for part in GRIP_KINDS:
+            self._frame_part(f, part, w.surface, viewport=True)
+        # the tooltip is the toolbar's child, so we commit its position; it takes no input, so
+        # clicks and hover go through to what is under it
+        self._frame_part(f, "tip", f["toolbar"])
+        comp = self.my_globals["wl_compositor"]
         region = self.new_id("region")
         self.to_server(msg(comp, P.WL_COMPOSITOR_CREATE_REGION, "n", region))
         self.to_server(msg(f["tip"], P.WL_SURFACE_SET_INPUT_REGION, "o", region))
         self.to_server(msg(region, P.WL_REGION_DESTROY))
-        f["sizes"] = {}
         w.frame = f
-        self.surface_kinds = {f[k]: k for k in ("title", "toolbar", "border") + GRIP_KINDS}
+        self.surface_kinds = {f[part]: part for part in INPUT_PARTS}
 
-    def _frame_messages(self):
-        """Positions of our subsurfaces (parent state) and fresh buffers when sizes changed."""
+    def _frame_part(self, f: dict, part: str, parent: int, below: bool = False, viewport: bool = False):
+        """One surface of the frame, a desynchronised subsurface of parent: f[part],
+        f[part + "_sub"] and, with viewport, f[part + "_vp"]."""
+        comp = self._bind("wl_compositor", 4)
+        subc = self._bind("wl_subcompositor", 1)
+        sid, sub = self.new_id("surface_" + part), self.new_id("subsurface")
+        self.to_server(msg(comp, P.WL_COMPOSITOR_CREATE_SURFACE, "n", sid))
+        self.to_server(msg(subc, P.WL_SUBCOMPOSITOR_GET_SUBSURFACE, "noo", sub, sid, parent))
+        if below:
+            self.to_server(msg(sub, P.WL_SUBSURFACE_PLACE_BELOW, "o", parent))
+        self.to_server(msg(sub, P.WL_SUBSURFACE_SET_DESYNC))
+        f[part], f[part + "_sub"] = sid, sub
+        if viewport:
+            f[part + "_vp"] = self.new_id("viewport")
+            self.to_server(msg(self._bind("wp_viewporter", 1), P.WP_VIEWPORTER_GET_VIEWPORT, "no",
+                               f[part + "_vp"], sid))
+
+    # -- keeping it sized ---------------------------------------------------------------------
+
+    def _frame_messages(self) -> list:
+        """The frame's positions (the toplevel's state: they apply with its commit), and new
+        pixels for any part whose size changed."""
         w = self.window
         if not w or not w.frame:
             return []
         f = w.frame
-        out = []
-        dw, dh = self.content_size()
         ox, oy = self.area_origin()
-        backdrop = self.fill_area() if w.own_vp and not w.fullscreen else None
-        if f["sizes"].get("backdrop") != backdrop:
-            f["sizes"]["backdrop"] = backdrop
-            out.extend(self._backdrop_messages(backdrop))
+        out = self._backdrop_update(f)
         out.append(msg(f["backdrop_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox, oy))
-        hidden = self.fullscreen or not self.cfg.frame
-        b, t, m = fr.TOOLBAR_W, self.title_h, fr.BORDER
-        if self.cfg.nested and f["sizes"].get("title") != "hidden":
-            out.append(msg(f["title"], P.WL_SURFACE_ATTACH, "oii", 0, 0, 0))
-            out.append(msg(f["title"], P.WL_SURFACE_COMMIT))
-            f["sizes"]["title"] = "hidden"
-        if hidden:
+        if self.cfg.nested and f["sizes"].get("title") != HIDDEN:
+            out.extend(self._hide_part(f, "title"))        # the X11 window manager draws one
+        if self.fullscreen or not self.cfg.frame:
             self._tip(None)
-            for kind in ("title", "toolbar", "border") + GRIP_KINDS:
-                if f["sizes"].get(kind) != "hidden":
-                    out.append(msg(f[kind], P.WL_SURFACE_ATTACH, "oii", 0, 0, 0))
-                    out.append(msg(f[kind], P.WL_SURFACE_COMMIT))
-                    f["sizes"][kind] = "hidden"
+            for part in INPUT_PARTS:
+                if f["sizes"].get(part) != HIDDEN:
+                    out.extend(self._hide_part(f, part))
             return out
-        dw, dh = self.fill_area() or (dw, dh)     # maximized/tiled: frame hugs the window, content centred
+        # maximized or tiled, the frame hugs the window and the picture is centred inside
+        dw, dh = self.fill_area() or self.content_size()
+        toolbar, title, border = fr.TOOLBAR_W, self.title_h, fr.BORDER
         if not self.cfg.nested:
-            out.append(msg(f["title_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox, oy - t))
+            out.append(msg(f["title_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox, oy - title))
         out.append(msg(f["toolbar_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox + dw, oy))
-        out.append(msg(f["border_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox - m, oy - t - m))
-        if not self.cfg.nested and f["sizes"].get("title") != (dw + b, t):
-            f["sizes"]["title"] = (dw + b, t)
+        out.append(msg(f["border_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox - border, oy - title - border))
+        if not self.cfg.nested and self._resized(f, "title", (dw + toolbar, title)):
             self._draw("title")
-        if f["sizes"].get("toolbar") != (b, dh):
-            f["sizes"]["toolbar"] = (b, dh)
+        if self._resized(f, "toolbar", (toolbar, dh)):
             self._draw("toolbar")
-        if f["sizes"].get("border") != (dw + b + 2 * m, dh + t + 2 * m):
-            f["sizes"]["border"] = (dw + b + 2 * m, dh + t + 2 * m)
+        if self._resized(f, "border", (dw + toolbar + 2 * border, dh + title + 2 * border)):
             out.extend(self._clear_messages("border", *f["sizes"]["border"]))
-        g = fr.GRIP
-        for kind, pos, size in (("grip_left", (ox, oy), (g, dh)), ("grip_bottom", (ox, oy + dh - g), (dw, g))):
-            if w.fill_size:                  # maximized/tiled: nothing to grip
-                size = "hidden"
-            else:
-                out.append(msg(f[kind + "_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", *pos))
-            if f["sizes"].get(kind) != size:
-                f["sizes"][kind] = size
-                out.extend(self._clear_messages(kind, *size) if size != "hidden" else
-                           [msg(f[kind], P.WL_SURFACE_ATTACH, "oii", 0, 0, 0), msg(f[kind], P.WL_SURFACE_COMMIT)])
+        out.extend(self._grip_messages(f, ox, oy, dw, dh))
         return out
 
-    def _out_scale(self):
+    @staticmethod
+    def _resized(f: dict, part: str, size) -> bool:
+        """Record a part's new size; True if it changed."""
+        if f["sizes"].get(part) == size:
+            return False
+        f["sizes"][part] = size
+        return True
+
+    def _grip_messages(self, f: dict, ox: int, oy: int, dw: int, dh: int) -> list:
+        """The resize grips inside the picture's edges; none while the compositor sizes the window."""
+        out = []
+        g = fr.GRIP
+        for part, pos, size in (("grip_left", (ox, oy), (g, dh)), ("grip_bottom", (ox, oy + dh - g), (dw, g))):
+            if self.window.fill_size:
+                size = HIDDEN
+            else:
+                out.append(msg(f[part + "_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", *pos))
+            if self._resized(f, part, size):
+                out.extend(self._hide_part(f, part) if size == HIDDEN else self._clear_messages(part, *size))
+        return out
+
+    def _backdrop_update(self, f: dict) -> list:
+        """Android 11's black backdrop, sized to the fill area, when its size changed."""
+        w = self.window
+        size = self.fill_area() if w.own_vp and not w.fullscreen else None
+        if f["sizes"].get("backdrop") == size:
+            return []
+        f["sizes"]["backdrop"] = size
+        return self._backdrop_messages(size)
+
+    @staticmethod
+    def _hide_part(f: dict, part: str) -> list:
+        f["sizes"][part] = HIDDEN
+        return [msg(f[part], P.WL_SURFACE_ATTACH, "oii", 0, 0, 0), msg(f[part], P.WL_SURFACE_COMMIT)]
+
+    # -- pixels -------------------------------------------------------------------------------
+
+    def _out_scale(self) -> int:
         out = self.outputs.get(self.surface_output) or {}
         return max(1, out.get("scale", 1))
 
-    def _draw(self, kind):
-        """Render a frame part into a fresh shm buffer; returns messages (fd queued separately)."""
-        w = self.window
-        f = w.frame
-        size = f["sizes"].get(kind)
-        if not size or size == "hidden":
+    def _draw(self, part: str) -> list:
+        """Render the title bar or the toolbar at its current size, hover and press."""
+        f = self.window.frame
+        size = f["sizes"].get(part)
+        if not size or size == HIDDEN:
             return []
         scale = self._out_scale()
-        hover = self.hover.get(kind)
-        pressed = self.pressed[1] if self.pressed and self.pressed[0] == kind else None
-        if kind == "title":
-            data, pw, ph, stride = fr.render_title(size[0], scale, fr.title_text(self.cfg.name, self.cfg.id),
-                                                   self.cfg.theme, hover, pressed)
+        hover = self.hover.get(part)
+        pressed = self.pressed[1] if self.pressed and self.pressed[0] == part else None
+        if part == "title":
+            pixels = fr.render_title(size[0], scale, fr.title_text(self.cfg.name, self.cfg.id),
+                                     self.cfg.theme, hover, pressed)
         else:
             self.tb_scroll = min(self.tb_scroll, fr.toolbar_scroll_max(size[1]))
-            data, pw, ph, stride = fr.render_toolbar(size[1], scale, self.cfg.theme, hover, pressed,
-                                                     fullscreen=w.fullscreen, scroll=self.tb_scroll)
-        self._attach(f[kind], data, pw, ph, stride, scale)
+            pixels = fr.render_toolbar(size[1], scale, self.cfg.theme, hover, pressed,
+                                       fullscreen=self.window.fullscreen, scroll=self.tb_scroll)
+        self._attach(f[part], *pixels, scale)
         return []
 
-    def _attach(self, sid, data, pw, ph, stride, scale):
-        """Show pixels on one of our surfaces, through a fresh shm buffer."""
-        shm = self.my_globals.get("wl_shm")
+    def _redraw(self, part: str) -> None:
+        if not self.window or not self.window.frame or self.window.frame["sizes"].get(part) in (None, HIDDEN):
+            return
+        for m in self._draw(part):
+            self.to_server(m)
+
+    def _attach(self, sid: int, data: bytes, pw: int, ph: int, stride: int, scale: int) -> None:
+        """Show pixels on one of our surfaces through a new shared-memory buffer."""
         fd = os.memfd_create("palemu-frame", os.MFD_CLOEXEC)
         os.write(fd, data)
-        pool = self.new_id("pool")
-        buf = self.new_id("buffer_shm")
-        # Everything goes through the injection queue, in order, so the pool's fd
-        # always reaches the compositor no later than create_pool itself
-        self.to_server(msg(shm, P.WL_SHM_CREATE_POOL, "ni", pool, len(data)), fds=[fd])
+        pool, buf = self.new_id("pool"), self.new_id("buffer_shm")
+        # all of it through the injection queue, in order, so the pool's fd reaches the compositor
+        # no later than create_pool itself
+        self.to_server(msg(self.my_globals.get("wl_shm"), P.WL_SHM_CREATE_POOL, "ni", pool, len(data)), fds=[fd])
         for m in (msg(pool, P.WL_SHM_POOL_CREATE_BUFFER, "niiiiu", buf, 0, pw, ph, stride, P.WL_SHM_FORMAT_ARGB8888),
                   msg(pool, P.WL_SHM_POOL_DESTROY),
                   msg(sid, P.WL_SURFACE_SET_BUFFER_SCALE, "i", scale),
@@ -194,12 +220,169 @@ class ChromeMixin:
                   msg(sid, P.WL_SURFACE_COMMIT)):
             self.to_server(m)
 
-    # -- toolbar tooltips ---------------------------------------------------------------
-    TIP_DELAY = 0.5
+    def _pixel_buffer(self, rgba) -> tuple:
+        """(messages, buffer id) for a one-pixel buffer of one colour, or ([], None) without the
+        single-pixel protocol."""
+        maker = self.my_globals.get("wp_single_pixel_buffer_manager_v1")
+        if not maker:
+            return [], None
+        buf = self.new_id("buffer_pixel")
+        return [msg(maker, P.WP_SINGLE_PIXEL_CREATE_U32_RGBA, "nuuuu", buf, *rgba)], buf
 
-    def _tip(self, action):
-        """Hovered toolbar button changed: tooltip after a short delay, or at once when one is
-        already up (moving along the toolbar), like GTK."""
+    def _clear_messages(self, part: str, bw: int, bh: int) -> list:
+        """An invisible bw x bh surface of ours that still takes input (the border, the grips)."""
+        f = self.window.frame
+        out, buf = self._pixel_buffer((0, 0, 0, 0))
+        if buf:
+            out.append(msg(f[part], P.WL_SURFACE_ATTACH, "oii", buf, 0, 0))
+        out += [msg(f[part + "_vp"], P.WP_VIEWPORT_SET_DESTINATION, "ii", bw, bh),
+                msg(f[part], P.WL_SURFACE_DAMAGE, "iiii", 0, 0, FULL_DAMAGE, FULL_DAMAGE),
+                msg(f[part], P.WL_SURFACE_COMMIT)]
+        return out
+
+    def _backdrop_messages(self, size) -> list:
+        f = self.window.frame
+        out, buf = self._pixel_buffer((0, 0, 0, 0xffffffff)) if size else ([], None)
+        if not buf:
+            return [msg(f["backdrop"], P.WL_SURFACE_ATTACH, "oii", 0, 0, 0), msg(f["backdrop"], P.WL_SURFACE_COMMIT)]
+        return out + [msg(f["backdrop"], P.WL_SURFACE_ATTACH, "oii", buf, 0, 0),
+                      msg(f["backdrop_vp"], P.WP_VIEWPORT_SET_DESTINATION, "ii", *size),
+                      msg(f["backdrop"], P.WL_SURFACE_DAMAGE, "iiii", 0, 0, FULL_DAMAGE, FULL_DAMAGE),
+                      msg(f["backdrop"], P.WL_SURFACE_COMMIT)]
+
+    def _own_object_event(self, obj: int, op: int, payload: bytes) -> None:
+        """An event for an object of ours: a frame buffer the compositor is done with."""
+        kind = self.mine.get(obj)
+        if kind in ("buffer_shm", "buffer_pixel") and op == 0:     # wl_buffer.release
+            # destroyed once: Hyprland can release a buffer twice, and a second destroy (before the
+            # compositor's delete_id) names a dead object, which ends the connection
+            self.mine[obj] = kind + " (destroyed)"
+            self.to_server(msg(obj, P.WL_BUFFER_DESTROY))
+
+    # -- the pointer on the frame -------------------------------------------------------------
+
+    def _set_cursor(self, shape: str, serial: Optional[int] = None) -> None:
+        """One of the desktop's own cursors (wp_cursor_shape_v1), when the compositor has them."""
+        manager = self.my_globals.get("wp_cursor_shape_manager_v1")
+        if not manager or not self.pointer:
+            return
+        if self.cursor_dev is None:
+            self.cursor_dev = self.new_id("cursor_shape_device")
+            self.to_server(msg(manager, P.WP_CURSOR_SHAPE_MANAGER_GET_POINTER, "no", self.cursor_dev, self.pointer))
+        self.to_server(msg(self.cursor_dev, P.WP_CURSOR_SHAPE_DEVICE_SET_SHAPE, "uu",
+                           self.enter_serial if serial is None else serial, P.CURSOR_SHAPE.get(shape, 1)))
+
+    def _hit(self, part: str, x: float, y: float) -> Optional[str]:
+        """What is under (x, y) on a part of the frame: a button, "move", or a resize edge."""
+        f = self.window.frame if self.window else None
+        size = f and f["sizes"].get(part)
+        if not size or size == HIDDEN:
+            return None
+        floating = not (self.window.fill_size or self.window.fullscreen)
+        if part == "title":
+            return (floating and fr.grip_edge(x, y, *size, ("top", "left", "right"))) or fr.hit_title(x, y, size[0])
+        if part == "toolbar":
+            return ((floating and fr.grip_edge(x, y, *size, ("right", "bottom")))
+                    or fr.hit_toolbar(x, y, size[1], self.tb_scroll))
+        if part in GRIP_KINDS:
+            return fr.grip_edge(x, y, *size, ("left", "bottom"))
+        return fr.border_edge(x, y, size[0], size[1])
+
+    def _part_of(self, sid: int) -> Optional[str]:
+        return getattr(self, "surface_kinds", {}).get(sid)
+
+    def _frame_hover(self, sid: int, x: float, y: float, entered: bool = False) -> None:
+        part = self._part_of(sid)
+        if not part:
+            return
+        action = self._hit(part, x, y)
+        cursor = P.EDGE_CURSOR.get(action, "default")
+        if entered or cursor != self.cursor_shown:
+            self.cursor_shown = cursor
+            self._set_cursor(cursor)
+        if part not in DRAWN:
+            self.hover[part] = action
+            return
+        if action == "move" or action in P.RESIZE_EDGE:
+            action = None                               # only buttons light up
+        if self.hover.get(part) != action:
+            self.hover[part] = action
+            self._redraw(part)
+            if part == "toolbar":
+                self._tip(action)
+
+    def _scroll_toolbar(self, sid: int, dy: float) -> None:
+        """The wheel scrolls a toolbar too tall for its window."""
+        f = self.window.frame if self.window else None
+        size = f and f["sizes"].get("toolbar")
+        if self._part_of(sid) != "toolbar" or not size or size == HIDDEN:
+            return
+        scroll = max(0, min(fr.toolbar_scroll_max(size[1]), self.tb_scroll + dy))
+        if scroll != self.tb_scroll:
+            self.tb_scroll = scroll
+            self._tip(None)
+            self.hover["toolbar"] = self._hit("toolbar", *self.ptr_pos)
+            self._redraw("toolbar")
+            self._tip(self.hover["toolbar"])
+
+    def _frame_leave(self, sid: int) -> None:
+        part = self._part_of(sid)
+        if part == "toolbar":
+            self._tip(None)
+        if part and self.hover.get(part):
+            self.hover[part] = None
+            if part in DRAWN:
+                self._redraw(part)
+        if self.pressed and self.pressed[0] == part:
+            self.pressed = None
+
+    def _frame_button(self, sid: int, x: float, y: float, pressed: bool, serial: int) -> None:
+        """A click on the frame: a resize or move grab, a double click on the title, or a button
+        (which acts on release, over the button it was pressed on)."""
+        part = self._part_of(sid)
+        if not part or not self.window:
+            return
+        action = self._hit(part, x, y)
+        if part not in DRAWN or action in P.RESIZE_EDGE:
+            if pressed and action:
+                self._start_resize(action, serial)
+            return
+        if part == "title" and action == "move":
+            if pressed:
+                self._title_pressed(serial)
+            return
+        if pressed:
+            self._tip(None)
+            self.pressed = (part, action)
+            self._redraw(part)
+            return
+        was, self.pressed = self.pressed, None
+        self._redraw(part)
+        if was == (part, action) and action:
+            self.do_action(action)
+
+    def _start_resize(self, edge: str, serial: int) -> None:
+        if not self.seat:
+            return
+        w = self.window
+        # the first configure may only round the side not dragged: our grip knows the axis
+        w.resize_axis = {"left": 0, "right": 0, "top": 1, "bottom": 1}.get(edge)
+        self.to_server(msg(w.toplevel, P.XDG_TOPLEVEL_RESIZE, "oou", self.seat, serial, P.RESIZE_EDGE[edge]))
+
+    def _title_pressed(self, serial: int) -> None:
+        """A double click maximizes; a press otherwise starts a move."""
+        now = time.monotonic()
+        if now - self.last_title_click < DOUBLE_CLICK_S:
+            self.toggle_maximize()
+        elif self.seat:
+            self.to_server(msg(self.window.toplevel, P.XDG_TOPLEVEL_MOVE, "ou", self.seat, serial))
+        self.last_title_click = now
+
+    # -- tooltips -----------------------------------------------------------------------------
+
+    def _tip(self, action: Optional[str]) -> None:
+        """The hovered toolbar button changed: its tooltip after TIP_DELAY, or at once when one is
+        already up (moving along the toolbar), as in GTK."""
         if action == self.tip_shown and self.tip_due is None:
             return
         showing = self.tip_shown
@@ -212,247 +395,27 @@ class ChromeMixin:
             else:
                 self.tip_due = (time.monotonic() + self.TIP_DELAY, action)
 
-    def tick(self):
-        """From the main loop: follow the monitor or show a tooltip, once their delay has passed.
-        True if messages were queued."""
-        now, queued = time.monotonic(), False
-        if self.follow_due and now >= self.follow_due[0]:
-            self.follow_due = None
-            queued = self._apply_monitor_mode()
-        if self.tip_due and now >= self.tip_due[0]:
-            action, self.tip_due = self.tip_due[1], None
-            queued = self._show_tip(action) or queued
-        if self.gesture_due and now >= self.gesture_due[0]:
-            self.gesture_due = None
-            queued = self._pinch_step(now) or queued
-        return queued
-
-    def _show_tip(self, action):
+    def _show_tip(self, action: str) -> bool:
+        """Show a button's tooltip left of the toolbar, level with it. True if shown."""
         f = self.window.frame if self.window else None
         size = f and f["sizes"].get("toolbar")
-        span = [(y0, y1) for a, y0, y1 in fr.toolbar_layout(size[1], self.tb_scroll)
-                if a == action] if size and size != "hidden" else []
-        if not span:
+        spans = [(y0, y1) for a, y0, y1 in fr.toolbar_layout(size[1], self.tb_scroll)
+                 if a == action] if size and size != HIDDEN else []
+        if not spans:
             return False
         text = fr.TOOLTIPS[action]
-        w, h = fr.tooltip_size(text)
+        tw, th = fr.tooltip_size(text)
         scale = self._out_scale()
-        y = int((sum(span[0]) - h) // 2)          # wheel scrolling leaves the toolbar at fractions of a pixel
-        self.to_server(msg(f["tip_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", -w - 6, y))
-        self.to_server(msg(f["toolbar"], P.WL_SURFACE_COMMIT))     # applies the position
+        y = int((sum(spans[0]) - th) // 2)       # whole pixels: wheel scrolling leaves fractions
+        self.to_server(msg(f["tip_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", -tw - TIP_GAP, y))
+        self.to_server(msg(f["toolbar"], P.WL_SURFACE_COMMIT))         # applies the position
         self._attach(f["tip"], *fr.render_tooltip(text, scale), scale)
         self.tip_shown = action
         return True
 
-    def _hide_tip(self):
+    def _hide_tip(self) -> None:
         f = self.window.frame if self.window else None
         if f:
             self.to_server(msg(f["tip"], P.WL_SURFACE_ATTACH, "oii", 0, 0, 0))
             self.to_server(msg(f["tip"], P.WL_SURFACE_COMMIT))
         self.tip_shown = None
-
-    def _clear_messages(self, kind, bw, bh):
-        """An invisible bw x bh surface of ours that takes input (the border, the grips)."""
-        f = self.window.frame
-        out = []
-        pixel = self.my_globals.get("wp_single_pixel_buffer_manager_v1")
-        if pixel:
-            buf = self.new_id("buffer_pixel")
-            out.append(msg(pixel, P.WP_SINGLE_PIXEL_CREATE_U32_RGBA, "nuuuu", buf, 0, 0, 0, 0))
-            out.append(msg(f[kind], P.WL_SURFACE_ATTACH, "oii", buf, 0, 0))
-        out.append(msg(f[kind + "_vp"], P.WP_VIEWPORT_SET_DESTINATION, "ii", bw, bh))
-        out.append(msg(f[kind], P.WL_SURFACE_DAMAGE, "iiii", 0, 0, FULL_DAMAGE, FULL_DAMAGE))
-        out.append(msg(f[kind], P.WL_SURFACE_COMMIT))
-        return out
-
-    def _backdrop_messages(self, size):
-        f = self.window.frame
-        pixel = self.my_globals.get("wp_single_pixel_buffer_manager_v1")
-        if not size or not pixel:
-            return [msg(f["backdrop"], P.WL_SURFACE_ATTACH, "oii", 0, 0, 0), msg(f["backdrop"], P.WL_SURFACE_COMMIT)]
-        buf = self.new_id("buffer_pixel")
-        return [msg(pixel, P.WP_SINGLE_PIXEL_CREATE_U32_RGBA, "nuuuu", buf, 0, 0, 0, 0xffffffff),
-                msg(f["backdrop"], P.WL_SURFACE_ATTACH, "oii", buf, 0, 0),
-                msg(f["backdrop_vp"], P.WP_VIEWPORT_SET_DESTINATION, "ii", *size),
-                msg(f["backdrop"], P.WL_SURFACE_DAMAGE, "iiii", 0, 0, FULL_DAMAGE, FULL_DAMAGE),
-                msg(f["backdrop"], P.WL_SURFACE_COMMIT)]
-
-    def _redraw(self, kind):
-        if not self.window or not self.window.frame or self.window.frame["sizes"].get(kind) in (None, "hidden"):
-            return
-        for m in self._draw(kind):
-            self.to_server(m)
-
-    def _set_cursor(self, shape, serial=None):
-        mgr = self.my_globals.get("wp_cursor_shape_manager_v1")
-        if not mgr or not self.pointer:
-            return
-        if self.cursor_dev is None:
-            self.cursor_dev = self.new_id("cursor_shape_device")
-            self.to_server(msg(mgr, P.WP_CURSOR_SHAPE_MANAGER_GET_POINTER, "no", self.cursor_dev, self.pointer))
-        self.to_server(msg(self.cursor_dev, P.WP_CURSOR_SHAPE_DEVICE_SET_SHAPE, "uu",
-                           self.enter_serial if serial is None else serial, P.CURSOR_SHAPE.get(shape, 1)))
-
-    def _hit(self, kind, x, y):
-        f = self.window.frame if self.window else None
-        if not f:
-            return None
-        size = f["sizes"].get(kind)
-        if not size or size == "hidden":
-            return None
-        floating = not (self.window.fill_size or self.window.fullscreen)
-        if kind == "title":
-            return (floating and fr.grip_edge(x, y, *size, ("top", "left", "right"))) or fr.hit_title(x, y, size[0])
-        if kind == "toolbar":
-            return (floating and fr.grip_edge(x, y, *size, ("right", "bottom"))) or \
-                fr.hit_toolbar(x, y, size[1], self.tb_scroll)
-        if kind in GRIP_KINDS:
-            return fr.grip_edge(x, y, *size, ("left", "bottom"))
-        return fr.border_edge(x, y, size[0], size[1])
-
-    def _frame_hover(self, sid, x, y, entered=False):
-        kind = getattr(self, "surface_kinds", {}).get(sid)
-        if not kind:
-            return
-        action = self._hit(kind, x, y)
-        cursor = P.EDGE_CURSOR.get(action, "default")
-        if entered or cursor != self.cursor_shown:
-            self.cursor_shown = cursor
-            self._set_cursor(cursor)
-        if kind not in ("title", "toolbar"):
-            self.hover[kind] = action
-            return
-        if action == "move" or action in P.RESIZE_EDGE:
-            action = None
-        if self.hover.get(kind) != action:
-            self.hover[kind] = action
-            self._redraw(kind)
-            if kind == "toolbar":
-                self._tip(action)
-
-    def _scroll_toolbar(self, sid, dy):
-        f = self.window.frame if self.window else None
-        size = f and f["sizes"].get("toolbar")
-        if getattr(self, "surface_kinds", {}).get(sid) != "toolbar" or not size or size == "hidden":
-            return
-        scroll = max(0, min(fr.toolbar_scroll_max(size[1]), self.tb_scroll + dy))
-        if scroll != self.tb_scroll:
-            self.tb_scroll = scroll
-            self._tip(None)
-            self.hover["toolbar"] = self._hit("toolbar", *self.ptr_pos)
-            self._redraw("toolbar")
-            self._tip(self.hover["toolbar"])
-
-    def _frame_leave(self, sid):
-        kind = getattr(self, "surface_kinds", {}).get(sid)
-        if kind == "toolbar":
-            self._tip(None)
-        if kind and self.hover.get(kind):
-            self.hover[kind] = None
-            if kind in ("title", "toolbar"):
-                self._redraw(kind)
-        if self.pressed and self.pressed[0] == kind:
-            self.pressed = None
-
-    def _frame_button(self, sid, x, y, pressed, serial):
-        kind = getattr(self, "surface_kinds", {}).get(sid)
-        if not kind or not self.window:
-            return
-        action = self._hit(kind, x, y)
-        w = self.window
-        if kind not in ("title", "toolbar") or action in P.RESIZE_EDGE:
-            if pressed and action and self.seat:
-                # The first configure may only round the undragged side. Our grip knows the axis.
-                w.resize_axis = {"left": 0, "right": 0, "top": 1, "bottom": 1}.get(action)
-                self.to_server(msg(w.toplevel, P.XDG_TOPLEVEL_RESIZE, "oou", self.seat, serial,
-                                   P.RESIZE_EDGE[action]))
-            return
-        if kind == "title" and action == "move":
-            if pressed:
-                now = time.monotonic()
-                if now - self.last_title_click < 0.4:
-                    self.toggle_maximize()
-                elif self.seat:
-                    self.to_server(msg(w.toplevel, P.XDG_TOPLEVEL_MOVE, "ou", self.seat, serial))
-                self.last_title_click = now
-            return
-        if pressed:
-            self._tip(None)
-            self.pressed = (kind, action)
-            self._redraw(kind)
-            return
-        was = self.pressed
-        self.pressed = None
-        self._redraw(kind)
-        if was == (kind, action) and action:
-            self.do_action(action)
-
-    def toggle_maximize(self):
-        w = self.window
-        if not w:
-            return
-        op = P.XDG_TOPLEVEL_UNSET_MAXIMIZED if w.maximized else P.XDG_TOPLEVEL_SET_MAXIMIZED
-        self.to_server(msg(w.toplevel, op))
-
-    def toggle_fullscreen(self, leave_only=False):
-        w = self.window
-        if not w:
-            return
-        if self.cfg.nested:
-            if not leave_only or self.cfg.x11_fullscreen:
-                self.emit("fullscreen")         # the session's X11 window
-            return
-        if w.fullscreen:
-            self.to_server(msg(w.toplevel, P.XDG_TOPLEVEL_UNSET_FULLSCREEN))
-        elif not leave_only:
-            self.to_server(msg(w.toplevel, P.XDG_TOPLEVEL_SET_FULLSCREEN, "o", 0))
-
-    def _toggle_fit(self):
-        out = self.output_size()
-        if not out or not self.res:
-            return
-        fit = min(1.0, self.fit_zoom(out[0] - 2 * fr.BORDER, out[1] - PANEL_ALLOWANCE))
-        self.set_zoom(1.0 if abs((self.zoom or 1) - fit) < 0.02 else fit)
-
-    # -- actions ----------------------------------------------------------------------------
-    KEYS = {"back": [158], "home": [172], "volume_up": [115], "volume_down": [114]}
-
-    def do_action(self, action):
-        w = self.window
-        if action in self.KEYS:
-            self.send_keys(self.KEYS[action])
-        elif action == "recents":
-            # KEYCODE_APP_SWITCH (580) is dropped by the hwcomposer: the session
-            # asks the daemon to write it into Android's keyboard input instead
-            self.emit("action key 580")
-        elif action in ("screenshot", "install", "settings", "restart"):
-            self.emit("action " + action)
-        elif action == "fullscreen":
-            self.toggle_fullscreen()
-        elif action == "rotate":
-            # the session swaps the device's width and height and restarts Android (Session.rotate)
-            self.emit("action rotate")
-        elif action in ("zoom_in", "zoom_out"):
-            self.pinch_by(1.3 if action == "zoom_in" else 1 / 1.3)
-        elif action == "minimize" and w:
-            self.to_server(msg(w.toplevel, P.XDG_TOPLEVEL_SET_MINIMIZED))
-        elif action == "close":
-            self._close_requested()
-
-    def _close_requested(self):
-        self.emit("close")
-        if self.cfg.close_action != "stop" and self.window:
-            self.to_server(msg(self.window.toplevel, P.XDG_TOPLEVEL_SET_MINIMIZED))
-
-    def send_keys(self, codes, release_order=None):
-        """Synthesise key presses on the HWC's wl_keyboard."""
-        if not self.keyboard:
-            return
-        t = int(time.monotonic() * 1000) & 0xffffffff
-        for code in codes:
-            self.to_client(msg(self.keyboard, P.WL_KEYBOARD_EV_KEY, "uuuu", self.last_serial, t, code, 1))
-        for code in (release_order or list(reversed(codes))):
-            self.to_client(msg(self.keyboard, P.WL_KEYBOARD_EV_KEY, "uuuu", self.last_serial, t + 30, code, 0))
-
-
-# -- I/O ----------------------------------------------------------------------------------

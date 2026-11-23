@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One proxied HWC connection: its state, and the mixins that handle each job."""
 import os
+import time
+
 from .. import wlproto as P
 from ..wlproto import HEADER
 from ..wlproto import msg
@@ -12,9 +14,11 @@ from .events import EventsMixin
 from .input import InputMixin
 from .clipboard import ClipboardMixin
 from .chrome import ChromeMixin
+from .actions import ActionsMixin
 
 
-class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, InputMixin, ClipboardMixin, ChromeMixin):
+class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, InputMixin, ClipboardMixin,
+              ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
@@ -123,6 +127,21 @@ class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, InputMixi
             return True
         s = self.surfaces.get(sid)
         return bool(s and s.parent == w.surface)
+
+    def tick(self) -> bool:
+        """From the main loop, once a delay may have passed: the monitor's new mode, a tooltip, the
+        pinch's next step. True if messages were queued."""
+        now, queued = time.monotonic(), False
+        if self.follow_due and now >= self.follow_due[0]:
+            self.follow_due = None
+            queued = self._apply_monitor_mode()
+        if self.tip_due and now >= self.tip_due[0]:
+            action, self.tip_due = self.tip_due[1], None
+            queued = self._show_tip(action) or queued
+        if self.gesture_due and now >= self.gesture_due[0]:
+            self.gesture_due = None
+            queued = self._pinch_step(now) or queued
+        return queued
 
     def request_apply(self):
         """Bring geometry/frame up to date, as soon as the HWC's stream allows."""

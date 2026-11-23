@@ -35,7 +35,7 @@ class EventsMixin:
 
     def _on_event(self, obj, op, payload):
         if obj in self.mine:
-            self._my_event(obj, op, payload)
+            self._own_object_event(obj, op, payload)
             return []
         if obj == self.initial_sync and op == P.WL_CALLBACK_EV_DONE:
             pending, self.pending_outputs = self.pending_outputs, None
