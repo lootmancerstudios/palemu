@@ -20,7 +20,7 @@ SIZE_SLACK = 1              # px a configure may differ from our geometry by and
 class WindowStateMixin:
     """Configures and closes for the HWC's toplevels."""
 
-    def _toplevel_event(self, tid: int, op: int, r) -> Optional[list]:
+    def _toplevel_event(self, tid: int, op: int, r, _payload: bytes) -> Optional[list]:
         w = self.window
         if not w or tid != w.toplevel:
             if op == P.XDG_TOPLEVEL_EV_CONFIGURE and tid in self.toplevels:

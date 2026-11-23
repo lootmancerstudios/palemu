@@ -28,7 +28,7 @@ class InputMixin:
 
     # -- keyboard -----------------------------------------------------------------------------
 
-    def _keyboard_event(self, kid: int, op: int, r) -> Optional[list]:
+    def _keyboard_event(self, kid: int, op: int, r, _payload: bytes) -> Optional[list]:
         if op == P.WL_KEYBOARD_EV_ENTER:
             return self._keyboard_enter(kid, op, r)
         if op == KEYBOARD_LEAVE:
@@ -104,7 +104,7 @@ class InputMixin:
     # A pointer event group ends with a frame event. A group whose every event was ours is dropped
     # whole, frame included: the HWC would otherwise get a frame for nothing.
 
-    def _pointer_event(self, pid: int, op: int, r, payload: bytes) -> Optional[list]:
+    def _pointer_event(self, pid: int, op: int, r, _payload: bytes) -> Optional[list]:
         if op == P.WL_POINTER_EV_ENTER:
             return self._pointer_enter(pid, op, r)
         if op == P.WL_POINTER_EV_LEAVE:
@@ -190,7 +190,7 @@ class InputMixin:
     # As with the pointer, a touch frame whose events were all ours is dropped, unless other
     # touches are still down on Android.
 
-    def _touch_event(self, tid: int, op: int, r, payload: bytes) -> Optional[list]:
+    def _touch_event(self, tid: int, op: int, r, _payload: bytes) -> Optional[list]:
         if op == P.WL_TOUCH_EV_DOWN:
             return self._touch_down(tid, op, r)
         if op == P.WL_TOUCH_EV_UP:

@@ -14,6 +14,7 @@ from .buffers import BuffersMixin
 from .events import EventsMixin
 from .input import InputMixin
 from .clipboard import ClipboardMixin
+from .dragdrop import DragDropMixin
 from .chrome import ChromeMixin
 from .actions import ActionsMixin
 from .pinch import PinchMixin
@@ -21,7 +22,7 @@ from .windowstate import WindowStateMixin
 
 
 class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsMixin, WindowStateMixin,
-              InputMixin, ClipboardMixin, PinchMixin, ChromeMixin, ActionsMixin):
+              InputMixin, ClipboardMixin, DragDropMixin, PinchMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
@@ -103,6 +104,7 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.dnd_version = 1      # of the HWC's wl_data_device_manager (actions and finish need 3)
         self.file_drag = None     # offer of the file drag over the window, kept from the HWC
         self.drag_action = 0      # what the compositor chose for it
+        self.drag_surface = None  # Android's surface under a drag the HWC gets
         self.watch = None         # (fd, done(bytes)) -> read fd to EOF from the main loop
 
     # -- helpers ------------------------------------------------------------------
@@ -207,8 +209,8 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         for attr in ("seat", "shm", "pointer", "keyboard", "touch", "cursor_surface", "own_source"):
             if getattr(self, attr) == oid:
                 setattr(self, attr, None)
-        if getattr(self, "_dnd_surface", None) == oid:
-            self._dnd_surface = None
+        if self.drag_surface == oid:
+            self.drag_surface = None
         if self.ptr_focus and self.ptr_focus[1] == oid:
             self.ptr_focus = None
         self.viewports.pop(oid, None)

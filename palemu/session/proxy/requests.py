@@ -2,8 +2,9 @@
 """Requests from the HWC on their way to the compositor.
 
 The proxy follows the objects the HWC creates, so it knows each id's interface, and rewrites the
-requests whose numbers are in Android's pixels (surfaces.py). Requests on objects of our own, the
-touch we fake and the linux-dmabuf we serve, are answered here and never go upstream.
+requests whose numbers are in Android's pixels (surfaces.py); clipboard requests are in
+clipboard.py. Requests on objects of our own, the touch we fake and the linux-dmabuf we serve,
+are answered here and never go upstream.
 
 Handlers return None to pass a request on unchanged, [] to drop it, or the messages to send instead.
 """
@@ -161,38 +162,6 @@ class RequestsMixin:
         # the hotspot is in the cursor's own pixels, which the window's zoom scales (cursor_size)
         z = self.zoom or 1.0
         return [msg(obj, op, "uoii", serial, self.cursor_surface, round(hx * z), round(hy * z))]
-
-    # -- clipboard and drag and drop ----------------------------------------------------------
-
-    def _data_device_manager_request(self, obj: int, op: int, r) -> None:
-        if op == P.WL_DATA_DEVICE_MANAGER_GET_DATA_DEVICE:
-            did = r.n()
-            self.objs[did] = "wl_data_device"
-            self.data_device = (obj, did)
-        elif op == P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE:
-            sid = r.n()
-            self.objs[sid] = "wl_data_source"
-            self.source_types[sid] = []
-        return None
-
-    def _data_source_request(self, obj: int, op: int, r) -> None:
-        if op == P.WL_DATA_SOURCE_OFFER and obj in self.source_types:
-            self.source_types[obj].append(r.s())
-        return None
-
-    def _data_device_request(self, obj: int, op: int, r) -> Optional[list]:
-        if op != P.WL_DATA_DEVICE_SET_SELECTION:
-            return None
-        if self.cfg.clipboard == "off":
-            return []                     # Android's copies stay in Android
-        self.own_source = r.o() or None
-        if self.cfg.nested and self.own_source:
-            self.fresh_copy = True
-            self._copy_to_x11(self.own_source)
-        return None
-
-    def _data_offer_request(self, obj: int, op: int, r) -> Optional[list]:
-        return self._offer_request(obj, op)
 
 
 # interface -> the method that handles its requests

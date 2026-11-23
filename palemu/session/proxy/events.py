@@ -58,7 +58,7 @@ class EventsMixin:
             return self._display_event(op, r)
         iface = self.objs.get(obj)
         handler = EVENT_HANDLERS.get(iface)
-        return handler(self, obj, op, r, payload) if handler else None
+        return getattr(self, handler)(obj, op, r, payload) if handler else None
 
     def _initial_sync_done(self, obj: int, op: int, payload: bytes) -> Optional[list]:
         """The HWC's first roundtrip is over: the output globals held back until now follow, after
@@ -146,33 +146,21 @@ class EventsMixin:
             return [msg(obj, op, "u", caps | P.WL_SEAT_CAPABILITY_TOUCH)]
         return None
 
-    def _data_offer_event(self, obj: int, op: int, r, payload: bytes) -> Optional[list]:
-        if op == P.WL_DATA_OFFER_EV_OFFER and obj in self.offers:
-            self.offers[obj].append(r.s())
-        elif op == P.WL_DATA_OFFER_EV_ACTION and obj == self.file_drag:
-            self.drag_action = r.u()
-            return []
-        return None
 
-    def _data_source_event(self, obj: int, op: int, r, payload: bytes) -> Optional[list]:
-        if op == P.WL_DATA_SOURCE_EV_CANCELLED and obj == self.own_source:
-            self.own_source = None
-        return None
-
-
+# interface -> the method that handles its events
 EVENT_HANDLERS = {
-    "wl_registry": EventsMixin._registry_event,
-    "wl_shm": EventsMixin._shm_event,
-    "wl_output": EventsMixin._output_event,
-    "wp_fractional_scale_v1": EventsMixin._fractional_scale_event,
-    "wl_surface": EventsMixin._surface_event,
-    "xdg_wm_base": EventsMixin._wm_base_event,
-    "xdg_toplevel": lambda self, obj, op, r, payload: self._toplevel_event(obj, op, r),
-    "wl_seat": EventsMixin._seat_event,
-    "wl_pointer": lambda self, obj, op, r, payload: self._pointer_event(obj, op, r, payload),
-    "wl_touch": lambda self, obj, op, r, payload: self._touch_event(obj, op, r, payload),
-    "wl_keyboard": lambda self, obj, op, r, payload: self._keyboard_event(obj, op, r),
-    "wl_data_device": lambda self, obj, op, r, payload: self._data_device_event(obj, op, r, payload),
-    "wl_data_offer": EventsMixin._data_offer_event,
-    "wl_data_source": EventsMixin._data_source_event,
+    "wl_registry": "_registry_event",
+    "wl_shm": "_shm_event",
+    "wl_output": "_output_event",
+    "wp_fractional_scale_v1": "_fractional_scale_event",
+    "wl_surface": "_surface_event",
+    "xdg_wm_base": "_wm_base_event",
+    "xdg_toplevel": "_toplevel_event",
+    "wl_seat": "_seat_event",
+    "wl_pointer": "_pointer_event",
+    "wl_touch": "_touch_event",
+    "wl_keyboard": "_keyboard_event",
+    "wl_data_device": "_data_device_event",
+    "wl_data_offer": "_data_offer_event",
+    "wl_data_source": "_data_source_event",
 }
