@@ -2,7 +2,9 @@
 """A device's default wallpaper, bound read-only into Android."""
 import contextlib
 import os
+from typing import Optional
 
+from ..instance import Instance
 from .util import write_atomic
 
 
@@ -14,15 +16,15 @@ WALLPAPER_MAX = 20 << 20
 IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")      # JPEG, PNG
 
 
-def share_dir(inst):
+def share_dir(inst: Instance) -> str:
     return os.path.join(inst.dir, "share")
 
 
-def wallpaper_path(inst):
+def wallpaper_path(inst: Instance) -> str:
     return os.path.join(share_dir(inst), "wallpaper")
 
 
-def set_wallpaper(inst, src_fd):
+def set_wallpaper(inst: Instance, src_fd: Optional[int]) -> None:
     """The instance's default wallpaper from an open image (a JPEG or PNG the user passed), or
     none with src_fd None. Kept root-owned in the instance's directory and bound read-only into
     Android at its next start (write_lxc_config, write_props)."""

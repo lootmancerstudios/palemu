@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""CPUs: cgroup controllers, pinning devices to cores, and the ARM /proc/cpuinfo Android sees."""
+"""CPUs: the cgroup controllers limits need, pinning devices to cores, and the ARM cpuinfo.
+
+Emulator checks read /proc/cpuinfo for intel, amd or hypervisor, so each device sees an ARM64
+phone's instead (lxcconf.py binds it, fixes.py puts it over Houdini's templates).
+"""
 import os
 import threading
 
 from .. import lxcconfig
+from ..instance import Instance
 from .util import log, read_text, write_atomic
 
 
@@ -12,7 +17,7 @@ from .util import log, read_text, write_atomic
 pin_lock = threading.Lock()
 
 
-def enable_controllers():
+def enable_controllers() -> None:
     """An instance's cpu.max and memory.high need these controllers for the root cgroup's
     children: systemd enables them, OpenRC doesn't, and lxc-start fails without them. Enabling
     one changes no other cgroup's limits."""
@@ -25,7 +30,7 @@ def enable_controllers():
             log.warning("cannot enable the cgroup %s controller: %s", c, e)
 
 
-def host_cpus():
+def host_cpus() -> list:
     """CPUs the containers' cgroups (children of the root one) can be pinned to, without the
     isolated ones (isolcpus=: no load balancing there); [] when the cpuset controller can't be
     enabled for them, so no pin is written that would fail the start."""
@@ -46,7 +51,7 @@ def host_cpus():
     return [c for c in cpus if c not in isolated]
 
 
-def host_cores(cpus):
+def host_cores(cpus: list) -> dict:
     """CPU -> the CPUs of its physical core (SMT threads)."""
     cores = {}
     for c in cpus:
@@ -58,7 +63,7 @@ def host_cores(cpus):
     return cores
 
 
-def pinned_cpus(inst):
+def pinned_cpus(inst: Instance) -> list:
     """CPUs an instance was pinned to at its last start ([] = not pinned)."""
     try:
         with open(os.path.join(inst.lxc_dir, "config")) as f:
@@ -90,7 +95,7 @@ CPUINFO_CORE = (
 CPUINFO_FOOTER = "Hardware\t: Qualcomm Technologies, Inc SM8550\n"
 
 
-def cpu_count(inst, cpuset=""):
+def cpu_count(inst: Instance, cpuset: str = "") -> int:
     if cpuset:
         return max(1, len(lxcconfig.parse_cpus(cpuset)))
     try:
@@ -99,12 +104,12 @@ def cpu_count(inst, cpuset=""):
         return 4
 
 
-def cpuinfo_text(count, features=CPUINFO_FEATURES):
+def cpuinfo_text(count: int, features: str = CPUINFO_FEATURES) -> str:
     return "".join(CPUINFO_CORE.format(n=n, features=features)
                    for n in range(max(1, count))) + CPUINFO_FOOTER
 
 
-def write_cpuinfo(inst, count):
+def write_cpuinfo(inst: Instance, count: int) -> str:
     """Fake ARM64 /proc/cpuinfo: emulator checks scan the host's for intel, amd or hypervisor."""
     path = os.path.join(inst.dir, "cpuinfo")
     write_atomic(path, cpuinfo_text(count))

@@ -1,16 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A device's directory, the image set it runs, and its root filesystem: the image, the shared layers and its own."""
+"""A device's directory, the image set it runs, and its root filesystem.
+
+The root is the image's system and vendor, each an overlay: the device's own layer on top, then
+the shared ones (GPU, ARM translation, Google Play, the 64-bit WebView, stock's overlay), then the
+image. Android writes to the device's own upper layer only, and only with system_writable.
+"""
 import os
 import pwd
 import shutil
+from typing import Optional
 
 from .. import catalog, paths, stock
+from ..instance import Instance
 from . import armtrans, images, magisk, webview
-from .fixes import fix_angle, fix_cpuinfo, fix_heap, fix_hwc, fix_init, fix_ndk_translation, fix_property_contexts, write_zygote_restart_rc
+from .fixes import (fix_angle, fix_cpuinfo, fix_heap, fix_hwc, fix_init, fix_ndk_translation, fix_property_contexts,
+                    write_zygote_restart_rc)
 from .util import beneath, bind, chown_tree_top, guard_mount, is_mount, log, mount_image, mount_overlay, umount_tree
 
 
-def ensure_dirs(inst):
+def ensure_dirs(inst: Instance) -> None:
     # Only root and the owner's group may enter the instance directory: inside data/,
     # files belong to raw Android uids that can match other host users' uids.
     pw = pwd.getpwuid(inst.owner_uid)
@@ -32,37 +40,37 @@ def ensure_dirs(inst):
         chown_tree_top(inst.data_dir, inst.owner_uid, pw.pw_gid, 0o771)
 
 
-def guard_data(inst):
+def guard_data(inst: Instance) -> None:
     """nosuid,nodev on the host's view of the instance's data (see util.guard_mount). #0's is
     stock Waydroid's, mounted by mount_stock_data."""
     if inst.index != 0 and os.path.isdir(inst.data_dir):
         guard_mount(inst.data_dir)
 
 
-def wipe_overlay_rw(inst):
+def wipe_overlay_rw(inst: Instance) -> None:
     for d in ("overlay_rw", "overlay_work"):
         shutil.rmtree(os.path.join(inst.dir, d), ignore_errors=True)
 
 
-def stock_android():
+def stock_android() -> Optional[str]:
     """The catalog version stock Waydroid's images are, or None (one Palemu doesn't
     offer, or not synced yet)."""
     sdk = images.read_cfg(images.current_id()).get("sdk", "")
     return catalog.key_for_sdk(int(sdk)) if sdk.isdigit() else None
 
 
-def android_of(inst):
+def android_of(inst: Instance) -> Optional[str]:
     """The catalog version an instance runs: #0 runs stock's images."""
     return stock_android() if inst.index == 0 else inst.get("android")
 
 
-def runs_stock_android(inst):
+def runs_stock_android(inst: Instance) -> bool:
     """Stock Waydroid's overlay, and what waydroid_script put there and in its properties (ARM
     translation), were made for stock's own Android version."""
     return android_of(inst) == stock_android()
 
 
-def select_image(inst, in_use):
+def select_image(inst: Instance, in_use) -> str:
     """Pick the image set the instance runs: #0 stock's, any other the newest of its Android
     version (downloaded first if there is none yet). in_use: see images.gc. Returns its directory."""
     key = inst.get("android")
@@ -88,7 +96,7 @@ def select_image(inst, in_use):
     return d
 
 
-def sync_root(inst):
+def sync_root(inst: Instance) -> None:
     """Root switch: Magisk in the instance's own lower layer (removed when off)."""
     if inst.getbool("root") and not android_of(inst):
         log.warning("%s: root needs an Android version Palemu knows; starting without it", inst.id)
@@ -98,7 +106,7 @@ def sync_root(inst):
         magisk.remove(inst)
 
 
-def mount_rootfs(inst, images_dir, gpu_layers=()):
+def mount_rootfs(inst: Instance, images_dir: str, gpu_layers=()) -> Optional[str]:
     """system.img + overlays, vendor.img + overlays, like stock mount_rootfs. Below the instance's
     own layer come the shared ones: GPU (NVIDIA's guest build), ARM translation, Google Play,
     the 64-bit WebView, and stock Waydroid's overlay when the image is stock's Android version
@@ -145,7 +153,7 @@ def mount_rootfs(inst, images_dir, gpu_layers=()):
     return arm
 
 
-def detect_protocols(inst):
+def detect_protocols(inst: Instance) -> None:
     sdk = stock.read_prop_file(inst.rootfs + "/system/build.prop", "ro.build.version.sdk")
     try:
         sdk = int(sdk)

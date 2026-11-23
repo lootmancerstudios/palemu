@@ -6,6 +6,7 @@ import subprocess
 import time
 
 from .. import paths
+from ..instance import Instance
 from .util import lxc_state
 
 
@@ -39,7 +40,7 @@ done
 """
 
 
-def watch_rotation(inst, fd):
+def watch_rotation(inst: Instance, fd: int) -> None:
     """Write Android's display rotation to fd (the session's pipe to its proxy) when it changes,
     for as long as the pipe has a reader: across Android reboots too. Runs in a thread."""
     os.set_blocking(fd, False)          # a reader that falls behind loses lines, never blocks us

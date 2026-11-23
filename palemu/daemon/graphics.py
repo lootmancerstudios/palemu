@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""How a device renders at a start: on a GPU, on NVIDIA's driver, or in software through a hidden vkms device."""
+"""How a device renders at a start.
+
+On a GPU (Android's DRM node is its render node), on NVIDIA's driver through a guest build, or in
+software. The last two draw into buffers of a hidden vkms device of ours, which no desktop shows.
+"""
 import glob
 import os
 import shutil
 import threading
 
 from .. import catalog, gpu
+from ..instance import Instance
 from . import nvidia
 from .rootfs import android_of
 from .util import read_text, run
@@ -15,7 +20,7 @@ VKMS_DEVICE = "/sys/kernel/config/vkms/palemu"
 _vkms_lock = threading.Lock()   # starts run in parallel
 
 
-def render_for(inst):
+def render_for(inst: Instance) -> tuple:
     """(gpu mode, Android's DRM node or None: stock Waydroid's pick) of this start; refuses what
     can't run. In software (vkms) and NVIDIA modes the node is our vkms device's; for a picked
     GPU, its render node."""
@@ -34,7 +39,7 @@ def render_for(inst):
     return mode, (vkms_card() if mode in ("vkms", "nvidia") else node)
 
 
-def vkms_card():
+def vkms_card() -> str:
     """Our vkms device's node, made on first use: Android renders on the CPU into its buffers,
     which minigbm can map for any use. Its one output is disconnected, so no desktop shows it,
     and our udev rule (loaded before it appears) tags it for GNOME to leave alone."""
@@ -79,6 +84,6 @@ def vkms_card():
 STOCK_GRAPHICS = ("gpu auto", "software")
 
 
-def graphics_key(inst, mode):
+def graphics_key(inst: Instance, mode: str) -> str:
     """Which renderer the apps' shader caches of this start come from."""
     return "gpu " + inst.get("gpu") if mode == "gpu" else mode

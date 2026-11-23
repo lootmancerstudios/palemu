@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Fixes to files in Android's images, made for one mount only: a patched copy is bound over the original."""
+"""Fixes to files in Android's images, for one mount only.
+
+Each fix finds a known build of a file by its hash (or an exact byte pattern), and binds a patched
+copy over it in the mounted root: the image itself is never changed, and an unknown build is left
+alone. Reads of guest files are bounded, as the files come from layers Android can write.
+"""
 import hashlib
 import os
 import stat
+from typing import BinaryIO, Optional
 
+from ..instance import Instance
 from .cpus import HOUDINI_FEATURES, cpu_count, cpuinfo_text
 from .util import bind_mount, log, open_beneath
 
@@ -18,6 +25,15 @@ WAYDROID_INIT_EXEC = b"    exec -- /vendor/bin/waydroid-init\n"
 ZYGOTE_RESTART_RC = """on property:sys.boot_completed=1 && property:init.svc.zygote=restarting
     setprop sys.powerctl reboot,zygote
 """
+# Bounded reads of guest files, each well above the known builds' sizes
+HWC_MAX = 1 << 20           # the HWCs are under 1 MB
+LIBRARY_MAX = 16 << 20      # ANGLE and libndk_translation are under 9 MB
+INIT_MAX = 16 << 20         # init is about 3 MB
+INIT_RC_MAX = 64 << 10
+CONTEXTS_MAX = 1 << 20
+HOSTS_MAX = 16 << 20
+NOP, CALL_SIZE = b"\x90", 5    # x86_64: a near call is 5 bytes
+HWC_NVIDIA_ROUNDTRIP_AT = 0x61131   # where the roundtrip goes in the pinned NVIDIA build
 # ponytail: only inspected x86_64 builds before upstream bb49e333f3ab; inspect new builds before adding pins.
 # SHA-256 -> call's file offset.
 HWC_NVIDIA_SHA = "2bac9ae23e4536a1e2a5ea36be25e07d3430e64cfe53668c3ffa5124ec715d24"
@@ -92,173 +108,30 @@ NDK_TRANSLATION_PATCHES = {
 }
 
 
-def fix_hwc(inst):
-    """Backport startup fixes to known HWC binaries, for this mount only."""
-    rel = "vendor/lib64/hw/hwcomposer.waydroid.so"
+def open_guest(inst: Instance, rel: str) -> Optional[BinaryIO]:
+    """A file of Android's root, opened beneath it so no link in a writable layer can lead out;
+    None if there is none. Anything but a regular file is refused."""
     try:
         fd = open_beneath(inst.rootfs, rel, os.O_RDONLY | os.O_NONBLOCK)
     except FileNotFoundError:
-        return
-    with os.fdopen(fd, "rb") as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise RuntimeError("hwcomposer is not a regular file")
-        data = src.read(1 << 20)   # all known binaries are smaller; bound reads of guest files
-        sha = hashlib.sha256(data).hexdigest()
-        offset = HWC_THREADPOOL_CALLS.get(sha)
-        if offset is None:
-            return
-        # NOP the call to configureRpcThreadpool(1, true) in hwc_binder_thread. The composer
-        # service already configured four threads; shrinking its pool races startup and aborts.
-        # https://github.com/WayDroid-ATV/android_hardware_waydroid/commit/bb49e333f3abb604f0eccba20168337117b754e8
-        data = data[:offset] + b"\x90" * 5 + data[offset + 5:]
-        if sha == HWC_NVIDIA_SHA:
-            data = data[:0x61131] + HWC_NVIDIA_ROUNDTRIP + data[0x61131 + len(HWC_NVIDIA_ROUNDTRIP):]
-        bind_patched(inst, src, data, "hwcomposer.waydroid.so", 0o644)
-        log.info("%s: applied display startup fixes", inst.id)
-
-
-def init_without_nnp(data):
-    """init with its prctl(PR_SET_NO_NEW_PRIVS, 1) turned into prctl(0, 1), an EINVAL init does
-    not check; None unless the call is there exactly once."""
-    i = data.find(INIT_NNP)
-    if i < 0 or data.find(INIT_NNP, i + 1) >= 0:
         return None
-    return data[:i + 1] + b"\0" + data[i + 2:]
+    src = os.fdopen(fd, "rb")
+    if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+        src.close()
+        raise RuntimeError("{} is not a regular file".format(os.path.basename(rel)))
+    return src
 
 
-def fix_init(inst):
-    """Waydroid's first-stage init on Android 16 and newer sets no_new_privs, which every app
-    inherits; Android never does, and pairip-protected apps crash on purpose when they see it.
-    Older images leave it to LXC (lxcconfig turns that off). For this mount only."""
-    try:
-        fd = open_beneath(inst.rootfs, "system/bin/init", os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return
-    with os.fdopen(fd, "rb") as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise RuntimeError("init is not a regular file")
-        data = init_without_nnp(src.read(16 << 20))   # known builds are ~3 MB; bound reads of guest files
-        if data is None:
-            return
-        bind_patched(inst, src, data, "init", 0o755)
-        log.info("%s: init no longer sets no_new_privs", inst.id)
-
-
-def write_zygote_restart_rc(inst):
-    """In the instance's own lower layer: unlike waydroid-init.rc's contents, it works on every image."""
-    d = os.path.join(inst.dir, "overlay/system/etc/init")
-    os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, "zygote_restart.rc"), "w") as f:
-        f.write(ZYGOTE_RESTART_RC)
-
-
-def fix_heap(inst):
-    """waydroid-init sizes the Dalvik heap from sysinfo(), the host's RAM, not the container's limit:
-    over 15 GB it picks 640m. ART's large object space reserves that much again in the low 4 GB,
-    at a random spot that can fill the 1-2 GB range where Berberis maps translated code, and ARM
-    games abort once that fills. Cap it at 512m, its pick for 3 to 15 GB, right after it runs.
-    For this mount only."""
-    # ponytail: 512m only makes that rarer (the space can still land in the range); the full fix is
-    # -XX:LargeObjectSpace=map in dalvik.vm.extra-opts if it still happens (=disabled crashes zygote).
-    try:
-        fd = open_beneath(inst.rootfs, "vendor/etc/init/waydroid-init.rc", os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return
-    with os.fdopen(fd, "rb") as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise RuntimeError("waydroid-init.rc is not a regular file")
-        data = src.read(64 << 10)
-        if data.count(WAYDROID_INIT_EXEC) != 1:
-            return
-        data = data.replace(WAYDROID_INIT_EXEC, WAYDROID_INIT_EXEC + b"    setprop dalvik.vm.heapsize 512m\n")
-        bind_patched(inst, src, data, "waydroid-init.rc", 0o644)
-
-
-def fix_angle(inst):
-    """Unreal Engine games on an NVIDIA renderer use the ESSL 1 name of the video texture
-    extension in ESSL 3 shaders; ANGLE rejects them and the game quits when a video starts.
-    Patch known ANGLE builds to accept it, for this mount only."""
-    try:
-        fd = open_beneath(inst.rootfs, "system/lib64/libGLESv2_angle.so", os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return
-    with os.fdopen(fd, "rb") as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise RuntimeError("libGLESv2_angle.so is not a regular file")
-        data = bytearray(src.read(16 << 20))   # known builds are under 9 MB; bound reads of guest files
-        edits = ANGLE_PATCHES.get(hashlib.sha256(data).hexdigest())
-        if edits is None:
-            return
-        for offset, new in edits:
-            new = bytes.fromhex(new)
-            data[offset:offset + len(new)] = new
-        bind_patched(inst, src, bytes(data), "libGLESv2_angle.so", 0o644)
-        log.info("%s: ANGLE accepts Unreal Engine's video shaders", inst.id)
-
-
-def fix_ndk_translation(inst):
-    """Backport Android 17's non-fatal guest sp restoration in Berberis ExecuteGuestCall to
-    known Android 11-16 libndk_translation.so builds, for this mount only."""
-    try:
-        fd = open_beneath(inst.rootfs, "system/lib64/libndk_translation.so", os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return
-    with os.fdopen(fd, "rb") as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise RuntimeError("libndk_translation.so is not a regular file")
-        data = bytearray(src.read(16 << 20))   # known builds are under 9 MB; bound reads of guest files
-        patch = NDK_TRANSLATION_PATCHES.get(hashlib.sha256(data).hexdigest())
-        if patch is None:
-            return
-        offset, new = patch
+def apply_edits(data: bytes, edits) -> bytes:
+    """data with each (file offset, hex bytes) of edits written over it."""
+    out = bytearray(data)
+    for offset, new in edits:
         new = bytes.fromhex(new)
-        data[offset:offset + len(new)] = new
-        bind_patched(inst, src, bytes(data), "libndk_translation.so", 0o644)
-        log.info("%s: applied libndk_translation ExecuteGuestCall fix", inst.id)
+        out[offset:offset + len(new)] = new
+    return bytes(out)
 
 
-ISA_PROP_CONTEXTS = (
-    b"\nro.dalvik.vm.isa. u:object_r:dalvik_prop:s0\n"
-    b"ro.dalvik.vm.isa.arm u:object_r:dalvik_prop:s0 exact string\n"
-    b"ro.dalvik.vm.isa.arm64 u:object_r:dalvik_prop:s0 exact string\n"
-)
-
-
-def fix_property_contexts(inst):
-    """Put ro.dalvik.vm.isa.* in their own property file (dalvik_prop, unused elsewhere),
-    so replacing that file after boot hides them from apps while system_server keeps its mapping."""
-    if getattr(inst, "get", lambda _: "")("arm_translation") == "none":
-        return
-    rel = "system/etc/selinux/plat_property_contexts"
-    try:
-        fd = open_beneath(inst.rootfs, rel, os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return
-    with os.fdopen(fd, "rb") as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise RuntimeError("plat_property_contexts is not a regular file")
-        data = src.read((1 << 20) + 1)
-        if len(data) > 1 << 20:
-            raise ValueError("plat_property_contexts is too large")
-        if b"ro.dalvik.vm.isa.arm " in data:
-            return
-        bind_patched(inst, src, data + ISA_PROP_CONTEXTS, "plat_property_contexts", 0o644)
-
-
-def fix_cpuinfo(inst):
-    """Bind the fake ARM64 cpuinfo over any static cpuinfo templates in /system/etc."""
-    for name, features in HOUDINI_FEATURES.items():
-        data = cpuinfo_text(cpu_count(inst), features).encode()
-        try:
-            fd = open_beneath(inst.rootfs, "system/etc/" + name, os.O_RDONLY | os.O_NONBLOCK)
-        except FileNotFoundError:
-            continue
-        with os.fdopen(fd, "rb") as src:
-            if stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-                bind_patched(inst, src, data, name, 0o644)
-
-
-def bind_patched(inst, src, data, name, mode):
+def bind_patched(inst: Instance, src: BinaryIO, data: bytes, name: str, mode: int) -> None:
     """Mount a copy of the guest file open as src, with data, over it."""
     copy = os.path.join(inst.dir, name)
     with open(copy + ".tmp", "wb") as patched:
@@ -271,14 +144,161 @@ def bind_patched(inst, src, data, name, mode):
         bind_mount("/proc/self/fd/{}".format(patched.fileno()), "/proc/self/fd/{}".format(src.fileno()))
 
 
-def write_hosts(inst, ip):
+# -- the display ------------------------------------------------------------------------------
+
+def fix_hwc(inst: Instance) -> None:
+    """Backport startup fixes to known HWC binaries."""
+    src = open_guest(inst, "vendor/lib64/hw/hwcomposer.waydroid.so")
+    if src is None:
+        return
+    with src:
+        data = src.read(HWC_MAX)
+        sha = hashlib.sha256(data).hexdigest()
+        offset = HWC_THREADPOOL_CALLS.get(sha)
+        if offset is None:
+            return
+        # NOP the call to configureRpcThreadpool(1, true) in hwc_binder_thread. The composer
+        # service already configured four threads; shrinking its pool races startup and aborts.
+        # https://github.com/WayDroid-ATV/android_hardware_waydroid/commit/bb49e333f3abb604f0eccba20168337117b754e8
+        data = data[:offset] + NOP * CALL_SIZE + data[offset + CALL_SIZE:]
+        if sha == HWC_NVIDIA_SHA:
+            at = HWC_NVIDIA_ROUNDTRIP_AT
+            data = data[:at] + HWC_NVIDIA_ROUNDTRIP + data[at + len(HWC_NVIDIA_ROUNDTRIP):]
+        bind_patched(inst, src, data, "hwcomposer.waydroid.so", 0o644)
+        log.info("%s: applied display startup fixes", inst.id)
+
+
+def fix_angle(inst: Instance) -> None:
+    """Unreal Engine games on an NVIDIA renderer use the ESSL 1 name of the video texture
+    extension in ESSL 3 shaders; ANGLE rejects them and the game quits when a video starts.
+    Patch known ANGLE builds to accept it."""
+    src = open_guest(inst, "system/lib64/libGLESv2_angle.so")
+    if src is None:
+        return
+    with src:
+        data = src.read(LIBRARY_MAX)
+        edits = ANGLE_PATCHES.get(hashlib.sha256(data).hexdigest())
+        if edits is None:
+            return
+        bind_patched(inst, src, apply_edits(data, edits), "libGLESv2_angle.so", 0o644)
+        log.info("%s: ANGLE accepts Unreal Engine's video shaders", inst.id)
+
+
+# -- init and the runtime ---------------------------------------------------------------------
+
+def init_without_nnp(data: bytes) -> Optional[bytes]:
+    """init with its prctl(PR_SET_NO_NEW_PRIVS, 1) turned into prctl(0, 1), an EINVAL init does
+    not check; None unless the call is there exactly once."""
+    i = data.find(INIT_NNP)
+    if i < 0 or data.find(INIT_NNP, i + 1) >= 0:
+        return None
+    return data[:i + 1] + b"\0" + data[i + 2:]
+
+
+def fix_init(inst: Instance) -> None:
+    """Waydroid's first-stage init on Android 16 and newer sets no_new_privs, which every app
+    inherits; Android never does, and pairip-protected apps crash on purpose when they see it.
+    Older images leave it to LXC (lxcconfig turns that off)."""
+    src = open_guest(inst, "system/bin/init")
+    if src is None:
+        return
+    with src:
+        data = init_without_nnp(src.read(INIT_MAX))
+        if data is None:
+            return
+        bind_patched(inst, src, data, "init", 0o755)
+        log.info("%s: init no longer sets no_new_privs", inst.id)
+
+
+def write_zygote_restart_rc(inst: Instance) -> None:
+    """In the instance's own lower layer: unlike waydroid-init.rc's contents, it works on every image."""
+    d = os.path.join(inst.dir, "overlay/system/etc/init")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "zygote_restart.rc"), "w") as f:
+        f.write(ZYGOTE_RESTART_RC)
+
+
+def fix_heap(inst: Instance) -> None:
+    """waydroid-init sizes the Dalvik heap from sysinfo(), the host's RAM, not the container's limit:
+    over 15 GB it picks 640m. ART's large object space reserves that much again in the low 4 GB,
+    at a random spot that can fill the 1-2 GB range where Berberis maps translated code, and ARM
+    games abort once that fills. Cap it at 512m, its pick for 3 to 15 GB, right after it runs."""
+    # ponytail: 512m only makes that rarer (the space can still land in the range); the full fix is
+    # -XX:LargeObjectSpace=map in dalvik.vm.extra-opts if it still happens (=disabled crashes zygote).
+    src = open_guest(inst, "vendor/etc/init/waydroid-init.rc")
+    if src is None:
+        return
+    with src:
+        data = src.read(INIT_RC_MAX)
+        if data.count(WAYDROID_INIT_EXEC) != 1:
+            return
+        data = data.replace(WAYDROID_INIT_EXEC, WAYDROID_INIT_EXEC + b"    setprop dalvik.vm.heapsize 512m\n")
+        bind_patched(inst, src, data, "waydroid-init.rc", 0o644)
+
+
+def fix_ndk_translation(inst: Instance) -> None:
+    """Backport Android 17's non-fatal guest sp restoration in Berberis ExecuteGuestCall to
+    known Android 11-16 libndk_translation.so builds."""
+    src = open_guest(inst, "system/lib64/libndk_translation.so")
+    if src is None:
+        return
+    with src:
+        data = src.read(LIBRARY_MAX)
+        patch = NDK_TRANSLATION_PATCHES.get(hashlib.sha256(data).hexdigest())
+        if patch is None:
+            return
+        bind_patched(inst, src, apply_edits(data, (patch,)), "libndk_translation.so", 0o644)
+        log.info("%s: applied libndk_translation ExecuteGuestCall fix", inst.id)
+
+
+# -- what apps can see of the emulator --------------------------------------------------------
+
+ISA_PROP_CONTEXTS = (
+    b"\nro.dalvik.vm.isa. u:object_r:dalvik_prop:s0\n"
+    b"ro.dalvik.vm.isa.arm u:object_r:dalvik_prop:s0 exact string\n"
+    b"ro.dalvik.vm.isa.arm64 u:object_r:dalvik_prop:s0 exact string\n"
+)
+
+
+def fix_property_contexts(inst: Instance) -> None:
+    """Put ro.dalvik.vm.isa.* in their own property file (dalvik_prop, unused elsewhere),
+    so replacing that file after boot hides them from apps while system_server keeps its mapping
+    (propareas.py)."""
+    if getattr(inst, "get", lambda _: "")("arm_translation") == "none":
+        return
+    src = open_guest(inst, "system/etc/selinux/plat_property_contexts")
+    if src is None:
+        return
+    with src:
+        data = src.read(CONTEXTS_MAX + 1)
+        if len(data) > CONTEXTS_MAX:
+            raise ValueError("plat_property_contexts is too large")
+        if b"ro.dalvik.vm.isa.arm " in data:
+            return
+        bind_patched(inst, src, data + ISA_PROP_CONTEXTS, "plat_property_contexts", 0o644)
+
+
+def fix_cpuinfo(inst: Instance) -> None:
+    """Bind the fake ARM64 cpuinfo over Houdini's cpuinfo templates in /system/etc (cpus.py)."""
+    for name, features in HOUDINI_FEATURES.items():
+        data = cpuinfo_text(cpu_count(inst), features).encode()
+        try:
+            fd = open_beneath(inst.rootfs, "system/etc/" + name, os.O_RDONLY | os.O_NONBLOCK)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd, "rb") as src:
+            if stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                bind_patched(inst, src, data, name, 0o644)
+
+
+def write_hosts(inst: Instance, ip: str) -> None:
     """Resolve the UTS hostname locally: Unity games can look it up on their main thread."""
     fd = open_beneath(inst.rootfs, "system/etc/hosts", os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as src:
         if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
             raise ValueError("hosts is not a regular file")
-        data = src.read((16 << 20) + 1)
-        if len(data) > 16 << 20:
+        data = src.read(HOSTS_MAX + 1)
+        if len(data) > HOSTS_MAX:
             raise ValueError("hosts file is too large")
         entry = "{} palemu-{}\n".format(ip, inst.id.replace("_", "-")).encode()
         bind_patched(inst, src, entry + data, "hosts", 0o644)

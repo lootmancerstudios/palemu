@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The LXC configuration a start writes for a device."""
+"""The LXC configuration a start writes for a device: stock's, with our nodes and limits."""
 import os
 import platform
 import shutil
+from typing import Optional
 
 from .. import catalog, lxcconfig, paths, stock
+from ..instance import Instance
 from .cpus import cpu_count, enable_controllers, host_cores, host_cpus, write_cpuinfo
 from .hostdev import device_rules, harden_nodes, load_apparmor_profile, loop_entries, mount_entry, private_nodes
 from .util import log, write_atomic
 from .wallpaper import SHARE_IN_ANDROID, share_dir, wallpaper_path
 
 
-def stock_args(inst, config=None):
+def stock_args(inst: Instance, config: Optional[str] = None):
     w = inst.cfg["waydroid"]
     return stock.make_args(
         inst.dir, config or inst.cfg_path,
@@ -39,7 +41,7 @@ CMDLINE = ("androidboot.verifiedbootstate=green androidboot.flash.locked=1 "
            "androidboot.vbmeta.device_state=locked androidboot.veritymode=enforcing\n")
 
 
-def write_lxc_config(inst, net, cpus_busy=(), render=("gpu", None)):
+def write_lxc_config(inst: Instance, net, cpus_busy=(), render: tuple = ("gpu", None)) -> None:
     """render: (gpu mode, Android's DRM node or None), see render_for."""
     a = stock_args(inst)
     cpuset = inst.get("cpuset")

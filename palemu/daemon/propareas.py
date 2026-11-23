@@ -1,10 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""After boot: Android's live property areas, rewritten so apps see an ARM phone rather than an emulator."""
+"""After boot: Android's live property areas, rewritten so apps see an ARM phone.
+
+The emulator's properties (the native bridge, x86 ABIs, Waydroid's names) are set while Android
+boots, and the system needs them then. Once it has booted they are rewritten in place in
+/dev/__properties__, where apps read them.
+"""
 import os
 import stat
 import struct
+from typing import Optional
 
 from .. import devices
+from ..instance import Instance
 from .util import container_pid, open_in_container
 
 
@@ -23,7 +30,7 @@ PROP_AREAS = (
 )
 
 
-def patch_prop_area(data, updates):
+def patch_prop_area(data: bytes, updates: dict) -> Optional[bytes]:
     """Update short (< 92 byte) properties in a Bionic prop_area image; returns the new bytes,
     or None if none of updates were found."""
     if len(data) < 128:
@@ -58,7 +65,7 @@ def patch_prop_area(data, updates):
     return bytes(buf)
 
 
-def _replace_prop_area(dir_fd, name, updates):
+def _replace_prop_area(dir_fd: int, name: str, updates: dict) -> None:
     """Replace a prop_area file with a new inode so processes that already mapped the old one
     (system_server) keep the original values while newly opened mappings (apps) see updates."""
     try:
@@ -101,7 +108,7 @@ def _replace_prop_area(dir_fd, name, updates):
         raise
 
 
-def hide_emulator_props(inst):
+def hide_emulator_props(inst: Instance) -> None:
     """Once Android has booted (zygote initialized the native bridge and system_server cached
     SUPPORTED_ABIS and mapped dalvik_prop), scrub the emulator-identifying properties in
     /dev/__properties__ so apps see an ARM64 device with no native bridge."""

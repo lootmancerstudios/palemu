@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stock Waydroid alongside Palemu: device #0 runs on stock's own data, so stock must not boot it at the same time."""
+"""Stock Waydroid alongside Palemu.
+
+Device #0 runs on stock Waydroid's own data, bind-mounted in place. While it runs, stock's
+container service is kept from starting: masked for this boot under systemd, or, elsewhere, its
+D-Bus name held by us. Both are undone when #0 stops, and stock's service is started again if it
+was running before.
+"""
 import os
 import shutil
 import signal
@@ -9,6 +15,7 @@ import dbus
 import dbus.service
 
 from .. import paths, stockctl
+from ..instance import Instance
 from . import storage
 from .util import bind_mount, guard_mount, run, umount_tree
 
@@ -20,12 +27,12 @@ RUNIT_DIRS = ("/run/runit/service", "/var/service", "/etc/service", "/service") 
 _stock_name = []    # without systemd: our hold on STOCK_BUS_NAME while #0 runs (hold_stock)
 
 
-def ensure_stock_stopped():
+def ensure_stock_stopped() -> None:
     if stockctl.container_state() != "STOPPED":
         raise RuntimeError("stock Waydroid is running; stop it first ('waydroid session stop')")
 
 
-def _stock_service(action):
+def _stock_service(action: str) -> bool:
     """Stop or start stock's container service through OpenRC or runit when one of them runs it
     (they'd respawn it after a plain SIGTERM); False when neither does."""
     if os.path.isfile("/etc/init.d/waydroid-container") and shutil.which("rc-service"):
@@ -39,7 +46,7 @@ def _stock_service(action):
     return False
 
 
-def hold_stock():
+def hold_stock() -> None:
     """Without systemd nothing masks stock's container service: hold its bus name instead while
     #0 runs. Its service and its D-Bus activation both use do_not_queue, so neither can start
     stock Waydroid on #0's data then. Its idle service is stopped first, as the mask would."""
@@ -65,7 +72,7 @@ def hold_stock():
         raise RuntimeError("stock Waydroid's container service didn't stop; stop it first") from None
 
 
-def mount_stock_data(inst):
+def mount_stock_data(inst: Instance) -> None:
     """#0 runs on stock Waydroid's own data, bind-mounted in place (never copied or
     changed by us). Stock's container service is masked until #0 stops, so stock
     Waydroid can't boot the same data alongside it; the mask is --runtime, so a
@@ -87,7 +94,7 @@ def mount_stock_data(inst):
     guard_mount(inst.data_dir)
 
 
-def release_stock():
+def release_stock() -> None:
     """Undo mount_stock_data's mask (only if it is ours) or hold_stock's hold, and start stock's
     service again if it was running before."""
     if not paths.systemd_booted():

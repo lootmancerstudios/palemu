@@ -1,10 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the container may reach of the host: device nodes, the device cgroup, AppArmor, and the kernel settings Android needs."""
+"""What the container may reach of the host.
+
+Android's root keeps CAP_MKNOD and CAP_SYS_ADMIN, as in stock Waydroid, so the device cgroup is
+what keeps it from the host's disks and input: everything is denied but the standard character
+devices and the nodes the device is given, each a node of its own rather than the host's. Also
+here: the AppArmor profile, the loop devices apexd needs, and the kernel settings Android expects.
+"""
 import os
 import shutil
 import stat
+from typing import Optional
 
 from .. import paths, stock
+from ..instance import Instance
 from . import binder
 from .util import apparmor_profile_loaded, log, read_text, run, write_atomic
 
@@ -33,13 +41,13 @@ APPARMOR_PROFILE = "lxc-palemu"   # lxc-start may only switch to lxc-* profiles
 APPARMOR_FILE = os.path.join(paths.RUN_DIR, "apparmor-profile")
 
 
-def mount_entry(line):
+def mount_entry(line: str) -> Optional[list]:
     """'lxc.mount.entry = SRC DEST ...' -> [SRC, DEST, ...]; None for other lines."""
     key, sep, val = line.partition("=")
     return val.split() if sep and key.strip() == "lxc.mount.entry" else None
 
 
-def harden_nodes(nodes):
+def harden_nodes(nodes: list) -> list:
     """Stock's node entries without DROPPED_NODES, and with only debugfs's sync directory (the
     HWC's sw_sync) instead of all of the host's debugfs, which Android's root could write."""
     out = []
@@ -56,7 +64,7 @@ def harden_nodes(nodes):
     return out
 
 
-def _char_dev(path):
+def _char_dev(path: str) -> Optional[os.stat_result]:
     try:
         st = os.stat(path)
     except OSError:
@@ -64,7 +72,7 @@ def _char_dev(path):
     return st if stat.S_ISCHR(st.st_mode) else None
 
 
-def private_nodes(inst, nodes):
+def private_nodes(inst: Instance, nodes: list) -> list:
     """Android's processes open the nodes it is given with their own uids, and stock opens the
     host's to all for that (chmod 777: the host's GPU, dma-heaps for every local user). Each gets a
     node of the instance's own instead, open to all inside the container only; binderfs nodes
@@ -91,7 +99,7 @@ def private_nodes(inst, nodes):
     return out
 
 
-def device_rules(nodes):
+def device_rules(nodes: list) -> str:
     """The device cgroup: everything denied, then BASE_DEVICES and each node of nodes."""
     allow = list(BASE_DEVICES)
     for line in nodes:
@@ -110,7 +118,7 @@ def device_rules(nodes):
     return "\n".join(lines) + "\n"
 
 
-def set_device_permissions():
+def set_device_permissions() -> None:
     """The HWC's sw_sync: a debugfs file (debugfs is root's alone on the host). Device nodes are
     the instance's own (private_nodes)."""
     for p in DEVICE_NODES:
@@ -118,7 +126,7 @@ def set_device_permissions():
             os.chmod(p, 0o666)
 
 
-def apparmor_profile(text, stock_name):
+def apparmor_profile(text: str, stock_name: str) -> str:
     """Stock Waydroid's container profile under our name, denying writes to sysfs uevent files.
     WayDroid-ATV's ueventd (16, 17) mounts its own read-write sysfs and writes "add" into every
     device's uevent file at boot: the kernel replays those events on the host, where the desktop
@@ -131,7 +139,7 @@ def apparmor_profile(text, stock_name):
     return text.replace("{\n", "{\n  deny /**/uevent w,\n", 1)
 
 
-def load_apparmor_profile():
+def load_apparmor_profile() -> Optional[str]:
     """Our profile's name once loaded; None without AppArmor or stock Waydroid's profile."""
     name = stock.tools().helpers.lxc.LXC_APPARMOR_PROFILE
     if not apparmor_profile_loaded(name):
@@ -153,7 +161,7 @@ def load_apparmor_profile():
 LOOP_DEVICES = 256
 
 
-def loop_entries():
+def loop_entries() -> list:
     """Android 14 to 17's apexd mounts its APEXes through loop devices: the container gets
     loop-control and the host's loop nodes, at /dev/block/loopN where apexd looks for them.
     The kernel makes a node only once its device is used, so missing ones are made here."""
@@ -168,7 +176,7 @@ def loop_entries():
     return entries
 
 
-def ensure_videodev():
+def ensure_videodev() -> None:
     """Android 17's ueventd aborts when /sys/class/video4linux is missing; loading videodev
     (no device needed) creates it."""
     if not os.path.isdir("/sys/class/video4linux"):
@@ -180,7 +188,7 @@ def ensure_videodev():
 OVERCOMMIT = "/proc/sys/vm/overcommit_memory"
 
 
-def ensure_overcommit():
+def ensure_overcommit() -> None:
     """Android's init.rc sets overcommit_memory to 1, but the container can't write /proc/sys and
     the setting is host-wide. Under the host's heuristic 0, Unreal Engine's 48 GB mmap at load
     fails and the game aborts. A strict 2 is the admin's choice and stays."""
