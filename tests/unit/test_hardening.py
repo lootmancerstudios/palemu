@@ -10,7 +10,7 @@ from palemu.daemon import util
 from palemu.instance import ADMIN_SETTINGS, validate_prop, validate_setting
 from palemu.session import desktop, services
 
-from palemu.daemon import main
+from palemu.daemon import creating, main
 
 from .test_daemon import manager, now
 
@@ -258,7 +258,7 @@ class CloneOrderTest(unittest.TestCase):
             mock.patch.object(main.os.path, "exists", return_value=False),
             mock.patch.object(main.os.path, "isdir", return_value=False),
             mock.patch.object(main.os, "chown"),
-            mock.patch.object(main.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_gid=1000)),
+            mock.patch.object(creating.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_gid=1000)),
             mock.patch.object(main.rootfs, "ensure_dirs", side_effect=lambda i: order.append("dirs")),
             mock.patch.object(main.rootfs, "guard_data", side_effect=lambda i: order.append("guard")),
             mock.patch.object(main.storage, "copy_data", side_effect=lambda a, b: order.append("copy " + b)),

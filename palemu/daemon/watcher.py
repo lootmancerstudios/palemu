@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The daemon's background work: watching containers' states, and taking stock at its start.
+
+Every few seconds the watcher looks for containers that stopped on their own (Android powered off,
+crashed, or rebooted: a reboot is started again in the same session) and for new stock Waydroid
+images to sync. At its start the daemon adopts the containers still running and cleans up after the
+rest (reconcile).
+"""
+import os
+import re
+import stat
+import threading
+import time
+
+from gi.repository import GLib
+
+from .. import paths, stock
+from ..instance import Instance, list_ids
+from . import binder, container, images, rootfs, stockguard, storage
+from .core import ACTIVE
+from .util import active_ids, log, lxc_state, open_beneath
+
+TICK_S = 3
+SYNC_EVERY = 10             # ticks between checks of stock's images (~30 s)
+# persist.sys.boot.reason = "reboot,…" in the persistent_properties protobuf
+REBOOT_REASON_RE = re.compile(rb"\x0a\x17persist\.sys\.boot\.reason\x12[\x01-\x7f]reboot")
+REBOOT_REASON_FRESH_S = 30  # older, and it was a reboot before this boot
+PERSISTENT_PROPS_MAX = 1 << 20   # Android's own limit for persistent properties is far below
+REBOOT_LIMIT, REBOOT_WINDOW = 3, 300.0
+
+
+class WatcherMixin:
+    """The state watcher, the automatic image sync, and the startup reconcile."""
+
+    def watch_states(self) -> None:
+        def loop():
+            ticks = 0
+            while True:
+                time.sleep(TICK_S)
+                ticks += 1
+                self._watch_tick(ticks)
+        threading.Thread(target=loop, daemon=True, name="state-watch").start()
+
+    def _watch_tick(self, ticks: int) -> None:
+        if ticks % SYNC_EVERY == 1 and not self.syncing.is_set():
+            self._maybe_sync()
+        try:
+            up = active_ids()
+            for iid in list_ids():
+                if iid in self.transient or iid in self.stopping_by_us:
+                    continue
+                # only the daemon starts containers, and it records their state itself; one lxc-ls
+                # for all still corrects a STOPPED recorded from a failed lxc-info
+                if self.known.get(iid) == "STOPPED" and iid not in up:
+                    continue
+                st = lxc_state(iid)
+                # act on where a container lands: a STOPPING caught on the way would hide a
+                # RUNNING -> STOPPED (an Android reboot) from _on_observed
+                if st not in ("RUNNING", "FROZEN", "STOPPED"):
+                    continue
+                if self.known.get(iid) != st:
+                    GLib.idle_add(self._on_observed, iid, st)
+        except Exception:  # noqa: BLE001 - a failed lxc-info (fork under memory pressure) must not end the watcher
+            log.exception("state watcher")
+
+    def _on_observed(self, iid: str, st: str) -> bool:
+        """A state the watcher saw change, on the main loop."""
+        if iid not in list_ids():
+            self.known.pop(iid, None)
+            return False
+        prev = self.known.get(iid)
+        self.known[iid] = st
+        stopped_alone = st == "STOPPED" and prev in ACTIVE and iid not in self.transient
+        if stopped_alone and self._rebooted(iid) and self._reboot_allowed(iid):
+            log.info("%s: android rebooted, starting it again", iid)
+            self.run_logged(iid, lambda: self._restart(iid))
+            return False   # no STOPPED: the session would quit and take the instance down with it
+        if stopped_alone:
+            log.info("%s: container stopped on its own, cleaning up", iid)
+            # by the time the lock is ours, the owner may have started it again
+            self.run_logged(iid, lambda: lxc_state(iid) == "STOPPED" and self._stop(iid))
+        self.StateChanged(iid, st)
+        return False
+
+    # -- Android's reboots --------------------------------------------------------------------
+
+    def _rebooted(self, iid: str) -> bool:
+        """Whether Android stopped to reboot, with a session waiting for it. Its init lacks
+        CAP_SYS_BOOT, so it exits on a reboot as on a power off; the reason stays in its
+        persistent properties (bootstat clears it on the next boot). Only a fresh one counts:
+        an instance that dies early in boot then can't restart forever on a stale reason."""
+        if iid not in self.sessions:
+            return False
+        # Android writes this file: no links followed, a FIFO can't block the main loop, and a huge
+        # file isn't read whole
+        try:
+            fd = open_beneath(Instance.load(iid).data_dir, "property/persistent_properties",
+                              os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError:
+            return False
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or time.time() - st.st_mtime > REBOOT_REASON_FRESH_S:
+                return False
+            return REBOOT_REASON_RE.search(f.read(PERSISTENT_PROPS_MAX)) is not None
+
+    def _reboot_allowed(self, iid: str) -> bool:
+        """Android reboots on request (an update, a setting) and after some crashes. One that
+        reboots REBOOT_LIMIT times in REBOOT_WINDOW s is in a loop: it stays stopped instead."""
+        now = time.monotonic()
+        times = [t for t in self.reboots.get(iid, []) if now - t < REBOOT_WINDOW] + [now]
+        self.reboots[iid] = times
+        if len(times) > REBOOT_LIMIT:
+            log.warning("%s: android rebooted %d times in %d s; leaving it stopped", iid, len(times), REBOOT_WINDOW)
+            self.reboots.pop(iid, None)
+            return False
+        return True
+
+    # -- stock Waydroid's images --------------------------------------------------------------
+
+    def _maybe_sync(self) -> None:
+        try:
+            stock_id = images.stock_image_id()
+            # a failed sync (no space, a bad image) would copy GBs again every 30 s: retry when
+            # stock's images change, or on `images update`
+            if stock_id != self.sync_failed and images.stock_is_newer() and not images.stock_busy():
+                # in a thread of its own: copying GBs takes minutes, and the watcher must still see
+                # instances stop and reboot meanwhile
+                self.syncing.set()
+                threading.Thread(target=self._auto_sync, args=(stock_id,), daemon=True, name="image-sync").start()
+        except Exception as e:  # noqa: BLE001 - the watcher must keep running
+            log.warning("checking stock Waydroid's images: %s", e)
+
+    def _auto_sync(self, stock_id: str) -> None:
+        try:
+            log.info("stock Waydroid images changed, syncing the image store")
+            images.ensure_synced(self.images_in_use)
+            self.sync_failed = None
+            log.info("image store now at %s", images.current_id())
+        except Exception as e:  # noqa: BLE001
+            self.sync_failed = stock_id
+            log.warning("automatic image sync failed: %s", e)
+        finally:
+            self.syncing.clear()
+
+    # -- the daemon's start -------------------------------------------------------------------
+
+    def reconcile(self) -> None:
+        """Take stock at the daemon's start: adopt running containers, clean up after stopped ones,
+        remove clones that never finished, and bring the bridge up or down to match."""
+        try:
+            binder.ensure_binderfs(stock.make_args(paths.STATE_DIR, paths.STATE_DIR + "/none.cfg"))
+        except Exception as e:  # noqa: BLE001
+            log.warning("binder setup: %s", e)
+        active = False
+        for inst in self.all_instances():
+            if inst.cfg["instance"].get("incomplete") == "true":
+                log.warning("%s: removing it: its clone didn't finish", inst.id)
+                try:
+                    storage.delete_instance_files(inst)
+                except OSError as e:
+                    log.error("%s: %s", inst.id, e)
+                continue
+            active = self._reconcile_one(inst) or active
+        if active:
+            try:
+                self.net.ensure_up(self.hosts())
+            except Exception as e:  # noqa: BLE001
+                log.error("network: %s", e)
+        else:
+            self.net.ensure_down()
+        self.refresh_names()
+
+    def _reconcile_one(self, inst: Instance) -> bool:
+        """Adopt or clean up one instance; True if its container may be running."""
+        st = lxc_state(inst.id)
+        if st == "UNKNOWN":
+            # neither adopted nor cleaned up: the watcher settles it once lxc-info answers
+            log.warning("%s: can't read its container's state", inst.id)
+            return True       # keep the network: it may be running
+        self.known[inst.id] = st
+        if st in ACTIVE:
+            log.info("%s: adopting running container", inst.id)
+            self.start_helper(inst)
+            if inst.index == 0 and not paths.systemd_booted():
+                try:
+                    stockguard.hold_stock()      # the old daemon's hold went with it
+                except Exception as e:  # noqa: BLE001
+                    log.warning("%s: stock Waydroid isn't held back: %s", inst.id, e)
+        else:
+            container.cleanup(inst)
+        try:
+            rootfs.guard_data(inst)
+        except OSError as e:
+            log.warning("%s: data isn't guarded (nosuid,nodev): %s", inst.id, e)
+        return st in ACTIVE

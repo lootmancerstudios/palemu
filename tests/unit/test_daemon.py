@@ -10,8 +10,7 @@ import types
 import unittest
 from unittest import mock
 
-from palemu.daemon import rotation
-from palemu.daemon import main
+from palemu.daemon import creating, helpers, lifecycle, main, rotation, status, watcher
 
 
 def manager():
@@ -93,25 +92,25 @@ class WatcherTest(unittest.TestCase):
         self.m = manager()
         self.idle = mock.Mock()
         self.up = set()
-        for p in (mock.patch.object(main, "list_ids", return_value=["1"]),
-                  mock.patch.object(main, "active_ids", lambda: self.up),
+        for p in (mock.patch.object(watcher, "list_ids", return_value=["1"]),
+                  mock.patch.object(watcher, "active_ids", lambda: self.up),
                   mock.patch.object(main.GLib, "idle_add", self.idle)):
             p.start()
             self.addCleanup(p.stop)
 
     def test_survives_a_failing_lxc_info(self):
-        with mock.patch.object(main, "lxc_state", side_effect=OSError("fork failed")), \
-                mock.patch.object(main, "log") as log:
+        with mock.patch.object(watcher, "lxc_state", side_effect=OSError("fork failed")), \
+                mock.patch.object(watcher, "log") as log:
             self.m._watch_tick(2)
         log.exception.assert_called_once()
 
     def test_reboot_seen_through_stopping_still_reaches_on_observed(self):
         self.m.known["1"] = "RUNNING"
         self.m.run_async = mock.Mock()
-        with mock.patch.object(main, "lxc_state", return_value="STOPPING"):
+        with mock.patch.object(watcher, "lxc_state", return_value="STOPPING"):
             self.m._watch_tick(2)
         self.idle.assert_not_called()       # on the way: nothing recorded
-        with mock.patch.object(main, "lxc_state", return_value="STOPPED"):
+        with mock.patch.object(watcher, "lxc_state", return_value="STOPPED"):
             self.m._watch_tick(3)
         self.idle.assert_called_once_with(self.m._on_observed, "1", "STOPPED")
         self.m._on_observed("1", "STOPPED")
@@ -119,19 +118,19 @@ class WatcherTest(unittest.TestCase):
 
     def test_stopped_instance_without_a_container_is_not_polled(self):
         self.m.known["1"] = "STOPPED"
-        with mock.patch.object(main, "lxc_state") as state:
+        with mock.patch.object(watcher, "lxc_state") as state:
             self.m._watch_tick(2)
         state.assert_not_called()
 
     def test_running_instance_recorded_as_stopped_is_corrected(self):
         self.m.known["1"] = "STOPPED"           # a failed lxc-info right after its start
         self.up.add("1")
-        with mock.patch.object(main, "lxc_state", return_value="RUNNING"):
+        with mock.patch.object(watcher, "lxc_state", return_value="RUNNING"):
             self.m._watch_tick(2)
         self.idle.assert_called_once_with(self.m._on_observed, "1", "RUNNING")
 
     def test_failed_stock_sync_is_retried_only_for_new_images(self):
-        with mock.patch.object(main, "lxc_state", return_value="STOPPED"), mock.patch.object(main, "log"), \
+        with mock.patch.object(watcher, "lxc_state", return_value="STOPPED"), mock.patch.object(watcher, "log"), \
                 mock.patch.multiple(main.images, stock_image_id=mock.DEFAULT, stock_is_newer=mock.DEFAULT,
                                     stock_busy=mock.DEFAULT, ensure_synced=mock.DEFAULT) as im:
             im["stock_image_id"].return_value = "1-1"
@@ -145,7 +144,7 @@ class WatcherTest(unittest.TestCase):
 
                 def start(self):
                     self.run()
-            stack = mock.patch.object(main.threading, "Thread", Now)
+            stack = mock.patch.object(watcher.threading, "Thread", Now)
             stack.start()
             self.addCleanup(stack.stop)
             self.m._watch_tick(1)
@@ -159,10 +158,10 @@ class WatcherTest(unittest.TestCase):
 
     def test_sync_runs_off_the_watcher_thread(self):
         started = []
-        with mock.patch.object(main, "lxc_state", return_value="STOPPED"), mock.patch.object(main, "log"), \
+        with mock.patch.object(watcher, "lxc_state", return_value="STOPPED"), mock.patch.object(watcher, "log"), \
                 mock.patch.multiple(main.images, stock_image_id=mock.DEFAULT, stock_is_newer=mock.DEFAULT,
                                     stock_busy=mock.DEFAULT, ensure_synced=mock.DEFAULT) as im, \
-                mock.patch.object(main.threading, "Thread", lambda target, args=(), **k: mock.Mock(
+                mock.patch.object(watcher.threading, "Thread", lambda target, args=(), **k: mock.Mock(
                     start=lambda: started.append(args))):
             im["stock_image_id"].return_value = "1-1"
             im["stock_is_newer"].return_value = True
@@ -176,7 +175,7 @@ class WatcherTest(unittest.TestCase):
         self.m.run_async = mock.Mock()
         self.m.sessions["1"] = {}
         with mock.patch.object(self.m, "_rebooted", return_value=True, create=True), \
-                mock.patch.object(main, "log") as log:
+                mock.patch.object(watcher, "log") as log:
             for _ in range(4):
                 self.m.known["1"] = "RUNNING"
                 self.m._on_observed("1", "STOPPED")
@@ -186,7 +185,7 @@ class WatcherTest(unittest.TestCase):
         self.m.StateChanged.assert_called_once_with("1", "STOPPED")   # the session quits
 
     def test_deleted_instance_is_ignored_by_on_observed(self):
-        with mock.patch.object(main, "list_ids", return_value=[]):
+        with mock.patch.object(watcher, "list_ids", return_value=[]):
             self.m._on_observed("1", "STOPPED")
         self.assertNotIn("1", self.m.known)
         self.m.StateChanged.assert_not_called()
@@ -212,7 +211,7 @@ class SessionTest(unittest.TestCase):
         m.sessions["1"] = {"session": {}, "uid": 1000}
         for name in ("net", "stop_helper", "start_helper", "set_transient", "hosts", "images_in_use"):
             setattr(m, name, mock.Mock())
-        with mock.patch.object(main.Instance, "load"), mock.patch.object(main, "container"):
+        with mock.patch.object(main.Instance, "load"), mock.patch.object(lifecycle, "container"):
             m._restart("1")
         self.assertNotIn("1", m.key_fds)
         self.assertRaises(OSError, os.fstat, w)
@@ -222,7 +221,7 @@ class SessionTest(unittest.TestCase):
         p = mock.Mock(returncode=0)
         m.helpers["1"], m.known["1"] = p, "RUNNING"     # the watcher hasn't seen the stop yet
         m.start_helper = mock.Mock()
-        with mock.patch.object(main, "lxc_state", return_value="STOPPED"), mock.patch.object(main, "log"):
+        with mock.patch.object(helpers, "lxc_state", return_value="STOPPED"), mock.patch.object(helpers, "log"):
             m._helper_exited("1", p, 60)
         m.start_helper.assert_not_called()
         self.assertNotIn("1", m.helpers)
@@ -235,7 +234,7 @@ class SessionTest(unittest.TestCase):
         def run(*a, **kw):
             du.wait(5)
             return types.SimpleNamespace(stdout="123\t/x\n123\ttotal\n")
-        with mock.patch.object(main.subprocess, "run", run):
+        with mock.patch.object(status.subprocess, "run", run):
             m.disk_used(inst)
             m.disk.pop("3")                         # _delete, while du runs
             du.set()
@@ -247,7 +246,7 @@ class CreateTest(unittest.TestCase):
     def test_leftover_directory_keeps_its_number(self):
         m = manager()
         with tempfile.TemporaryDirectory() as d, mock.patch.object(main.paths, "INSTANCES_DIR", d), \
-                mock.patch.object(main, "allocate_index", side_effect=StopIteration) as alloc:
+                mock.patch.object(creating, "allocate_index", side_effect=StopIteration) as alloc:
             for n in ("0", "1"):                # 1: a delete that failed half-way, no instance.cfg
                 os.mkdir(os.path.join(d, n))
             with self.assertRaises(StopIteration):
