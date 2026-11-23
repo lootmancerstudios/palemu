@@ -15,10 +15,11 @@ from .input import InputMixin
 from .clipboard import ClipboardMixin
 from .chrome import ChromeMixin
 from .actions import ActionsMixin
+from .pinch import PinchMixin
 
 
 class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, InputMixin, ClipboardMixin,
-              ChromeMixin, ActionsMixin):
+              PinchMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
@@ -68,6 +69,9 @@ class Session(GeometryMixin, RequestsMixin, BuffersMixin, EventsMixin, InputMixi
         self.enter_serial = 0
         self.touches = {}        # touch id -> "mine" | surface id
         self.mods = 0            # the keyboard's depressed and latched modifiers
+        self.kbd_focus = None    # the surface with keyboard focus, as the HWC knows it
+        self.kbd_held = False    # focus is on our frame with no window yet: keys are held back
+        self.swallowed_keys = set()   # keys whose press we kept (F11, Esc): their release too
         self.ptr_android = None  # (surface, x, y): the pointer over Android, in the HWC's coordinates
         self.fake_touch = False  # the compositor has no touch: the HWC gets a wl_touch of ours
         self.own_touch = None    # that wl_touch
