@@ -2,7 +2,7 @@
 """Rendering on an NVIDIA GPU with its proprietary driver (gpu mode "nvidia").
 
 Android's Venus Vulkan driver sends Vulkan over a unix socket to a patched virglrenderer that
-runs on the host as the user, one per device (session/main.py starts it). ANGLE runs GLES on
+runs on the host as the user, one per device (session/renderer.py starts it). ANGLE runs GLES on
 Vulkan, and gralloc allocates through libgbm_mesa_wrapper.so. The binaries are
 quinovax/waydroid-nvidia's:
 - host: virgl_test_server, virgl_render_server, libvirglrenderer.so.1
