@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Full restarts run stop/start in order, outside the instance session."""
+import sys
 import unittest
 from unittest import mock
 
@@ -48,7 +49,7 @@ class RestartTest(unittest.TestCase):
                     if state != "warm":
                         run_unit.assert_called_once_with(
                             "settings-1", "palemu settings for 1",
-                            [client.sys.executable, "-m", "palemu.gui.settings"]
+                            [sys.executable, "-P", "-m", "palemu.gui.settings"]
                             + (["--restart"] if restart else []) + ["1"])
 
 

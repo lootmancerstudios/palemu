@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Filesystem locations and fixed names used by palemu."""
 import os
+import sys
 from typing import Optional
 
 PKG_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -40,6 +41,15 @@ DBUS_IFACE = "com.palemu.Manager1"
 
 CGROUP_V2_NEEDED = ("Palemu needs the unified cgroup hierarchy (cgroup v2). On OpenRC, set "
                     "rc_cgroup_mode=\"unified\" in /etc/rc.conf and reboot.")
+
+
+def python_module(module: str, python: Optional[str] = None) -> list:
+    """The start of a command line running one of this package's modules in a new Python.
+
+    -P keeps the current directory off sys.path: python3 -m puts it first otherwise, and a
+    palemu/ folder there would be imported in place of this copy.
+    """
+    return [python or sys.executable, "-P", "-m", module]
 
 
 def systemd_booted() -> bool:

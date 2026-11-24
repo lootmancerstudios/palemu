@@ -5,7 +5,6 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import time
 
 import dbus
@@ -240,7 +239,7 @@ def run_unit(name: str, description: str, cmd: list, props=()) -> None:
 
 def start_session(iid: str, background: bool = False) -> None:
     """Start the per-instance session as a transient user unit."""
-    cmd = [sys.executable, "-m", "palemu", "session", iid]
+    cmd = paths.python_module("palemu") + ["session", iid]
     if background:
         cmd.append("--background")
     run_unit("session-" + iid, "palemu session for " + iid, cmd,
@@ -257,7 +256,7 @@ def open_settings(iid: str, restart: bool = False) -> None:
     """
     def start(*_):
         run_unit("settings-" + iid, "palemu settings for " + iid,
-                 [sys.executable, "-m", "palemu.gui.settings"]
+                 paths.python_module("palemu.gui.settings")
                  + (["--restart"] if restart else []) + [iid])
     try:
         bus = dbus.SessionBus()

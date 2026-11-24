@@ -6,7 +6,6 @@ and reports its requests (suspend, reboot, upgrade) on its stdout, one "plm:<wor
 """
 import os
 import subprocess
-import sys
 import threading
 import time
 
@@ -29,7 +28,7 @@ class HelperMixin:
         self.stop_helper(inst.id)
         env = dict(os.environ)
         env["PYTHONPATH"] = os.path.dirname(paths.PKG_DIR) + os.pathsep + env.get("PYTHONPATH", "")
-        p = subprocess.Popen([sys.executable, "-m", "palemu.daemon.hwhelper", inst.cfg_path],
+        p = subprocess.Popen(paths.python_module("palemu.daemon.hwhelper") + [inst.cfg_path],
                              stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, errors="replace", env=env)
         self.helpers[inst.id] = p
         started = time.monotonic()

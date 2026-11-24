@@ -7,7 +7,6 @@ python3-gbinder blocks the whole process while it waits.
 """
 import os
 import shutil
-import sys
 
 import dbus
 from typing import Callable
@@ -21,7 +20,7 @@ def cli_argv(*args: str) -> list:
     exe = shutil.which("palemu")
     if exe:
         return [exe] + list(args)
-    return [sys.executable, "-m", "palemu"] + list(args)
+    return paths.python_module("palemu") + list(args)
 
 
 def _clean(e) -> str:

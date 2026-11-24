@@ -151,7 +151,7 @@ class StockHoldTest(unittest.TestCase):
 class SessionTest(unittest.TestCase):
     def session(self, iid):
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
-                                 "-m", "palemu", "session", iid, "--background"])
+                                 "-P", "-m", "palemu", "session", iid, "--background"])
         self.addCleanup(proc.kill)
         threading.Thread(target=proc.wait, daemon=True).start()
         return proc

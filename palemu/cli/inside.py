@@ -111,8 +111,9 @@ def reexec_as_root() -> None:
     if not root_only(code) or not root_only(python):
         die("this needs root, and runs only from an installed palemu ({} can be changed "
             "without root)".format(code))
-    os.execvp("sudo", ["sudo", "env", "PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=" + code,
-                       python, "-m", "palemu"] + sys.argv[1:])
+    # sudo keeps the current directory: without -P, a palemu/ folder there would run as root
+    os.execvp("sudo", ["sudo", "env", "PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=" + code]
+              + paths.python_module("palemu", python) + sys.argv[1:])
 
 
 def cmd_shell(o, logcat: bool = False) -> None:

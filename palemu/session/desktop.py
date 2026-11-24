@@ -16,7 +16,6 @@ import re
 import shlex
 import shutil
 import stat
-import sys
 
 from .. import paths
 
@@ -30,7 +29,7 @@ def _exec_prefix() -> list:
     if exe:
         return [exe]
     pp = os.path.dirname(paths.PKG_DIR)
-    return ["env", "PYTHONPATH=" + pp, sys.executable, "-m", "palemu"]
+    return ["env", "PYTHONPATH=" + pp] + paths.python_module("palemu")
 
 
 # Android's package name format. Names come from the guest, which may be compromised: anything

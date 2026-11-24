@@ -8,7 +8,6 @@ import logging
 import os
 import shutil
 import subprocess
-import sys
 import time
 from typing import Callable, Optional
 
@@ -43,7 +42,7 @@ class PromptsMixin:
         env = dict(os.environ)
         env["PYTHONPATH"] = os.path.dirname(paths.PKG_DIR) + os.pathsep + env.get("PYTHONPATH", "")
         proc = subprocess.Popen(
-            [sys.executable, "-m", "palemu.gui." + module, "--name", Instance.load(self.iid).name] + list(args),
+            paths.python_module("palemu.gui." + module) + ["--name", Instance.load(self.iid).name] + list(args),
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env)
         setattr(self, attr, proc)
         out = []

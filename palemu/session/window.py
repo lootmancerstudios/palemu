@@ -9,7 +9,6 @@ stdin, a pipe the daemon also writes to (WatchRotation).
 import logging
 import os
 import subprocess
-import sys
 import time
 
 import dbus
@@ -90,7 +89,7 @@ class WindowMixin:
     def _proxy_argv(self, listen: str, upstream: str, cpu_buffers: str) -> list:
         inst = self.inst
         android = self.daemon.get(self.iid)["android"]   # #0 follows stock's images, not its config default
-        return ([sys.executable, "-m", "palemu.session.proxy", "--listen", listen,
+        return (paths.python_module("palemu.session.proxy") + ["--listen", listen,
                  "--upstream", upstream, "--id", self.iid, "--name", inst.name,
                  "--width", inst.get("width"), "--height", inst.get("height"), "--zoom", inst.get("zoom"),
                  "--theme", color_scheme(), "--close-action", inst.get("close_action"),

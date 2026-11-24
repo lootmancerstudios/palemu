@@ -104,7 +104,7 @@ for tool in palemu:palemu palemu-gui:"palemu gui" \
     cat > "$D$BINDIR/$name" <<EOF
 #!/bin/sh
 export PATH="\${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
-PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}" exec python3 -m $module "\$@"
+PYTHONPATH="$LIBDIR\${PYTHONPATH:+:\$PYTHONPATH}" exec python3 -P -m $module "\$@"
 EOF
     chmod 755 "$D$BINDIR/$name"
 done
