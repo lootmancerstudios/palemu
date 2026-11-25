@@ -33,6 +33,7 @@ ACTIONS = {
     "action settings": "open_settings_app",
     "action restart": "restart_from_settings",
     "action macros": "open_macros_app",
+    "action record": "toggle_recording",
     "action rotate": "rotate",
     "fullscreen": "toggle_x11_fullscreen",
 }

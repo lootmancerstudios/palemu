@@ -28,6 +28,7 @@ from . import desktop, services
 from .adb import AdbMixin
 from .apps import AppEntriesMixin
 from .eco import EcoMixin
+from .recording import RecordingMixin
 from .nested import NestedMixin
 from .notices import notify
 from .prompts import PromptsMixin
@@ -62,7 +63,8 @@ def pulse_socket() -> str:
     return p if os.path.exists(p) else ""
 
 
-class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesMixin, AdbMixin, EcoMixin):
+class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesMixin, AdbMixin, EcoMixin,
+              RecordingMixin):
     """One device's session, from its start to its stop."""
 
     def __init__(self, iid: str, background: bool = False):
@@ -70,6 +72,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.background = background
         self.focused = False        # the window has keyboard focus (proxy "focus" events)
         self.eco_init()
+        self.recording_init()
         self.inst = Instance.load(iid)
         self.loop = GLib.MainLoop()
         self.proxy = None
@@ -243,6 +246,8 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
 
     def cleanup(self) -> None:
         self.stopping = True
+        if self.rec:
+            self.stop_recording()       # the file is finished, not cut off
         self.stop_renderer()
         if getattr(self, "rotation_w", None) is not None:
             os.close(self.rotation_w)

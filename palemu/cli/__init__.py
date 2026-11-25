@@ -10,7 +10,7 @@ from typing import Optional
 from .. import __version__, catalog
 from ..client import DaemonError
 from .common import daemon, die
-from .controls import cmd_controls, cmd_macros, cmd_sync
+from .controls import cmd_controls, cmd_macros, cmd_record, cmd_sync
 from .mcp import cmd_mcp
 from .transfer import cmd_export, cmd_import
 from .doctor import cmd_doctor
@@ -240,7 +240,15 @@ def _macros_command(sub) -> None:
     c.set_defaults(fn=cmd_macros)
 
 
+def _record_command(sub) -> None:
+    c = sub.add_parser("record", help="start or stop recording a running device's screen (with its sound) "
+                                      "into ~/Videos/Palemu")
+    c.add_argument("id")
+    c.set_defaults(fn=cmd_record)
+
+
 def _host_commands(sub) -> None:
+    _record_command(sub)
     c = sub.add_parser("mcp", help="a Model Context Protocol server on stdin/stdout, for AI agents: only "
                                    "devices with agent access set on")
     c.add_argument("--devices", help="only these devices (ids or names, comma-separated)")

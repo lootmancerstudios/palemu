@@ -86,7 +86,8 @@ class OverlayMixin:
         if not f or "overlay" not in f or not self.ovl_size:
             return
         w, h = self.ovl_size
-        status = " · ".join(s for s in (self.fps_status(), self.macro_status(), self.sync_status()) if s)
+        status = " · ".join(s for s in (self.rec_status(), self.fps_status(), self.macro_status(),
+                                        self.sync_status()) if s)
         if self.ctl_editing:
             controls = self.ovl_edit
         elif self.cfg.controls != "on" or self.cfg.ime or not self.ctl_profile:

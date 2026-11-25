@@ -144,3 +144,9 @@ def cmd_macros(o) -> None:
             print("Saved to " + o.file)
         else:
             sys.stdout.write(text)
+
+
+def cmd_record(o) -> None:
+    """`palemu record <id>`: the window's record button, from the command line."""
+    send_control(o.id, "record")
+    print("Recording of #{} started or stopped: the window shows ● REC while it records.".format(o.id))

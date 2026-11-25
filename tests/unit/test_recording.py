@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import io
+import os
+import struct
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from palemu.session import recording as R
+
+
+class StreamTest(unittest.TestCase):
+    def test_the_device_s_stream_by_its_host(self):
+        streams = [{"index": 7, "properties": {"application.name": "Firefox"}},
+                   {"index": 9, "properties": {"application.name": "Waydroid", "application.process.host": "palemu-2"}},
+                   {"index": 11, "properties": {"application.name": "Waydroid", "application.process.host": "palemu-1"}}]
+        self.assertEqual(R.stream_of(streams, "1"), "11")
+        self.assertEqual(R.stream_of(streams, "2"), "9")
+        self.assertIsNone(R.stream_of(streams, "3"))
+
+    def test_pipewire_records_with_pw_record_pulse_with_parec(self):
+        with mock.patch.object(R.shutil, "which", lambda t: "/usr/bin/" + t), \
+                mock.patch.object(R, "_pipewire", lambda: True):
+            cmd = R.capture_command("11")
+            self.assertEqual(cmd[:3], ["pw-record", "--target", "11"])
+            self.assertIn("{ stream.capture.sink=true }", cmd)
+        with mock.patch.object(R.shutil, "which", lambda t: "/usr/bin/" + t), \
+                mock.patch.object(R, "_pipewire", lambda: False):
+            self.assertEqual(R.capture_command("11")[:2], ["parec", "--monitor-stream=11"])
+        with mock.patch.object(R.shutil, "which", lambda t: None):
+            self.assertIsNone(R.capture_command("11"))
+
+
+class FeedTest(unittest.TestCase):
+    def test_silence_at_real_time_while_nothing_plays(self):
+        out = io.BytesIO()
+        out.close = lambda: None
+        feed = R.AudioFeed("1", out)
+        with mock.patch.object(R, "find_stream", lambda iid: None):
+            feed.start()
+            time.sleep(0.5)
+            feed.stop.set()
+            feed.join()
+        secs = len(out.getvalue()) / R.BYTES_PER_S
+        self.assertAlmostEqual(secs, 0.5, delta=0.08)
+        self.assertEqual(set(out.getvalue()), {0})
+        self.assertFalse(feed.found)
+
+
+class SegmentTest(unittest.TestCase):
+    def test_segments_are_read_into_files_with_their_starts(self):
+        with tempfile.TemporaryDirectory() as work:
+            r, w = os.pipe()
+            reader = R.SegmentReader("1", r, work)
+            reader.start()
+            for start, body in ((1000.5, b"first segment"), (1180.25, b"second")):
+                os.write(w, struct.pack("<4sdQ", b"PSEG", start, len(body)) + body)
+            os.close(w)
+            reader.join(5)
+            self.assertEqual([(os.path.basename(p), s) for p, s in reader.segments],
+                             [("segment-000.mp4", 1000.5), ("segment-001.mp4", 1180.25)])
+            with open(reader.segments[1][0], "rb") as f:
+                self.assertEqual(f.read(), b"second")
+
+    def test_a_bad_header_ends_it(self):
+        with tempfile.TemporaryDirectory() as work:
+            r, w = os.pipe()
+            reader = R.SegmentReader("1", r, work)
+            reader.start()
+            os.write(w, struct.pack("<4sdQ", b"EVIL", 1.0, 3) + b"abc")
+            os.close(w)
+            reader.join(5)
+            self.assertEqual(reader.segments, [])
+
+    def test_each_segment_gets_its_slice_of_the_sound(self):
+        cmd = R.segment_command("seg.mp4", "audio.raw", 182.5, 179.9, "part.mp4")
+        self.assertEqual(cmd[cmd.index("-ss") + 1], "182.500")
+        self.assertEqual(cmd[cmd.index("-t") + 1], "179.900")
+        self.assertLess(cmd.index("-ss"), cmd.index("audio.raw"))          # seeks the sound, not the picture
+
+
+if __name__ == "__main__":
+    unittest.main()

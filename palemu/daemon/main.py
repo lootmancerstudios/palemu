@@ -113,6 +113,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         self.net.on_move = self.refresh_names
         self.locks = collections.defaultdict(threading.Lock)
         self.transient = {}      # id -> STARTING/STOPPING/CLONING/DELETING
+        self.recordings = {}     # id -> the stop event of its screen recording (RecordScreen)
         self.picked = set()      # ids starting whose CPUs are picked (see cpus_busy)
         self.known = {}          # id -> last observed state
         self.reboots = {}        # id -> monotonic times of its recent Android reboots
@@ -263,6 +264,34 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
             except OSError as e:
                 raise Error("can't change #{}'s CPU share: {}".format(inst.id, e), "Failed")
         self.run_async(inst.id, work, reply, error, lock=False, owner=uid)
+
+    @_method("sh", "")
+    def RecordScreen(self, iid, fd, sender):
+        """Write the device's screen to the passed pipe as MP4 segments (streams.record_screen) until
+        StopRecording or its reader closes it: the session's screen recording."""
+        inst, _uid = self._owned(iid, sender)
+        if lxc_state(inst.id) not in ("RUNNING", "FROZEN"):
+            raise Error("instance #{} is not running".format(inst.id), "NotRunning")
+        if inst.id in self.recordings:
+            raise Error("#{} is already being recorded".format(inst.id), "Busy")
+        raw = _pipe_for_writing(fd)
+        stop = threading.Event()
+        self.recordings[inst.id] = stop
+
+        def run():
+            try:
+                streams.record_screen(inst, raw, stop)
+            finally:
+                self.recordings.pop(inst.id, None)
+        threading.Thread(target=run, daemon=True, name="record-" + inst.id).start()
+
+    @_method("s", "")
+    def StopRecording(self, iid, sender):
+        """Finish the device's recording: its last segment is written, then the pipe closes."""
+        inst, _uid = self._owned(iid, sender)
+        stop = self.recordings.get(inst.id)
+        if stop:
+            stop.set()
 
     @_async_method("s", "")
     def Delete(self, iid, sender, reply, error):

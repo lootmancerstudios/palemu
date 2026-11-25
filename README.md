@@ -158,6 +158,12 @@ The window you're using leads; click another one and it leads instead.
   (`palemu config 2 set performance balanced`); changing a limit by hand makes it *Custom*.
 - **FPS counter**: *Show frames per second* in a device's settings puts a counter on its picture.
 
+### Recording the screen
+
+The **video camera** button on the toolbar records the device's screen with its sound until you
+press it again (or `palemu record 2` to start and stop). Recordings go to
+`~/Videos/Palemu/<device>/`. It needs `ffmpeg`, which setup installs.
+
 ### Moving or backing up a device
 
 Save a device to one file, with its apps, their data and sign-ins, its settings, and your game

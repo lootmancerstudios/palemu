@@ -9,6 +9,10 @@
 - Performance presets (low, balanced, high) set CPU cores and memory sized to the PC.
 - An FPS counter on the picture, switched on per device.
 
+**Screen recording**
+- The toolbar's new video camera button records the device's screen with its sound into
+  ~/Videos/Palemu/<device>/, until pressed again; `palemu record <id>` does the same.
+
 ## 0.3.0
 
 **Moving and backing up devices**

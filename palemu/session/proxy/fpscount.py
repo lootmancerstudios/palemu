@@ -37,17 +37,25 @@ class FpsMixin:
             return False
         shown = round(self.fps_count / (now - self.fps_since))
         self.fps_count, self.fps_since = 0, now
-        if shown == self.fps_shown:
+        if shown == self.fps_shown and not self.cfg.recording_since:
             return False
         self.fps_shown = shown
-        if self.cfg.fps_counter:
+        if self.cfg.fps_counter or self.cfg.recording_since:
             self.overlay_changed()
             return True
         return False
 
     def fps_due(self) -> Optional[tuple]:
-        """When the counter next rolls, while it is shown."""
-        return (self.fps_since + FPS_WINDOW_S,) if self.cfg.fps_counter else None
+        """When the counter next rolls, or the recording's clock ticks, while either is shown."""
+        return (self.fps_since + FPS_WINDOW_S,) if self.cfg.fps_counter or self.cfg.recording_since else None
+
+    def rec_status(self) -> Optional[str]:
+        """"● REC 1:23" while the session records the screen."""
+        since = self.cfg.recording_since
+        if not since:
+            return None
+        secs = max(0, int(time.time() - since))
+        return "● REC {}:{:02d}".format(secs // 60, secs % 60)
 
     def fps_status(self) -> Optional[str]:
         if not self.cfg.fps_counter or self.fps_shown is None:

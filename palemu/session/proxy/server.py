@@ -74,6 +74,7 @@ class Config:
         self.sync_members = []        # the input sync group's device ids (syncgroup.py)
         self.sync_send = None         # sends a line to the group's other windows (Proxy.sync_send)
         self.fps_counter = False      # frames a second on the picture (fpscount.py)
+        self.recording_since = 0      # the session is recording the screen since then (epoch s)
         # Invisible resize edges of our own (the border round the window, the grips inside the
         # picture's edges), for desktops that leave resizing to windows with their own title bar,
         # as GNOME does. Hyprland resizes windows itself, and blurs what is behind transparent
@@ -198,6 +199,14 @@ class Proxy:
             self._each_session("ime_changed")
             self.write_window_state()
             return True
+        if cmd == b"rec" and len(words) == 2 and words[1].isdigit():
+            # the session's screen recording: since when (0: none), for the window's pill
+            self.cfg.recording_since = int(words[1])
+            self._each_session("overlay_changed")
+            return True
+        if cmd == b"record" and user and len(words) == 1:
+            self.emit("action record")      # palemu record <id>: the session starts or stops it
+            return True
         if line in (b"fps 0", b"fps 1"):
             # the device's fps_counter setting, from the session as it changes
             self.cfg.fps_counter = line == b"fps 1"
@@ -217,7 +226,7 @@ class Proxy:
         if cmd == b"sync" and user:
             self._sync_line([w.decode("ascii", "replace") for w in words[1:]])
             return True
-        return cmd in (b"app", b"controls", b"sync", b"macro", b"agent")
+        return cmd in (b"app", b"controls", b"sync", b"macro", b"agent", b"rec", b"record")
 
     def write_window_state(self) -> None:
         """The app in front and Android's keyboard, for `palemu mcp`: window-state beside the

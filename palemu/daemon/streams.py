@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Streams into and out of a running Android: APK installs and screenshots.
+"""Streams into and out of a running Android: APK installs, screenshots and screen recordings.
 
 Both go through lxc-attach, which chowns and chmods its stdio, so it never gets the caller's file
 descriptor: the daemon pumps the data through pipes of its own, with a deadline, as a hung pm or
 screencap would otherwise hold the instance's lock forever.
 """
+import errno
 import os
+import select
 import selectors
+import struct
 import subprocess
 import time
 import zipfile
@@ -177,3 +180,80 @@ def screenshot(inst: Instance, fd: int) -> int:
         return size
     finally:
         out.close()
+
+
+RECORD_BITRATE = 8000000     # bits a second: a phone screen's games, sharp without huge files
+RECORD_FILE = "data/local/tmp/.palemu-recording.mp4"     # inside Android, one segment at a time
+SEGMENT_HEADER = struct.Struct("<4sdQ")                  # b"PSEG", start (epoch s), size in bytes
+SEGMENT_MAGIC = b"PSEG"
+STOP_WAIT_S = 10
+
+
+def record_screen(inst: Instance, fd: int, stop) -> None:
+    """Android's screen into fd (the session's pipe; never handed to lxc-attach) as MP4 segments,
+    until stop is set, its reader goes or Android stops. screenrecord writes a proper MP4 (its frames
+    timed) and ends itself after three minutes: each segment goes into the pipe behind a header with
+    its start time and size, and the next one begins. Runs in a thread of its own."""
+    from .util import container_pid, lxc_state
+    gone = select.poll()
+    gone.register(fd, select.POLLERR)
+    base = ["lxc-attach", "-P", paths.LXC_PATH, "-n", inst.container, "--clear-env",
+            "--set-var", "PATH=/system/bin:/system/xbin:/vendor/bin", "--"]
+    try:
+        while not stop.is_set() and not gone.poll(0) and lxc_state(inst.id) in ("RUNNING", "FROZEN"):
+            start = time.time()
+            p = subprocess.Popen(base + ["/system/bin/screenrecord", "--bit-rate", str(RECORD_BITRATE),
+                                         "/" + RECORD_FILE],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            while p.poll() is None and not stop.is_set() and not gone.poll(0):
+                time.sleep(0.2)
+            if p.poll() is None:
+                # SIGINT: screenrecord finishes its file (killing lxc-attach wouldn't reach it)
+                subprocess.run(base + ["/system/bin/pkill", "-INT", "-x", "screenrecord"],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
+                try:
+                    p.wait(timeout=STOP_WAIT_S)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+            pid = container_pid(inst.id)
+            if pid is None or not _send_segment(pid, fd, start):
+                return
+    finally:
+        os.close(fd)
+
+
+def _send_segment(pid: int, fd: int, start: float) -> bool:
+    """The finished segment into fd, behind its header, then gone from Android. False once the
+    reader is gone."""
+    from .util import open_in_container
+    try:
+        src = open_in_container(pid, RECORD_FILE, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return True                     # nothing was recorded (a run that ended at once)
+    try:
+        size = os.fstat(src).st_size
+        os.set_blocking(fd, True)
+        _write_all(fd, SEGMENT_HEADER.pack(SEGMENT_MAGIC, start, size))
+        while True:
+            data = os.read(src, CHUNK)
+            if not data:
+                break
+            _write_all(fd, data)
+    except OSError as e:
+        if e.errno in (errno.EPIPE, errno.EBADF):
+            return False
+        raise
+    finally:
+        os.close(src)
+        try:
+            os.unlink("/proc/{}/root/{}".format(pid, RECORD_FILE))
+        except OSError:
+            pass
+    return True
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]

@@ -68,6 +68,10 @@ def _desktop(r: Report) -> None:
         r.check(os.environ.get("WAYLAND_DISPLAY"), "Wayland session", "WAYLAND_DISPLAY not set")
         r.check(shutil.which("wl-copy"), "wl-clipboard installed", "wl-clipboard missing: no clipboard sharing")
     _gamepads(r)
+    have = [t for t in ("ffmpeg", "pactl") if shutil.which(t)]
+    r.check(len(have) == 2, "ffmpeg and pactl installed (screen recording with sound)",
+            "screen recording needs ffmpeg and pactl (pulseaudio-utils / libpulse): missing "
+            + " and ".join(t for t in ("ffmpeg", "pactl") if t not in have))
 
 
 def _gamepads(r: Report) -> None:

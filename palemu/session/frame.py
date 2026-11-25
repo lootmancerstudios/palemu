@@ -32,6 +32,7 @@ TOOLBAR = [
     None,
     ("rotate", "object-rotate-right-symbolic"),
     ("screenshot", "camera-photo-symbolic"),
+    ("record", "camera-video-symbolic"),
     ("install", None),
     ("fullscreen", "view-fullscreen-symbolic"),
 ]
@@ -42,7 +43,8 @@ TOOLTIPS = {"settings": "Settings", "restart": "Restart", "back": "Back", "home"
             "zoom_in": "Zoom in (Ctrl+wheel)", "zoom_out": "Zoom out (Ctrl+wheel)",
             "rotate": "Portrait / landscape", "controls": "Game controls (F12 turns them off)",
             "sync": "Input sync: do the same on other devices",
-            "macros": "Macros: record and play them"}
+            "macros": "Macros: record and play them",
+            "record": "Record the screen (again to stop)"}
 SEPARATOR_H = 9
 
 THEMES = {
