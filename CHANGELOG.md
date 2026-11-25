@@ -1,29 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 **Location**
 - The toolbar's new location button opens a map: search for a place or click it, then jump there
   or travel there, through a route that can loop or go back and forth. Walk, jog, bike, drive or a
-  speed of your own; natural movement varies speed, heading and GPS accuracy a little, the way a
-  real phone's location does. A joystick in the window steers by hand.
-- Use my location puts the device in the town the internet connection comes from (ipinfo.io).
-- Saved places: star where the device is, a search result or a spot on the map, and jump or travel
-  back to it from the window's list, by name with `palemu location`, or from the agent tools
-  (list_places; set_location and travel_to take a place's name).
-- One saved place can be the home: a device that has never been anywhere starts there when its
-  location is switched on.
-- Natural movement glides: the wander of the reported position, speed and heading is smoothed, so
-  the position no longer shakes while it moves.
-- How far and how long is left while travelling, a route's length and time before it starts, and
-  the distance to a place clicked on the map.
-- An input sync group of one device ends when that device starts or stops, rather than waiting
-  for a second device at every start until logout.
+  speed of your own. A joystick in the window steers by hand.
+- Natural movement: turns are curves, speed eases up and down, and the speed, heading and reported
+  position wander a little and smoothly, with an accuracy that changes, the way a real phone's
+  location does.
 - A Walk control in a game's controls moves the location with keys (arrow keys, Shift to run) or
   a pad's stick.
-- `palemu location <id>` shows and sets it; agents get get_location, set_location, travel_to and
-  stop_location.
-- It uses Android's test location provider: apps see a mock location.
+- Saved places: star where the device is, a search result or a spot on the map, and jump or travel
+  back to it from the window's list or by name. One saved place can be the home: a device that has
+  never been anywhere starts there when its location is switched on.
+- How far and how long is left while travelling, a route's length and time before it starts, and
+  the distance to a place clicked on the map.
+- Use my location puts the device in the town the internet connection comes from (ipinfo.io).
+- `palemu location <id>` shows and sets it, by LAT,LON or a saved place's name; agents get
+  get_location, set_location, travel_to, stop_location and list_places.
+- It uses Android's test location provider: apps see a mock location. Setup installs libshumate
+  for the map.
+
+**Input sync**
+- A sync group of one device ends when that device starts or stops, rather than waiting for a
+  second device at every start until logout.
 
 ## 0.4.0
 
