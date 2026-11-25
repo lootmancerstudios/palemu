@@ -192,4 +192,25 @@ def status_lines(i: int, c: Connection, rotation: int) -> list:
         "  dropped events={} ids mapped={}".format(c.drops, len(c.tr.c2s)),
         "  objs={} copies={} offers={} clips={} surfaces={} mine={}".format(
             len(se.objs), len(se.copies), len(se.offers), len(se.clips), len(se.surfaces), len(se.mine)),
-    ]
+    ] + _surface_lines(se)
+
+
+def _surface_lines(se) -> list:
+    """The window's surfaces as the HWC asked for them and as we show them: where a layer is
+    out of place, this says which and by how much."""
+    w = se.window
+    if not w:
+        return []
+    out = ["  content offset={} size={} area origin={} own viewport={}".format(
+        se.content_offset(), se.content_size(), se.area_origin(), w.own_vp)]
+    for sid in [w.surface] + list(getattr(se.surfaces.get(w.surface), "children", [])):
+        s = se.surfaces.get(sid)
+        if not s:
+            continue
+        shown_dest = se.scaled_dest(sid, *s.req_dest) if s.req_dest else None
+        shown_pos = se.scaled_pos(*se.turned_pos(s)) if s.req_pos is not None else None
+        out.append("  surface {}{}: viewport={} src={} dest={} -> {} pos={} -> {} dirty={}".format(
+            sid, " (toplevel)" if sid == w.surface else "", s.viewport,
+            s.req_src and tuple(round(v / 256, 1) for v in s.req_src), s.req_dest, shown_dest,
+            s.req_pos, shown_pos, s.dirty))
+    return out

@@ -890,6 +890,33 @@ class Android11BackdropTest(unittest.TestCase):
             os.close(fd)
 
 
+class BackdropTest(unittest.TestCase):
+    def test_a_new_backdrop_buffer_at_each_size(self):
+        """Hyprland keeps the HWC's toplevel at the size it had when its one-pixel buffer was
+        attached: a window that opened tiled small and grew showed through beyond that. Our backdrop
+        covers the picture's area, with a new buffer each time that area's size changes."""
+        h = Harness(zoom="50", frame=True)
+        h.setup_globals(frame_globals=True)
+        h.create_window()
+        h.req(msg(V0, P.WP_VIEWPORT_SET_DESTINATION, "ii", 1280, 720),
+              msg(XS, P.XDG_SURFACE_SET_WINDOW_GEOMETRY, "iiii", 0, 0, 1280, 720))
+        h.req(msg(S, P.WL_SURFACE_COMMIT))
+        h.server_out()
+        f = h.s.window.frame
+        pixel = h.s.my_globals["wp_single_pixel_buffer_manager_v1"]
+        tiled = struct.pack("=IIII", 5, 6, 7, 8)
+        for serial, (width, height) in enumerate(((680, 420), (1366, 736)), 5):
+            h.ev(msg(TL, P.XDG_TOPLEVEL_EV_CONFIGURE, "iia", width, height, tiled),
+                 msg(XS, P.XDG_SURFACE_EV_CONFIGURE, "u", serial))
+            out = h.req(msg(XS, P.XDG_SURFACE_ACK_CONFIGURE, "u", serial))
+            self.assertIn([0, 0, 0, 0xffffffff], [args(p, "nuuuu")[1:] for o, op, p in out if o == pixel])
+            self.assertEqual([args(p, "ii") for o, op, p in out if o == f["backdrop_vp"]], [[width - 40, height - 32]])
+            pos = [args(p, "ii") for o, op, p in out if o == f["backdrop_sub"] and op == P.WL_SUBSURFACE_SET_POSITION]
+            self.assertEqual(pos[-1], [0, 32])                  # under the title bar, at the picture's area
+        for fd in h.c2s.fds:
+            os.close(fd)
+
+
 class MatchDisplayTest(unittest.TestCase):
     """A 0x0 device: Android's display follows its window's monitor, through one sized configure
     per change (the HWC hotplugs on any)."""

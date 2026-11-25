@@ -115,7 +115,8 @@ class ChromeMixin:
         f = w.frame
         ox, oy = self.area_origin()
         out = self._backdrop_update(f)
-        out.append(msg(f["backdrop_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox, oy))
+        bx, by = (ox, oy) if w.own_vp else (ox + self.frame_inset()[0], oy + self.frame_inset()[1])
+        out.append(msg(f["backdrop_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", bx, by))
         out.extend(self.overlay_messages())
         if self.cfg.nested and f["sizes"].get("title") != HIDDEN:
             out.extend(self._hide_part(f, "title"))        # the X11 window manager draws one
@@ -170,9 +171,19 @@ class ChromeMixin:
         return out
 
     def _backdrop_update(self, f: dict) -> list:
-        """Android 11's black backdrop, sized to the fill area, when its size changed."""
+        """The black backdrop behind the picture's area, when its size changed.
+
+        Android 11 draws on its toplevel, with nothing behind its picture. Later Androids give their
+        toplevel a one-pixel black buffer stretched to the window, but Hyprland keeps a surface
+        at the size it had when its buffer was attached and the HWC never attaches it again: a
+        window that opened small and grew showed through (blurred desktop) beyond its first size.
+        The backdrop gets a new buffer at each size, so it covers the area whatever the
+        compositor does with the toplevel."""
         w = self.window
-        size = self.fill_area() if w.own_vp and not w.fullscreen else None
+        if w.own_vp:
+            size = self.fill_area() if not w.fullscreen else None
+        else:
+            size = self.fill_area() or self.content_size()
         if f["sizes"].get("backdrop") == size:
             return []
         f["sizes"]["backdrop"] = size
