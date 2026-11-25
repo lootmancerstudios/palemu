@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`palemu controls`: game controls profiles, and the controls of a running device's window."""
 import os
+import shlex
 import sys
 
 from .. import controlmap as cm
@@ -92,13 +93,29 @@ def cmd_macros(o) -> None:
         if not macros:
             print("No macros yet: the macros button on a device's toolbar records one.")
         for m in macros:
+            if m.error:
+                print("{}  can't be read: {}".format(m.id, m.error))
+                continue
             print("{}  {:30.30} {:28.28} {:>7.1f} s  {}".format(
                 m.id, m.name, m.app or "any app", m.length_ms() / 1000, cm.label(m.shortcut) if m.shortcut else ""))
         return
+    if a in ("edit", "path"):
+        ref = o.macro
+        found = None if ms.ID_RE.fullmatch(ref) else ms.find(ref)
+        path = ms.path_for(ref) if ms.ID_RE.fullmatch(ref) else found and ms.path_for(found.id)
+        if not path or not os.path.exists(path):
+            die("no macro {!r} (palemu macros list)".format(ref))
+        if a == "path":
+            print(path)
+            return
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+        cmd = shlex.split(editor) + [path] if editor else ["xdg-open", path]
+        os.execvp(cmd[0], cmd)
     if a == "import":
         try:
             with open(o.file, encoding="utf-8") as f:
                 m = ms.parse(f.read(ms.READ_MAX))
+            m.created = ""
             m.id, m.shortcut = "", None          # a new macro here; shortcuts are set in the window
             ms.save(m)
         except (OSError, ms.MacroError) as e:

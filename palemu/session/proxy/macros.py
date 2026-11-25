@@ -74,7 +74,7 @@ class MacroMixin:
             first = events[0][0]
             app = self.cfg.app if ms.cm.valid_name(self.cfg.app or "") else None
             m = ms.Macro([(t - first, w) for t, w in events], name=ms.default_name(rec["wall"]), app=app,
-                         created=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(rec["wall"])))
+                         created=time.strftime(ms.CREATED_FORMAT, time.localtime(rec["wall"])))
             try:
                 ms.save(m)
                 saved = m.id
@@ -112,7 +112,7 @@ class MacroMixin:
         stamp = ms.dir_stamp()
         if stamp != self.mac_stamp:
             self.mac_stamp = stamp
-            self.mac_keys = {m.shortcut: m.id for m in ms.list_all() if m.shortcut}
+            self.mac_keys = {m.shortcut: m.id for m in ms.list_all() if m.shortcut and not m.error}
         return self.mac_keys
 
     def macro_play(self, mid: str, repeat: Optional[int] = None) -> bool:

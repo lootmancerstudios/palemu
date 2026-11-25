@@ -89,10 +89,26 @@ macro has **play/stop**, **edit** and **delete**; edit sets its name, a shortcut
 game window), whether it plays once, several times or until stopped, the pause between runs and
 its speed. Played on a device in an input sync group, a macro plays on every device in it.
 
+Each macro is a plain text file, so its timings can be made exact in any text editor (**Edit →
+Steps**, or `palemu macros edit`). Save it and it plays as written:
+
+```text
+name      Daily rewards
+repeat    3            # how many times; 0 = until stopped
+pause     1.5          # seconds between runs
+
+0.000     down  p      50.000%   80.000%
+0.090     up    p
++0.300    key   A      down       # + : after the step before
++0.080    key   A      up
+2.000     tap   25%    40%
+3.000     swipe 50% 80%  50% 20%  0.3
+```
+
 ```bash
 palemu macros list
 palemu macros play "Daily rewards" 3 --loop    # on device 3, until stopped
-palemu macros stop 3
+palemu macros edit "Daily rewards"             # in $EDITOR
 ```
 
 ### Input sync

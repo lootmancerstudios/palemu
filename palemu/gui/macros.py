@@ -68,6 +68,8 @@ class MacrosWindow(Adw.Window):
         self.record.connect("clicked", self.on_record)
         header = Adw.HeaderBar()
         header.pack_start(self.record)
+        folder = self._button("folder-open-symbolic", "Open the macros folder", lambda *_: open_folder(self))
+        header.pack_end(folder)
         self.list = Adw.PreferencesGroup()
         self.empty = Adw.StatusPage(icon_name="media-record-symbolic", title="No macros yet",
                                     description="Press Record, play the game, then Stop.")
@@ -158,12 +160,25 @@ class MacrosWindow(Adw.Window):
         return True
 
     def _row(self, m: ms.Macro, playing: bool) -> Adw.ActionRow:
+        if m.error:
+            return self._broken_row(m)
         row = Adw.ActionRow(title=GLib.markup_escape_text(m.name), subtitle=GLib.markup_escape_text(describe(m)))
         play = self._button("media-playback-stop-symbolic" if playing else "media-playback-start-symbolic",
                             "Stop" if playing else "Play", lambda *_: self.on_play(m, playing))
         if playing:
             play.add_css_class("destructive-action")
         for b in (play, self._button("document-edit-symbolic", "Edit", lambda *_: self.on_edit(m)),
+                  self._button("user-trash-symbolic", "Delete", lambda *_: self.on_delete(m))):
+            row.add_suffix(b)
+        self.rows.append(row)
+        return row
+
+    def _broken_row(self, m: ms.Macro) -> Adw.ActionRow:
+        """A file that can't be read (most likely mid-edit): what's wrong, and the way to fix it."""
+        row = Adw.ActionRow(title="Can't read this macro", subtitle=GLib.markup_escape_text(m.error))
+        row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        row.add_css_class("error")
+        for b in (self._button("text-editor-symbolic", "Fix it in a text editor", lambda *_: open_in_editor(m.id, self)),
                   self._button("user-trash-symbolic", "Delete", lambda *_: self.on_delete(m))):
             row.add_suffix(b)
         self.rows.append(row)
@@ -208,7 +223,8 @@ class MacrosWindow(Adw.Window):
         self.refresh()
 
     def on_delete(self, m: ms.Macro) -> None:
-        dlg = Adw.AlertDialog(heading="Delete “{}”?".format(m.name), body="It can't be brought back.")
+        name = "this macro" if m.error else "“{}”".format(m.name)
+        dlg = Adw.AlertDialog(heading="Delete {}?".format(name), body="It can't be brought back.")
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("delete", "Delete")
         dlg.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -246,6 +262,12 @@ class EditDialog(Adw.Dialog):
         group = Adw.PreferencesGroup()
         for row in (self.name, self.shortcut, self.mode, self.times, self.pause, self.speed):
             group.add(row)
+        steps = Adw.ActionRow(title="Steps", subtitle="{} · {:.1f} s · exact timings in a text editor".format(
+            len(m.events), m.length_ms() / 1000), activatable=True)
+        steps.add_suffix(Gtk.Image(icon_name="text-editor-symbolic"))
+        steps.connect("activated", lambda *_: (open_in_editor(m.id, self), self.close()))
+        steps_group = Adw.PreferencesGroup()
+        steps_group.add(steps)
         self._follow_mode()
         save = Gtk.Button(label="Save")
         save.add_css_class("suggested-action")
@@ -257,6 +279,7 @@ class EditDialog(Adw.Dialog):
         header.pack_end(save)
         page = Adw.PreferencesPage()
         page.add(group)
+        page.add(steps_group)
         view = Adw.ToolbarView(content=page)
         view.add_top_bar(header)
         self.set_child(view)
@@ -279,6 +302,24 @@ class EditDialog(Adw.Dialog):
             return
         self.close()
         self.done()
+
+
+def open_in_editor(mid: str, parent: Optional[Gtk.Widget] = None) -> None:
+    """A macro's file in the desktop's text editor, whatever its extension says to the desktop."""
+    f = Gio.File.new_for_path(ms.path_for(mid))
+    app = Gio.AppInfo.get_default_for_type("text/plain", False)
+    try:
+        if app and app.launch([f], None):
+            return
+    except GLib.Error:
+        pass
+    Gtk.FileLauncher.new(f).launch(parent.get_root() if parent else None, None, None, None)
+
+
+def open_folder(parent: Optional[Gtk.Widget] = None) -> None:
+    os.makedirs(ms.macros_dir(), mode=0o700, exist_ok=True)
+    Gtk.FileLauncher.new(Gio.File.new_for_path(ms.macros_dir())).launch(
+        parent.get_root() if parent else None, None, None, None)
 
 
 def open_window(iid: str, name: str, app: Optional[Gtk.Application] = None,

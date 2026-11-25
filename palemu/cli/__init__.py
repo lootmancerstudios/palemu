@@ -214,6 +214,9 @@ def _macros_command(sub) -> None:
     r.add_argument("macro")
     r.add_argument("name")
     acts.add_parser("delete", help="delete a macro").add_argument("macro")
+    acts.add_parser("edit", help="open a macro's steps in $VISUAL / $EDITOR (or the desktop's editor)"
+                    ).add_argument("macro")
+    acts.add_parser("path", help="print where a macro's file is").add_argument("macro")
     e = acts.add_parser("export", help="save a macro to a file")
     e.add_argument("macro")
     e.add_argument("file", nargs="?")

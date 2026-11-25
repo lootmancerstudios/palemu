@@ -2,18 +2,30 @@
 """Macros: what was done on a device, recorded to be done again.
 
 A macro is the touches and keys that reached Android (session/proxy/sync.py captures them), each
-at its time from the start, with a name and how to play it. Each is a file of the user's,
-~/.config/palemu/macros/<id>.json:
+at its time from the start, with a name and how to play it. Each is a plain text file of the
+user's, ~/.config/palemu/macros/<id>.macro, made to be read and changed in any text editor for
+exact timings (the Macros window opens it in one):
 
-    {"version": 1, "name": "25 Nov 10:42", "app": "com.example.game", "created": "2026-11-25T10:42:07",
-     "shortcut": "KEY_F3", "repeat": 1, "pause_ms": 1000, "speed": 1.0,
-     "events": [[0, "down", "f8", 0.5, 0.8], [90, "up", "f8"], [400, "key", 30, 1], [480, "key", 30, 0]]}
+    name      Daily rewards
+    app       com.example.game
+    repeat    1            # how many times; 0 = until stopped
+    pause     1.0          # seconds between runs
+    speed     1.0          # 0.5 to 3
+    shortcut  F1           # F1 to F10, or none
 
-repeat 0 plays it until stopped. Positions are fractions of the picture as shown, as in the controls'
-profiles, so a macro plays on any device. The device's Macros window (gui/macros.py) and
-`palemu macros` list and change them; a window's proxy records and plays them.
+    0.000   down  p  50.00%  80.00%
+    0.090   up    p
+    +0.300  key   A  down
+    +0.080  key   A  up
+    2.000   tap   25%  40%
+    3.000   swipe 50% 80%  50% 20%  0.3
+
+Steps start with their time in seconds from the start, or from the step before with a "+".
+Positions are percentages of the picture as shown, from its top-left, so a macro plays on any
+device. A finger is any short name (p for the mouse, f8 and the like for the game controls, t0 for
+a touchscreen): down, move and up follow one finger. tap, swipe and press are shorthands, written
+out into the steps above when the file is read.
 """
-import json
 import os
 import re
 import secrets
@@ -23,7 +35,7 @@ from typing import Optional
 
 from . import controlmap as cm
 
-VERSION = 1
+EXT = ".macro"
 MAX_EVENTS = 20000
 MAX_MS = 30 * 60 * 1000                 # half an hour
 MAX_NAME = 80
@@ -32,8 +44,13 @@ SPEEDS = (0.5, 3.0)
 MAX_REPEAT = 9999
 MAX_PAUSE_MS = 10 * 60 * 1000
 ID_RE = re.compile(r"[0-9a-f]{12}")
-SLOT_RE = re.compile(r"[a-z][a-z0-9]{0,7}")
-READ_MAX = 8 << 20
+FINGER_RE = re.compile(r"[a-z][a-z0-9]{0,7}")
+READ_MAX = 4 << 20
+TAP_HOLD_S = 0.05                       # a tap's finger, and a press's key, stay down this long
+SWIPE_S = 0.25
+SWIPE_STEP_MS = 16                      # a swipe moves once per frame
+SHORTHAND_FINGER = "h"
+CREATED_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 @dataclass
@@ -47,6 +64,7 @@ class Macro:
     repeat: int = 1                              # 0: until stopped
     pause_ms: int = 1000
     speed: float = 1.0
+    error: str = ""                              # a file that can't be read: why (the rest is empty)
 
     def length_ms(self) -> int:
         return self.events[-1][0] if self.events else 0
@@ -69,77 +87,194 @@ def valid_name(name) -> bool:
     return isinstance(name, str) and 0 < len(name.strip()) <= MAX_NAME and name.isprintable()
 
 
-# -- events -----------------------------------------------------------------------------------
+# -- keys by name ----------------------------------------------------------------------------
 
-def _event(e) -> tuple:
-    if not isinstance(e, list) or len(e) < 2 or not isinstance(e[0], int) or not 0 <= e[0] <= MAX_MS:
-        raise MacroError("an event is [ms, op, ...]")
-    op, rest = e[1], e[2:]
-    if op in ("down", "move") and len(rest) == 3 and isinstance(rest[0], str) and SLOT_RE.fullmatch(rest[0]) \
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in rest[1:]):
-        return e[0], [op, rest[0], "{:.5f}".format(rest[1]), "{:.5f}".format(rest[2])]
-    if op == "up" and len(rest) == 1 and isinstance(rest[0], str) and SLOT_RE.fullmatch(rest[0]):
-        return e[0], [op, rest[0]]
-    if op == "key" and len(rest) == 2 and isinstance(rest[0], int) and 0 < rest[0] < 0x300 and rest[1] in (0, 1):
-        return e[0], [op, str(rest[0]), str(rest[1])]
-    raise MacroError("unknown event {!r}".format(e[:2]))
+def key_name(code: int) -> str:
+    """A key as the file writes it: A, SPACE, F3; a key without a name by its number."""
+    name = cm.NAMES.get(code)
+    return name[4:] if name and name.startswith("KEY_") else name or str(code)
 
 
-def _json_event(ms: int, words: list) -> list:
-    op = words[0]
-    if op in ("down", "move"):
-        return [ms, op, words[1], float(words[2]), float(words[3])]
-    if op == "up":
-        return [ms, op, words[1]]
-    return [ms, op, int(words[1]), int(words[2])]
+def key_code(word: str) -> Optional[int]:
+    w = word.upper()
+    code = cm.CODES.get(w) or cm.CODES.get("KEY_" + w)
+    if code is None and word.isdigit():
+        code = int(word)
+    return code if code is not None and 0 < code < 0x300 else None
 
 
-# -- one macro's file -------------------------------------------------------------------------
+# -- reading ---------------------------------------------------------------------------------
 
-def _number(doc: dict, key: str, kind, lo, hi, default):
-    v = doc.get(key, default)
-    if not isinstance(v, kind) or isinstance(v, bool) or not lo <= v <= hi:
-        raise MacroError("{} must be from {} to {}".format(key, lo, hi))
+def _seconds(word: str, what: str, lo: float, hi: float) -> float:
+    try:
+        v = float(word)
+    except ValueError:
+        raise MacroError("{} must be a number of seconds, not {!r}".format(what, word)) from None
+    if not lo <= v <= hi:
+        raise MacroError("{} must be from {:g} to {:g}".format(what, lo, hi))
     return v
 
 
-def parse(text: str, mid: str = "", events: bool = True) -> Macro:
-    """A macro from its file's JSON; with events=False, all but its events (for lists)."""
+def _percent(word: str) -> str:
+    """A position: a percentage of the picture, as the fraction the steps hold."""
     try:
-        doc = json.loads(text)
-    except ValueError as e:
-        raise MacroError("not JSON: {}".format(e)) from None
-    if not isinstance(doc, dict) or doc.get("version") != VERSION:
-        raise MacroError("not a version {} macro".format(VERSION))
-    m = Macro(id=mid)
-    m.name = doc.get("name") if valid_name(doc.get("name")) else default_name()
-    app = doc.get("app")
-    m.app = app if isinstance(app, str) and cm.valid_name(app) else None
-    m.created = doc.get("created") if isinstance(doc.get("created"), str) else ""
-    sc = doc.get("shortcut")
-    m.shortcut = cm.CODES.get(sc) if isinstance(sc, str) and cm.CODES.get(sc) in SHORTCUTS else None
-    m.repeat = _number(doc, "repeat", int, 0, MAX_REPEAT, 1)
-    m.pause_ms = _number(doc, "pause_ms", int, 0, MAX_PAUSE_MS, 1000)
-    m.speed = float(_number(doc, "speed", (int, float), *SPEEDS, 1.0))
-    raw = doc.get("events", [])
-    if not isinstance(raw, list) or len(raw) > MAX_EVENTS:
-        raise MacroError("a macro holds at most {} events".format(MAX_EVENTS))
-    if events:
-        m.events = [_event(e) for e in raw]
-        if any(b[0] < a[0] for a, b in zip(m.events, m.events[1:])):
-            raise MacroError("events must be in time order")
+        v = float(word[:-1] if word.endswith("%") else word)
+    except ValueError:
+        raise MacroError("a position is a percentage like 42.5%, not {!r}".format(word)) from None
+    if not 0 <= v <= 100:
+        raise MacroError("a position is from 0% to 100%, not {!r}".format(word))
+    return "{:.5f}".format(v / 100)
+
+
+def _finger(word: str) -> str:
+    if not FINGER_RE.fullmatch(word):
+        raise MacroError("a finger's name is a letter and up to 7 more letters or digits, not {!r}".format(word))
+    return word
+
+
+def _header(m: Macro, key: str, value: str) -> None:
+    if key == "name":
+        if not valid_name(value):
+            raise MacroError("a name is 1 to {} printable characters".format(MAX_NAME))
+        m.name = value.strip()
+        return
+    value = value.split("#", 1)[0].strip()
+    if key == "app":
+        m.app = None if value in ("", "any") else value
+        if m.app and not cm.valid_name(m.app):
+            raise MacroError("app is a package name like com.example.game, or any")
+    elif key == "created":
+        m.created = value
+    elif key == "repeat":
+        if not value.isdigit() or int(value) > MAX_REPEAT:
+            raise MacroError("repeat is a whole number from 0 (until stopped) to {}".format(MAX_REPEAT))
+        m.repeat = int(value)
+    elif key == "pause":
+        m.pause_ms = int(round(_seconds(value, "pause", 0, MAX_PAUSE_MS / 1000) * 1000))
+    elif key == "speed":
+        m.speed = _seconds(value, "speed", *SPEEDS)
+    elif key == "shortcut":
+        code = None if value.lower() == "none" else key_code(value)
+        if value.lower() != "none" and code not in SHORTCUTS:
+            raise MacroError("shortcut is F1 to F10, or none")
+        m.shortcut = code
     else:
-        m.events = [(raw[-1][0], ["end"])] if raw and isinstance(raw[-1], list) and raw[-1] \
-            and isinstance(raw[-1][0], int) else []
+        raise MacroError("unknown setting {!r} (name, app, created, repeat, pause, speed, shortcut)".format(key))
+
+
+def _step(t: int, op: str, args: list) -> list:
+    """The events one step line stands for: [(ms, words)]."""
+    def want(n_min, n_max, usage):
+        if not n_min <= len(args) <= n_max:
+            raise MacroError("{} takes: {}".format(op, usage))
+    if op in ("down", "move"):
+        want(3, 3, "<finger> <x>% <y>%")
+        return [(t, [op, _finger(args[0]), _percent(args[1]), _percent(args[2])])]
+    if op == "up":
+        want(1, 1, "<finger>")
+        return [(t, ["up", _finger(args[0])])]
+    if op == "key":
+        want(2, 2, "<key> down|up")
+        code = key_code(args[0])
+        if code is None or args[1] not in ("down", "up"):
+            raise MacroError("key takes a key name (A, SPACE, F3...) and down or up")
+        return [(t, ["key", str(code), "1" if args[1] == "down" else "0"])]
+    if op == "press":
+        want(1, 2, "<key> [seconds held]")
+        code = key_code(args[0])
+        if code is None:
+            raise MacroError("unknown key {!r}".format(args[0]))
+        hold = int(_seconds(args[1], "a press", 0, 60) * 1000) if len(args) > 1 else int(TAP_HOLD_S * 1000)
+        return [(t, ["key", str(code), "1"]), (t + hold, ["key", str(code), "0"])]
+    if op == "tap":
+        want(2, 3, "<x>% <y>% [seconds held]")
+        hold = int(_seconds(args[2], "a tap", 0, 60) * 1000) if len(args) > 2 else int(TAP_HOLD_S * 1000)
+        return [(t, ["down", SHORTHAND_FINGER, _percent(args[0]), _percent(args[1])]),
+                (t + hold, ["up", SHORTHAND_FINGER])]
+    if op == "swipe":
+        want(4, 5, "<x1>% <y1>% <x2>% <y2>% [seconds]")
+        x1, y1, x2, y2 = (float(_percent(a)) for a in args[:4])
+        span = int(_seconds(args[4], "a swipe", 0.016, 60) * 1000) if len(args) > 4 else int(SWIPE_S * 1000)
+        out = [(t, ["down", SHORTHAND_FINGER, "{:.5f}".format(x1), "{:.5f}".format(y1)])]
+        for ms in range(SWIPE_STEP_MS, span + SWIPE_STEP_MS, SWIPE_STEP_MS):
+            k = min(1.0, ms / span)
+            out.append((t + min(ms, span), ["move", SHORTHAND_FINGER, "{:.5f}".format(x1 + (x2 - x1) * k),
+                                            "{:.5f}".format(y1 + (y2 - y1) * k)]))
+        return out + [(t + span, ["up", SHORTHAND_FINGER])]
+    raise MacroError("unknown step {!r} (down, move, up, key, tap, swipe, press)".format(op))
+
+
+def parse(text: str, mid: str = "") -> Macro:
+    """A macro from its file's text. MacroError says what is wrong, and on which line."""
+    m = Macro(id=mid)
+    events, last = [], 0
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            first, _, rest = line.partition(" ")
+            if not (first[0].isdigit() or first[0] in "+."):
+                if events:
+                    raise MacroError("settings go before the steps")
+                _header(m, first.lower(), rest.strip())
+                continue
+            words = line.split("#", 1)[0].split()
+            rel = words[0].startswith("+")
+            t = int(round(_seconds(words[0].lstrip("+"), "a step's time", 0, MAX_MS / 1000) * 1000))
+            t = last + t if rel else t
+            if t < last:
+                raise MacroError("its time comes before the step above's")
+            last = t
+            if len(words) < 2:
+                raise MacroError("a step is a time and what to do")
+            events += _step(t, words[1].lower(), words[2:])
+            if len(events) > MAX_EVENTS or last > MAX_MS:
+                raise MacroError("a macro holds at most {} steps and half an hour".format(MAX_EVENTS))
+        except MacroError as e:
+            raise MacroError("line {}: {}".format(n, e)) from None
+    if not m.name:
+        m.name = default_name()
+    m.events = sorted(events, key=lambda e: e[0])        # shorthands can reach past later steps
     return m
 
 
+# -- writing ---------------------------------------------------------------------------------
+
+HEADER = """\
+# Palemu macro. Change it in any text editor and save: it plays as written next time.
+# Lines starting with # are notes. Each step is a time in seconds from the start (or from the
+# step before, with a +) and what to do; positions are % of the screen as you see it, from its
+# top-left corner:
+#   down <finger> <x>% <y>%      move <finger> <x>% <y>%      up <finger>
+#   key <key> down|up            press <key> [seconds held]
+#   tap <x>% <y>% [seconds held] swipe <x1>% <y1>% <x2>% <y2>% [seconds]
+"""
+
+
+def _pct(fraction: str) -> str:
+    return "{:.3f}%".format(float(fraction) * 100)
+
+
 def dumps(m: Macro) -> str:
-    return json.dumps({
-        "version": VERSION, "name": m.name, "app": m.app, "created": m.created,
-        "shortcut": cm.NAMES.get(m.shortcut) if m.shortcut else None, "repeat": m.repeat,
-        "pause_ms": m.pause_ms, "speed": m.speed,
-        "events": [_json_event(t, w) for t, w in m.events]}, separators=(",", ":")) + "\n"
+    lines = [HEADER,
+             "name      {}".format(m.name),
+             "app       {}".format(m.app or "any"),
+             "created   {}".format(m.created or time.strftime(CREATED_FORMAT)),
+             "repeat    {:<12} # how many times; 0 = until stopped".format(m.repeat),
+             "pause     {:<12g} # seconds between runs".format(m.pause_ms / 1000),
+             "speed     {:<12g} # 0.5 to 3".format(m.speed),
+             "shortcut  {:<12} # F1 to F10, or none".format(key_name(m.shortcut) if m.shortcut else "none"),
+             ""]
+    for t, w in m.events:
+        when = "{:.3f}".format(t / 1000)
+        if w[0] in ("down", "move"):
+            lines.append("{:<9} {:<5} {:<4} {:>9} {:>9}".format(when, w[0], w[1], _pct(w[2]), _pct(w[3])))
+        elif w[0] == "up":
+            lines.append("{:<9} up    {}".format(when, w[1]))
+        else:
+            lines.append("{:<9} key   {:<4} {}".format(when, key_name(int(w[1])), "down" if w[2] == "1" else "up"))
+    return "\n".join(lines) + "\n"
 
 
 # -- the user's files -------------------------------------------------------------------------
@@ -151,26 +286,38 @@ def macros_dir() -> str:
 def path_for(mid: str) -> str:
     if not isinstance(mid, str) or not ID_RE.fullmatch(mid):
         raise MacroError("not a macro id: {!r}".format(mid))
-    return os.path.join(macros_dir(), mid + ".json")
+    return os.path.join(macros_dir(), mid + EXT)
 
 
-def load(mid: str, events: bool = True) -> Optional[Macro]:
-    """A macro, or None if there is none by that id or its file is broken."""
+def read(mid: str) -> Macro:
+    """A macro's file, read; one that can't be is a Macro with its error and no steps."""
+    path = path_for(mid)
     try:
-        with open(path_for(mid), encoding="utf-8") as f:
-            return parse(f.read(READ_MAX), mid, events)
-    except (OSError, MacroError):
-        return None
+        with open(path, encoding="utf-8") as f:
+            m = parse(f.read(READ_MAX), mid)
+    except (OSError, UnicodeDecodeError, MacroError) as e:
+        m = Macro(id=mid, name=mid, error=str(e))
+    if not m.created:
+        try:
+            m.created = time.strftime(CREATED_FORMAT, time.localtime(os.stat(path).st_mtime))
+        except OSError:
+            pass
+    return m
+
+
+def load(mid: str) -> Optional[Macro]:
+    """A macro that can be played, or None."""
+    m = read(mid)
+    return None if m.error else m
 
 
 def list_all() -> list:
-    """Every macro, newest first, without their events (each one's length is kept)."""
+    """Every macro, broken ones too, newest first."""
     try:
         files = os.listdir(macros_dir())
     except OSError:
         return []
-    out = [m for m in (load(f[:-5], events=False) for f in files
-                       if f.endswith(".json") and ID_RE.fullmatch(f[:-5])) if m]
+    out = [read(f[:-len(EXT)]) for f in files if f.endswith(EXT) and ID_RE.fullmatch(f[:-len(EXT)])]
     return sorted(out, key=lambda m: m.created, reverse=True)
 
 
@@ -180,31 +327,32 @@ def save(m: Macro) -> str:
         m.id = new_id()
     if not valid_name(m.name):
         raise MacroError("a name is 1 to {} printable characters".format(MAX_NAME))
+    if not m.created:
+        m.created = time.strftime(CREATED_FORMAT)
     path = path_for(m.id)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     if m.shortcut:
         for other in list_all():
             if other.id != m.id and other.shortcut == m.shortcut:
-                full = load(other.id)
-                if full:
-                    full.shortcut = None
-                    _write(path_for(full.id), full)
+                other.shortcut = None
+                _write(path_for(other.id), other)
     _write(path, m)
     return path
 
 
 def _write(path: str, m: Macro) -> None:
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(dumps(m))
     os.replace(tmp, path)
 
 
 def update(mid: str, **changes) -> Macro:
-    """Change a macro's name or how it plays (keys of Macro), keeping its events."""
+    """Change a macro's name or how it plays (keys of Macro), keeping its steps."""
     m = load(mid)
     if m is None:
-        raise MacroError("no macro " + mid)
+        raise MacroError("no macro {} that can be read".format(mid))
     for k, v in changes.items():
         if k not in ("name", "shortcut", "repeat", "pause_ms", "speed"):
             raise MacroError("can't change " + k)
@@ -229,8 +377,8 @@ def find(ref: str) -> Optional[Macro]:
     """A macro by id, or by name if just one has it."""
     if ID_RE.fullmatch(ref or ""):
         return load(ref)
-    named = [m for m in list_all() if m.name == ref]
-    return load(named[0].id) if len(named) == 1 else None
+    named = [m for m in list_all() if m.name == ref and not m.error]
+    return named[0] if len(named) == 1 else None
 
 
 def dir_stamp() -> float:

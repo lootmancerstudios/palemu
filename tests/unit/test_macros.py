@@ -46,18 +46,49 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(ms.load(b.id).shortcut, F3)
 
     def test_bad_files_and_ids_are_refused(self):
-        base = {"version": 1, "name": "x"}
-        for events in ([[50, "up", "p"], [10, "up", "p"]], [[0, "rm", "-rf"]], [[0, "down", "../x", 0.5, 0.5]],
-                       [[0, "down", "p", 1.5, 0.5]], [[0, "key", 9999, 1]]):
-            with self.subTest(events=events), self.assertRaises(ms.MacroError):
-                ms.parse(json.dumps(dict(base, events=events)))
-        with self.assertRaises(ms.MacroError):
-            ms.parse(json.dumps(dict(base, speed=9)))
+        for text, line in (("name x\n0 up p\n2 up p\n1 up p", 4), ("0 rm -rf", 1), ("0 down ../x 50% 50%", 1),
+                           ("name x\n\n0 down p 150% 50%", 3), ("0 key NOPE down", 1), ("speed 9", 1),
+                           ("0 up p\nname late", 2), ("shortcut F12", 1)):
+            with self.subTest(text=text), self.assertRaisesRegex(ms.MacroError, "^line {}: ".format(line)):
+                ms.parse(text)
         for bad in ("../../x", "ABC", "", "0123456789abc"):
             with self.subTest(bad=bad), self.assertRaises(ms.MacroError):
                 ms.path_for(bad)
         with self.assertRaises(ms.MacroError):
             ms.save(ms.Macro(name=""))
+
+    def test_text_is_written_to_be_edited_and_read_back(self):
+        m = ms.Macro([(0, ["down", "p", "0.12345", "0.80000"]), (90, ["move", "p", "0.20000", "0.80000"]),
+                      (120, ["up", "p"]), (400, ["key", "57", "1"]), (480, ["key", "57", "0"])],
+                     name="Daily # rewards", repeat=0, pause_ms=1500, speed=0.5)
+        text = ms.dumps(m)
+        self.assertIn("0.000     down  p      12.345%   80.000%", text)
+        self.assertIn("0.400     key   SPACE down", text)
+        back = ms.parse(text)
+        self.assertEqual(back.events, m.events)
+        self.assertEqual((back.name, back.repeat, back.pause_ms, back.speed), ("Daily # rewards", 0, 1500, 0.5))
+
+    def test_hand_written_steps(self):
+        m = ms.parse("name By hand\n# a note\n1 tap 25% 40%   # the button\n+0.5 swipe 50% 80% 50% 20% 0.064\n"
+                     "+1 press space 0.2\n4.000 key a down\n4.010 key A up\n")
+        ops = [(t, w[0]) for t, w in m.events]
+        self.assertEqual(ops[:2], [(1000, "down"), (1050, "up")])                   # a tap: 50 ms
+        swipe = [(t, w) for t, w in m.events if 1500 <= t <= 1564]
+        self.assertEqual(swipe[0][1][2:], ["0.50000", "0.80000"])
+        self.assertEqual(swipe[-1], (1564, ["up", "h"]))
+        self.assertIn((2500, ["key", "57", "1"]), m.events)
+        self.assertIn((2700, ["key", "57", "0"]), m.events)
+        self.assertEqual(m.events[-2:], [(4000, ["key", "30", "1"]), (4010, ["key", "30", "0"])])
+
+    def test_a_broken_file_is_listed_with_its_error(self):
+        os.makedirs(ms.macros_dir(), exist_ok=True)
+        mid = ms.new_id()
+        with open(ms.path_for(mid), "w") as f:
+            f.write("name Half typed\n1 tap 50%\n")
+        listed = [m for m in ms.list_all() if m.id == mid][0]
+        self.assertIn("line 2", listed.error)
+        self.assertIsNone(ms.load(mid))
+        self.assertIsNone(ms.find("Half typed"))
 
 
 class MacroTest(unittest.TestCase):

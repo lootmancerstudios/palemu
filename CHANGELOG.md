@@ -19,6 +19,9 @@
   runs and at a chosen speed, and can have F1-F10 as a shortcut in the game window. On a device in
   a sync group it plays on every device. `palemu macros` lists, plays, renames, exports and
   imports them.
+- Macros are plain text files, for exact timings in any text editor: each step is a time and a
+  touch, key, tap, swipe or press, with positions as percentages of the screen. A file with a
+  mistake is listed with the line that's wrong.
 
 **Input sync**
 - Devices in a sync group copy what is done on the window in front: taps, drags (the left mouse
