@@ -23,7 +23,7 @@ jobs:
           [ "$tag" = "v$version" ] || { echo "::error::tag $tag does not match __version__ $version"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
             { echo "::error::$tag is not on main (release from main only)"; exit 1; }
-          grep -q "^## \[$version\]" CHANGELOG.md ||
+          grep -qx "## $version" CHANGELOG.md ||
             { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
@@ -45,8 +45,8 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="$VERSION" '
-            $0 ~ "^## \\[" v "\\]" {on=1; next}
-            on && /^## \[/ {exit}
+            $0 == "## " v {on=1; next}
+            on && /^## / {exit}
             on {print}' CHANGELOG.md > notes.md
           cat >> notes.md <<'NOTES'
 

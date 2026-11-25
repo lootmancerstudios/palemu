@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 **Game controls**
 - Keys and mouse buttons can touch the screen: taps, a WASD stick, mouse aiming with the pointer
@@ -27,6 +27,11 @@
 - Devices in a sync group copy what is done on the window in front: taps, drags (the left mouse
   button as a finger), keys, game controls, pads and pinch zoom, at the same place on each screen
   whatever its size. Join from the toolbar's new two-screens button, or `palemu sync 1 2 3`.
+
+**Fixes**
+- On Hyprland, a window that opened small and grew (moved to an empty workspace, say) showed the
+  desktop through it beyond its first size; it stays black behind the picture now.
+- `palemu stop` no longer says it stopped a device that wasn't running.
 
 ## 0.1.4
 
