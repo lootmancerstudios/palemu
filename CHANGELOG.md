@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.4
+
+**Security**
+- Palemu no longer loads a `palemu` folder from the directory a command is run in. Before, a
+  folder by that name in a shared directory such as `/tmp` could be run in place of the
+  installed program, as root for the commands that ask for your password. Every launcher and
+  helper now starts Python with the current directory left out.
+
 ## 0.1.3
 
 **A look of its own**
