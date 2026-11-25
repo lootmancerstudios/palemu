@@ -10,6 +10,7 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
 - **Made for games**: keys and mouse mapped onto the touchscreen (WASD sticks, mouse aiming),
   portrait phone screens, pinch zoom with Ctrl+scroll or the toolbar, a portrait/landscape button
 - **Clone** a device for another account: the copy starts signed out, as a new phone
+- **Input sync**: play one device and the others copy it, for the same game on several accounts
 - **Safe by design**: Android can't reach your files, your disks, your home network or the
   programs on your PC
 
@@ -78,6 +79,19 @@ palemu controls list                          # games with controls
 palemu controls export com.some.game game.json
 palemu controls import game.json com.some.game
 ```
+
+### Input sync
+
+Play one device and the others copy it: taps, drags, keys, game controls and zoom land on the same
+spot of each screen, whatever its size. Press the **two-screens button** on each window's toolbar
+to join, or:
+
+```bash
+palemu sync 1 2 3      # these devices copy the window in front
+palemu sync off
+```
+
+The window you're using leads; click another one and it leads instead.
 
 ### Look
 

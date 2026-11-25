@@ -10,7 +10,7 @@ from typing import Optional
 from .. import __version__, catalog
 from ..client import DaemonError
 from .common import daemon, die
-from .controls import cmd_controls
+from .controls import cmd_controls, cmd_sync
 from .doctor import cmd_doctor
 from .inside import cmd_adb, cmd_app, cmd_log, cmd_prop, cmd_shell
 from .instances import (cmd_clone, cmd_config, cmd_create, cmd_delete, cmd_devices, cmd_gsf, cmd_images, cmd_list,
@@ -202,6 +202,9 @@ def _controls_command(sub) -> None:
 
 def _host_commands(sub) -> None:
     _controls_command(sub)
+    c = sub.add_parser("sync", help="input sync: devices that do what the window in front does")
+    c.add_argument("members", nargs="*", metavar="ID", help="two devices or more, or 'off'; none: show the group")
+    c.set_defaults(fn=cmd_sync)
     sub.add_parser("doctor", help="check the host setup").set_defaults(fn=cmd_doctor)
     c = sub.add_parser("firewall", help="whether your firewall blocks devices' network; allow (or deny) adding "
                                          "rules that let them through (needs root)")

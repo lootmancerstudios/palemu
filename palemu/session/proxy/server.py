@@ -27,6 +27,7 @@ from .. import gbm
 from .common import BACKOFF_MAX, BACKOFF_START, FAIL_LIMIT, FAIL_WINDOW, log_error, recent_lines
 from .connection import Connection, status_lines
 from .gamepad import Gamepads
+from ... import syncgroup
 
 LISTEN_BACKLOG = 16
 CONTROL_READ = 4096
@@ -68,6 +69,8 @@ class Config:
         self.controls = "on"          # game controls from the keyboard and mouse (controls.py)
         self.app = ""                 # the package of the app in front, from Android (control lines)
         self.ime = False              # Android's on-screen keyboard is up: someone is typing
+        self.sync_members = []        # the input sync group's device ids (syncgroup.py)
+        self.sync_send = None         # sends a line to the group's other windows (Proxy.sync_send)
         # Invisible resize edges of our own (the border round the window, the grips inside the
         # picture's edges), for desktops that leave resizing to windows with their own title bar,
         # as GNOME does. Hyprland resizes windows itself, and blurs what is behind transparent
@@ -122,6 +125,9 @@ class Proxy:
         self.refuse_until = 0.0
         self.backoff = BACKOFF_START
         self.pads = Gamepads(self.sel, self._pad_input)
+        cfg.sync_members = syncgroup.read()
+        cfg.sync_send = self.sync_send
+        self.sync_sock = None
 
     def emit(self, ev: str) -> None:
         try:
@@ -190,7 +196,33 @@ class Proxy:
         if cmd == b"controls" and len(words) == 2 and user:
             self._each_session("controls_command", words[1].decode("ascii", "replace"))
             return True
-        return cmd in (b"app", b"controls")
+        if cmd == b"sync" and user:
+            self._sync_line([w.decode("ascii", "replace") for w in words[1:]])
+            return True
+        return cmd in (b"app", b"controls", b"sync")
+
+    # -- input sync (sync.py) -----------------------------------------------------------------
+
+    def _sync_line(self, words: list) -> None:
+        cfg = self.cfg
+        if words == ["reload"]:
+            cfg.sync_members = syncgroup.read()
+            self._each_session("sync_changed")
+        elif len(words) >= 2 and words[0] != cfg.id and words[0] in cfg.sync_members and cfg.id in cfg.sync_members:
+            self._each_session("sync_apply", words[1:])
+
+    def sync_send(self, line: str) -> None:
+        """A line from this window, the leader, to the group's other windows."""
+        if self.sync_sock is None:
+            self.sync_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            self.sync_sock.setblocking(False)
+        data = line.encode() + b"\n"
+        for iid in self.cfg.sync_members:
+            if iid != self.cfg.id:
+                try:
+                    self.sync_sock.sendto(data, syncgroup.control_path(iid))
+                except OSError:
+                    pass             # that device isn't running, or is too busy: it misses this one
 
     def _each_session(self, method: str, *args) -> None:
         for c in self.conns:

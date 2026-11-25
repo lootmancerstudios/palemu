@@ -21,12 +21,13 @@ from .pinch import PinchMixin
 from .fingers import FingersMixin
 from .controls import ControlsMixin
 from .pad import PadMixin
+from .sync import SyncMixin
 from .overlay import OverlayMixin
 from .windowstate import WindowStateMixin
 
 
 class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsMixin, WindowStateMixin,
-              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, PadMixin, OverlayMixin, ChromeMixin, ActionsMixin):
+              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, PadMixin, SyncMixin, OverlayMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
@@ -115,6 +116,7 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.watch = None         # (fd, done(bytes)) -> read fd to EOF from the main loop
         self.controls_init()      # game controls (controls.py) and their overlay (overlay.py)
         self.overlay_init()
+        self.sync_init()
 
     # -- helpers ------------------------------------------------------------------
     def new_id(self, kind):

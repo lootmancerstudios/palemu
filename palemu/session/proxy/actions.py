@@ -30,6 +30,8 @@ class ActionsMixin:
             self.toggle_fullscreen()
         elif action == "controls":
             self.overlay_edit(not self.ctl_editing)
+        elif action == "sync":
+            self.sync_toggle()
         elif action in ("zoom_in", "zoom_out"):
             self.pinch_by(ZOOM_STEP if action == "zoom_in" else 1 / ZOOM_STEP)
         elif action == "minimize" and w:

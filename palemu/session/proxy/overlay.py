@@ -86,15 +86,17 @@ class OverlayMixin:
         if not f or "overlay" not in f or not self.ovl_size:
             return
         w, h = self.ovl_size
-        status = ""
+        status = self.sync_status()
         if self.ctl_editing:
             controls = self.ovl_edit
         elif self.cfg.controls != "on" or self.cfg.ime or not self.ctl_profile:
             controls = None
         elif not self.ctl_on:
-            controls, status = [], "Controls off · F12"
+            controls, status = [], " · ".join(s for s in ("Controls off · F12", status) if s)
         else:
             controls = self.ctl_profile if self.ovl_hints else None
+        if controls is None and status:
+            controls = []
         self._overlay_input(f, "all" if self.ctl_editing else "none")
         if controls is None:
             if self.ovl_shown:

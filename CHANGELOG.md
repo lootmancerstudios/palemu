@@ -12,6 +12,11 @@
   moves a stick and the right stick turns the aim. Only the window in front reads the pad;
   `palemu doctor` says when a pad can't be read.
 
+**Input sync**
+- Devices in a sync group copy what is done on the window in front: taps, drags (the left mouse
+  button as a finger), keys, game controls, pads and pinch zoom, at the same place on each screen
+  whatever its size. Join from the toolbar's new two-screens button, or `palemu sync 1 2 3`.
+
 ## 0.1.4
 
 **Security**

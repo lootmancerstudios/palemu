@@ -72,3 +72,18 @@ def cmd_controls(o) -> None:
         except FileNotFoundError:
             die("no profile for " + name)
         print("Deleted the controls for " + name)
+
+
+def cmd_sync(o) -> None:
+    """`palemu sync`: show the input sync group, set it, or end it."""
+    from .. import syncgroup
+    from .common import daemon
+    if not o.members:
+        ids = syncgroup.read()
+        print("Input sync: " + (" ".join("#" + i for i in ids) if ids else "off"))
+        return
+    ids = [] if o.members == ["off"] else [daemon().resolve(r) for r in o.members]
+    if ids and len(ids) < 2:
+        die("give two devices or more (or 'off')")
+    ids = syncgroup.write(ids)
+    print("Input sync: " + (" ".join("#" + i for i in ids) + " (the window in front leads)" if ids else "off"))
