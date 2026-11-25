@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Moving and backing up devices**
+- `palemu export` saves a device to one file: its apps, their data and sign-ins, its settings,
+  and your game controls and macros for its apps. `palemu import` makes a device from it, on this
+  PC or another: as a copy (a new phone, sign in once; safe beside the original) or a restore (the
+  same phone, still signed in). Also in the device manager's menus.
+- The file leaves out Android's system image (fetched on import if missing) and anything tied to
+  the PC. Importing checks every entry before writing it, and refuses files from a newer Palemu.
+
 **AI agents**
 - `palemu mcp`: a Model Context Protocol server, so an AI agent can see a device's screen and its
   elements, tap, swipe, type, press keys, open and install apps, read logs, and use macros,

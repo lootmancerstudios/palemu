@@ -134,6 +134,19 @@ class Daemon:
         with (open(path, "rb") if path else tempfile.TemporaryFile()) as f:
             self.call("SetWallpaper", iid, dbus.types.UnixFd(f), timeout=60)
 
+    def export_device(self, iid: str, path: str, extras: str) -> int:
+        """Save a stopped device into path (created 0600: it holds sign-ins), with the extras
+        tar of the user's controls and macros."""
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as f, open(extras, "rb") as x:
+            return int(self.call("ExportDevice", iid, dbus.types.UnixFd(f), dbus.types.UnixFd(x),
+                                 timeout=LONG_TIMEOUT))
+
+    def import_device(self, path: str, extras_out: str, opts: dict) -> dict:
+        with open(path, "rb") as f, open(extras_out, "wb") as x:
+            return self.plain(self.call("ImportDevice", dbus.types.UnixFd(f), dbus.types.UnixFd(x),
+                                        dbus.Dictionary(opts, signature="ss"), timeout=LONG_TIMEOUT))
+
     def gsf_id(self, iid: str) -> str:
         return str(self.call("GetGsfId", iid, timeout=120))
 

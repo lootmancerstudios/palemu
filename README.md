@@ -148,6 +148,22 @@ palemu sync off
 
 The window you're using leads; click another one and it leads instead.
 
+### Moving or backing up a device
+
+Save a device to one file, with its apps, their data and sign-ins, its settings, and your game
+controls and macros for its apps, then make a device from it later or on another PC:
+
+```bash
+palemu export 2                    # ~/Farm.palemu
+palemu import Farm.palemu --copy   # a new phone: same apps and data, sign in to Google once
+palemu import Farm.palemu --restore  # the same phone, still signed in
+```
+
+Or **Export to a file…** in a device's menu and **Import a device…** in the main menu. Use a
+copy to play on two PCs at once; a restore is the same phone, so don't run it while the original
+runs. The file doesn't hold Android itself (the importing PC downloads it if it lacks that
+version), but it does hold the device's sign-ins: keep it as private as an unlocked phone.
+
 ### Look
 
 ```bash

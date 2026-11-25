@@ -2,7 +2,7 @@
 """What the main window's buttons and menus do to devices, one at a time or the checked ones."""
 import os
 
-from gi.repository import GLib
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from ..session import desktop
 from .dialogs import CloneDialog, InstanceDialog, restart_dialog, save_settings
@@ -146,6 +146,60 @@ class ActionsMixin:
                     self.toast("Installed {}".format(name))
             self._cli(iid, ["app", "install", iid, path], "Install failed", then=then)
         apk_dialog("Install APK").open(self, None, picked)
+
+    # -- a device as a file (palemu export / import) -----------------------------------------
+
+    def export_device(self, info: dict) -> None:
+        def picked(dialog, res):
+            try:
+                path = dialog.save_finish(res).get_path()
+            except GLib.Error:
+                return
+            if not path.endswith(".palemu"):
+                path += ".palemu"
+            self.toast("Exporting “{}”… (a few minutes)".format(info["name"]), timeout=LONG_TOAST_S)
+
+            def then(ok):
+                if ok:
+                    self.toast("Saved to {}. It holds the device's sign-ins: keep it private".format(path),
+                               timeout=LONG_TOAST_S)
+            self._cli(info["id"], ["export", info["id"], path], "Export failed", then=then)
+        name = "".join(c if c.isalnum() or c in "-_ ." else "_" for c in info["name"]).strip(" .") or "device"
+        Gtk.FileDialog(title="Export “{}”".format(info["name"]), initial_name=name + ".palemu").save(self, None, picked)
+
+    def import_device(self) -> None:
+        def picked(dialog, res):
+            try:
+                path = dialog.open_finish(res).get_path()
+            except GLib.Error:
+                return
+            ask = Adw.AlertDialog(
+                heading="Import “{}”".format(os.path.basename(path)),
+                body="As a copy: a new phone with the same apps, data, controls and macros. Sign in to Google "
+                     "once; safe to use beside the device it came from.\n\nAs a restore: the same phone, still "
+                     "signed in. Don't use it while the original runs anywhere.")
+            for rid, label in (("cancel", "Cancel"), ("restore", "Restore"), ("copy", "Copy")):
+                ask.add_response(rid, label)
+            ask.set_response_appearance("copy", Adw.ResponseAppearance.SUGGESTED)
+            ask.set_default_response("copy")
+            ask.connect("response", lambda _d, r: r in ("copy", "restore") and self._import_now(path, r))
+            ask.present(self)
+        f = Gtk.FileFilter()
+        f.set_name("Palemu devices")
+        f.add_pattern("*.palemu")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(f)
+        Gtk.FileDialog(title="Import a device", filters=filters).open(self, None, picked)
+
+    def _import_now(self, path: str, mode: str) -> None:
+        self.toast("Importing {}… (a few minutes)".format(os.path.basename(path)), timeout=LONG_TOAST_S)
+
+        def done(ok, out):
+            lines = [ln for ln in (out or "").splitlines() if ln.strip()]
+            said = next((ln for ln in lines if ln.startswith("Imported as")), lines[-1] if lines else "")
+            self.toast(said or ("Imported" if ok else "Import failed"), timeout=LONG_TOAST_S)
+            self.refresh()
+        self.backend.run_cli(["import", path, "--" + mode], done)
 
     def toggle_launcher(self, info: dict) -> None:
         if os.path.exists(desktop.launcher_path(info["id"])):

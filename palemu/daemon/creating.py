@@ -9,7 +9,9 @@ import contextlib
 import os
 import pwd
 import shutil
-from typing import Optional
+import secrets
+import tarfile
+from typing import Callable, Optional
 
 from gi.repository import GLib
 
@@ -17,7 +19,8 @@ from .. import catalog, paths, stock, stockctl
 from ..instance import Instance, validate_id
 from ..schema import ADMIN_SETTINGS, MAX_PROPS, SETTINGS, validate_prop, validate_setting
 from ..registry import allocate_index
-from . import images, rootfs, storage
+from . import images, rootfs, storage, transfer
+from .wallpaper import wallpaper_path
 from .errors import Error
 from .util import log, lxc_state
 
@@ -93,15 +96,22 @@ class CreateMixin:
     def _create_from(self, uid: int, opts: dict, clone_from: str, src_data: Optional[str], reset_ids: bool) -> str:
         settings, props, android, copy_system = self._from_source(clone_from, uid)
         _apply_options(opts, settings, props, uid)
+        # the copy of the source's data must run the source's Android
+        if android and settings.setdefault("android", android) != android:
+            raise Error("a copy runs its source's Android ({})".format(android), "InvalidArgs")
+        fill = (lambda inst: _fill_clone(inst, uid, clone_from, src_data, copy_system, reset_ids)) if src_data else None
+        return self._new_instance(uid, settings, props, "CLONING", fill)
+
+    def _new_instance(self, uid: int, settings: dict, props: dict, busy: str,
+                      fill: Optional[Callable[[Instance], None]]) -> str:
+        """A new instance with the lowest free number, from settings; fill (a clone's copy, an
+        import) puts its data in while it shows as busy. Returns its id."""
         # a directory left by a delete that failed half-way still holds its number
         index = allocate_index([int(n) for n in os.listdir(paths.INSTANCES_DIR) if n.isdigit()])
         iid = str(index)
         if os.path.exists(paths.instance_dir(iid)):
             raise Error("instance #{} already exists on disk".format(iid), "Exists")
         settings.setdefault("name", "Instance {}".format(iid))
-        # the copy of the source's data must run the source's Android
-        if android and settings.setdefault("android", android) != android:
-            raise Error("a copy runs its source's Android ({})".format(android), "InvalidArgs")
         android = settings.setdefault("android", catalog.DEFAULT)
         self.check_android(android, settings)
         image_id = images.latest(android) or images.install(android)
@@ -111,10 +121,10 @@ class CreateMixin:
         # The instance becomes visible with save(): hold its lock (Start waits) and mark it busy
         # until its data is complete
         with self.locks[iid]:
-            if src_data:
-                self.set_transient(iid, "CLONING")
-                # on disk too: a clone the daemon never finished (crash, power loss) is removed at
-                # the next start (reconcile) instead of booting on half its data
+            if fill:
+                self.set_transient(iid, busy)
+                # on disk too: an instance the daemon never finished filling (crash, power loss) is
+                # removed at the next start (reconcile) instead of booting on half its data
                 inst.cfg["instance"]["incomplete"] = "true"
             # from here the store's gc sees the instance (should one have removed its set since the
             # pick, its first start fetches the set again)
@@ -122,10 +132,10 @@ class CreateMixin:
                 inst.save()
             try:
                 rootfs.ensure_dirs(inst)
-                # before the copy: what it brings must never be usable from the host unguarded
+                # before the fill: what it brings must never be usable from the host unguarded
                 rootfs.guard_data(inst)
-                if src_data:
-                    _fill_clone(inst, uid, clone_from, src_data, copy_system, reset_ids)
+                if fill:
+                    fill(inst)
             except Exception:
                 storage.delete_instance_files(inst)
                 raise
@@ -187,6 +197,60 @@ class CreateMixin:
             raise Error("stop instance #{} before cloning it".format(src), "Busy")
         return sinst.data_dir, None
 
+    # -- a device as a file (transfer.py) -----------------------------------------------------
+
+    def _export(self, iid: str, uid: int, out_fd: int, extras_fd: int) -> int:
+        """Write a stopped instance into out_fd as a device file; returns the file's size."""
+        inst = self.load(iid)
+        self.check_owner(inst, uid)
+        if inst.index == 0:
+            raise Error("#0 is stock Waydroid's own data: clone it first, then export the clone", "InvalidArgs")
+        if self.transient.get(iid) or lxc_state(iid) != "STOPPED":
+            raise Error("stop #{} before exporting it".format(iid), "Busy")
+        self.set_transient(iid, "EXPORTING")
+        try:
+            identity = inst.cfg["instance"].get("identity")
+            if not identity:
+                identity = inst.cfg["instance"]["identity"] = secrets.token_hex(8)
+                inst.save()
+            manifest = transfer.manifest_for(dict(inst.cfg["instance"]), dict(inst.cfg["properties"]), inst.name,
+                                             identity, transfer.tree_size(inst.data_dir))
+            transfer.write_archive(out_fd, manifest, inst.data_dir, wallpaper_path(inst), extras_fd)
+            return os.fstat(out_fd).st_size
+        finally:
+            self.set_transient(iid, None)
+
+    def _import(self, uid: int, in_fd: int, extras_out_fd: int, opts: dict) -> dict:
+        """A new instance from a device file. opts: mode "copy" (a new phone: new identity, signed
+        out) or "restore" (the same phone), name. Returns its id and any warning."""
+        mode = opts.get("mode", "copy")
+        if mode not in ("copy", "restore"):
+            raise Error("mode is copy or restore", "InvalidArgs")
+        if self.at_user_limit(uid):
+            raise Error("instance limit reached ({} per user)".format(MAX_PER_USER), "LimitReached")
+        reader = transfer.Reader(in_fd)
+        extras = tarfile.open(fileobj=os.fdopen(os.dup(extras_out_fd), "wb"), mode="w|")
+        try:
+            m = transfer.check_manifest(reader.manifest_raw, trusted=uid == 0)
+            need = os.fstat(in_fd).st_size * 3
+            if shutil.disk_usage(paths.INSTANCES_DIR).free < need:
+                raise Error("not enough free space: the device needs about {} GB".format(need >> 30), "Failed")
+            settings = dict(m["settings"], android=m["android"])
+            name = opts.get("name") or m["name"]
+            if name:
+                settings["name"] = validate_setting("name", name)
+            identity = m["identity"] if mode == "restore" and m["identity"] else secrets.token_hex(8)
+            same = [i.id for i in self.all_instances()
+                    if mode == "restore" and i.cfg["instance"].get("identity") == identity]
+            iid = self._new_instance(uid, settings, m["properties"], "IMPORTING",
+                                     lambda inst: _fill_import(inst, uid, reader, extras, mode, identity))
+        finally:
+            reader.close()
+            extras.close()
+        warning = ("the same phone as #{}: don't run them at the same time".format(", #".join(same))
+                   if same else "")
+        return {"id": iid, "warning": warning}
+
     # -- deleting -----------------------------------------------------------------------------
 
     def _delete(self, iid: str) -> None:
@@ -238,5 +302,21 @@ def _fill_clone(inst: Instance, uid: int, clone_from: str, src_data: str, copy_s
         storage.reset_ids_offline(inst.data_dir)
         inst.cfg["instance"]["pending_id_reset"] = "true"
     inst.cfg["instance"]["cloned_from"] = clone_from
+    inst.cfg["instance"].pop("incomplete", None)
+    inst.save()
+
+
+def _fill_import(inst: Instance, uid: int, reader, extras, mode: str, identity: str) -> None:
+    """A device file's data into the new instance, every entry checked (transfer.Extractor)."""
+    ex = transfer.Extractor(inst.data_dir, wallpaper_path(inst), extras)
+    for m in reader.members():
+        ex.member(reader.tf, m)
+    ex.finish()
+    pw = pwd.getpwuid(uid)
+    os.chown(inst.data_dir, uid, pw.pw_gid, follow_symlinks=False)
+    if mode == "copy":
+        storage.reset_ids_offline(inst.data_dir)
+        inst.cfg["instance"]["pending_id_reset"] = "true"
+    inst.cfg["instance"]["identity"] = identity
     inst.cfg["instance"].pop("incomplete", None)
     inst.save()

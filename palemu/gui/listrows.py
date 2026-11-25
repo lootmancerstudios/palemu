@@ -17,7 +17,8 @@ BUSY = ("STARTING", "STOPPING", "CLONING", "DELETING")
 # The state dot's colour, as a style class (other states: accent; None: the text's own colour)
 STATE_STYLE = {"RUNNING": "success", "FROZEN": "warning", "STOPPED": None}
 STATE_LABEL = {"RUNNING": "Running", "FROZEN": "Paused", "STOPPED": "Stopped", "STARTING": "Starting…",
-               "STOPPING": "Stopping…", "CLONING": "Cloning…", "DELETING": "Deleting…"}
+               "STOPPING": "Stopping…", "CLONING": "Cloning…", "DELETING": "Deleting…",
+               "EXPORTING": "Exporting…", "IMPORTING": "Importing…"}
 
 
 def gigabytes(n) -> str:
@@ -93,6 +94,7 @@ class InstanceRow(Adw.ActionRow):
         self.insert_action_group("row", self.actions)
         self.add_action("settings", lambda: win.edit(me.info["id"]))
         self.add_action("clone", lambda: win.clone(me.info))
+        self.add_action("export", lambda: win.export_device(me.info))
         self.add_action("install", lambda: win.install_apk(me.info["id"]))
         self.add_action("launcher", lambda: win.toggle_launcher(me.info))
         self.add_action("delete", lambda: win.delete(me.info))
@@ -122,6 +124,7 @@ class InstanceRow(Adw.ActionRow):
         m.append("Remove from app grid" if has else "Add to app grid", "row.launcher")
         if self.info["id"] == "0":
             return m
+        m.append("Export to a file…", "row.export")
         danger = Gio.Menu()
         danger.append("Delete…", "row.delete")
         m.append_section(None, danger)

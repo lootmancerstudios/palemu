@@ -12,6 +12,7 @@ from ..client import DaemonError
 from .common import daemon, die
 from .controls import cmd_controls, cmd_macros, cmd_sync
 from .mcp import cmd_mcp
+from .transfer import cmd_export, cmd_import
 from .doctor import cmd_doctor
 from .inside import cmd_adb, cmd_app, cmd_log, cmd_prop, cmd_shell
 from .instances import (cmd_clone, cmd_config, cmd_create, cmd_delete, cmd_devices, cmd_gsf, cmd_images, cmd_list,
@@ -88,6 +89,20 @@ def _instance_commands(sub) -> None:
     c.add_argument("image", nargs="?")
     c.add_argument("--clear", action="store_true", help="back to Android's own")
     c.set_defaults(fn=cmd_wallpaper)
+
+    c = sub.add_parser("export", help="save a device to one file, to keep or move to another PC")
+    c.add_argument("id")
+    c.add_argument("file", nargs="?", help="where (default ~/<name>.palemu)")
+    c.set_defaults(fn=cmd_export)
+
+    c = sub.add_parser("import", help="make a device from an exported file")
+    c.add_argument("file")
+    how = c.add_mutually_exclusive_group()
+    how.add_argument("--copy", action="store_true", help="a new phone: same apps and data, sign in once")
+    how.add_argument("--restore", action="store_true", help="the same phone, still signed in")
+    c.add_argument("--name", help="its name here")
+    c.add_argument("--no-launcher", action="store_true", help="don't create a desktop launcher")
+    c.set_defaults(fn=cmd_import)
 
     c = sub.add_parser("gsf-id", help="print the Google Services Framework ID (for Play Store registration)")
     c.add_argument("id")

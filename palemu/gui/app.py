@@ -25,6 +25,7 @@ class Application(Adw.Application):
             self.win = MainWindow(self)
             for name, cb in (("start-all", self.win.start_all), ("stop-all", self.win.stop_all),
                              ("update-images", self.win.update_images), ("about", self.about),
+                             ("import", self.win.import_device),
                              ("uninstall", self.win.uninstall)):
                 a = Gio.SimpleAction.new(name, None)
                 a.connect("activate", lambda _a, _p, cb=cb: cb())

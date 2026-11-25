@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""`palemu export` and `palemu import`: a device as one file (daemon/transfer.py).
+
+The daemon reads and writes the device's data, as root. The user's own game controls and macros
+travel beside it in the same file: this side gathers them into a small tar the daemon puts in (it
+keeps those for the device's apps), and on import gets them back and adds them to the user's.
+"""
+import os
+import sys
+import tarfile
+import tempfile
+
+from .. import controlmap as cm
+from .. import macrostore as ms
+from ..client import DaemonError, stop_session
+from .common import daemon, die
+
+EXT = ".palemu"
+
+
+def build_extras(path: str) -> int:
+    """The user's controls and macros, as the small tar export sends along. Returns how many."""
+    n = 0
+    with tarfile.open(path, "w") as tf:
+        for folder, prefix, suffix in ((cm.profiles_dir(), "user/controls/", ".json"),
+                                       (ms.macros_dir(), "user/macros/", ms.EXT)):
+            try:
+                names = sorted(os.listdir(folder))
+            except OSError:
+                continue
+            for name in names:
+                full = os.path.join(folder, name)
+                if name.endswith(suffix) and os.path.isfile(full) and not os.path.islink(full):
+                    tf.add(full, prefix + name, recursive=False)
+                    n += 1
+    return n
+
+
+def merge_extras(path: str) -> tuple:
+    """The controls and macros an imported device brought, added to the user's: a profile only
+    for an app without one here, a macro unless an identical one exists. Returns (profiles,
+    macros) added."""
+    profiles = macros = 0
+    try:
+        tf = tarfile.open(path, "r:")
+    except (tarfile.TarError, OSError):
+        return 0, 0
+    existing = {(m.name, tuple(map(tuple, ((t, tuple(w)) for t, w in m.events))))
+                for m in (ms.load(x.id) for x in ms.list_all() if not x.error) if m}
+    with tf:
+        for member in tf:
+            if not member.isreg() or member.size > 4 << 20:
+                continue
+            parts = member.name.split("/")
+            if len(parts) != 3 or parts[0] != "user":
+                continue
+            text = tf.extractfile(member).read().decode("utf-8", "replace")
+            try:
+                if parts[1] == "controls" and parts[2].endswith(".json"):
+                    pkg = parts[2][:-5]
+                    if cm.valid_name(pkg) and cm.load(pkg) is None:
+                        cm.save(pkg, cm.parse(text))
+                        profiles += 1
+                elif parts[1] == "macros" and parts[2].endswith(ms.EXT):
+                    m = ms.parse(text)
+                    key = (m.name, tuple((t, tuple(w)) for t, w in m.events))
+                    if key not in existing:
+                        m.id, m.shortcut = "", None      # a new macro here; its key stays free
+                        ms.save(m)
+                        existing.add(key)
+                        macros += 1
+            except (cm.ProfileError, ms.MacroError, OSError):
+                continue
+    return profiles, macros
+
+
+def cmd_export(o) -> None:
+    d = daemon()
+    info = d.get(o.id)
+    path = os.path.abspath(os.path.expanduser(o.file or os.path.join("~", _file_name(info["name"]))))
+    if os.path.isdir(path):
+        path = os.path.join(path, _file_name(info["name"]))
+    if info["state"] != "STOPPED":
+        if sys.stdin.isatty() and input("#{} is running: stop it to export it? [Y/n] ".format(o.id)).strip().lower() \
+                not in ("", "y", "yes"):
+            die("not exported")
+        print("Stopping #{}...".format(o.id))
+        stop_session(o.id)
+        if d.get(o.id)["state"] != "STOPPED":
+            d.stop(o.id)
+    print("Exporting #{} “{}” to {} (this can take a few minutes)...".format(o.id, info["name"], path))
+    with tempfile.TemporaryDirectory() as tmp:
+        extras = os.path.join(tmp, "extras.tar")
+        build_extras(extras)
+        try:
+            size = d.export_device(o.id, path, extras)
+        except DaemonError as e:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            die(e)
+    print("Saved {} ({}).".format(path, _human(size)))
+    print("It holds the device's sign-ins: keep it as private as an unlocked phone.")
+
+
+def cmd_import(o) -> None:
+    path = os.path.abspath(os.path.expanduser(o.file))
+    if not os.path.isfile(path):
+        die("no such file: " + path)
+    mode = "restore" if o.restore else "copy" if o.copy else None
+    if mode is None:
+        if not sys.stdin.isatty():
+            die("say --copy (a new phone: sign in once, safe beside the original) or --restore (the same phone)")
+        print("Import as:\n  1. a copy: a new phone with the same apps and data; sign in to Google once.\n"
+              "     Safe to use beside the device it came from.\n"
+              "  2. a restore: the same phone, still signed in. Don't use it while the original runs.")
+        mode = "restore" if input("[1/2, default 1] ").strip() == "2" else "copy"
+    print("Importing {} as a {} (this can take a few minutes)...".format(os.path.basename(path), mode))
+    opts = {"mode": mode}
+    if o.name:
+        opts["name"] = o.name
+    d = daemon()
+    with tempfile.TemporaryDirectory() as tmp:
+        extras = os.path.join(tmp, "extras.tar")
+        try:
+            result = d.import_device(path, extras, opts)
+        except DaemonError as e:
+            die(e)
+        profiles, macros = merge_extras(extras)
+    iid = result["id"]
+    info = d.get(iid)
+    if not o.no_launcher:
+        from ..session import desktop
+        desktop.write_launcher(iid, info["name"])
+    print("Imported as #{} “{}”.".format(iid, info["name"]))
+    if profiles or macros:
+        print("Added {} game controls profile{} and {} macro{}.".format(
+            profiles, "" if profiles == 1 else "s", macros, "" if macros == 1 else "s"))
+    if result.get("warning"):
+        print("Note: " + result["warning"] + ".")
+    if mode == "copy":
+        print("It's a new phone: sign in to the Play Store once on it.")
+    print("Start it with: palemu start {}".format(iid))
+
+
+def _file_name(name: str) -> str:
+    safe = "".join(c if c.isalnum() or c in "-_ ." else "_" for c in name).strip(" .") or "device"
+    return safe + EXT
+
+
+def _human(n: int) -> str:
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return "{:.1f} {}".format(n, unit) if unit != "bytes" else "{} bytes".format(n)
+        n /= 1024
+    return str(n)

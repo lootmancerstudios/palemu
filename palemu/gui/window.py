@@ -63,6 +63,7 @@ class MainWindow(ActionsMixin, UninstallMixin, Adw.ApplicationWindow):
         menu.append("Start all", "app.start-all")
         menu.append("Stop all", "app.stop-all")
         menu.append("Check for Android updates", "app.update-images")
+        menu.append("Import a device…", "app.import")
         about = Gio.Menu()
         about.append("About", "app.about")
         if os.path.exists(UNINSTALL_SCRIPT):

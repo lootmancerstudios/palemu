@@ -46,7 +46,7 @@ AID_SYSTEM, AID_SHELL = 1000, 2000   # adb_keys is system:shell 0640, as Android
 ADB_KEYS_MAX = 1 << 20               # a few hundred keys; Android's adbd reads it whole too
 KEY_CODES = range(1, 768)            # evdev key codes (KEY_MAX is 0x2ff)
 LOG_MAX = 5 << 20
-BUSY = ("STARTING", "STOPPING", "CLONING", "DELETING")
+BUSY = ("STARTING", "STOPPING", "CLONING", "DELETING", "EXPORTING", "IMPORTING")
 
 
 def _regular_fd(fd, write: bool) -> int:
@@ -183,6 +183,54 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
             return error(Error("instance limit reached ({} per user)".format(MAX_PER_USER), "LimitReached"))
         # Creates are serialised: the lowest free number is reserved by creating its directory
         self.run_async("__create__", lambda: self._create(uid, _s(opts)), reply, error)
+
+    @_async_method("shh", "t")
+    def ExportDevice(self, iid, fd, extras_fd, sender, reply, error):
+        """Save a stopped instance into a file the caller opened for writing (palemu export),
+        with the caller's controls and macros for it (a small tar, extras_fd). Returns its size."""
+        try:
+            inst, uid = self._owned(iid, sender)
+            out = _regular_fd(fd, write=True)
+        except Error as e:
+            return error(e)
+        try:
+            extras = _regular_fd(extras_fd, write=False)
+        except Error as e:
+            os.close(out)
+            return error(e)
+
+        def work():
+            try:
+                return dbus.UInt64(self._export(inst.id, uid, out, extras))
+            finally:
+                os.close(out)
+                os.close(extras)
+        self.run_async(inst.id, work, reply, error, owner=uid)
+
+    @_async_method("hha{ss}", "a{ss}")
+    def ImportDevice(self, fd, extras_out_fd, opts, sender, reply, error):
+        """A new instance from a device file (palemu import). opts: mode copy|restore, name.
+        The file's controls and macros go back to the caller through extras_out_fd. Returns
+        {"id", "warning"}."""
+        uid = self.caller(sender)
+        try:
+            src = _regular_fd(fd, write=False)
+        except Error as e:
+            return error(e)
+        try:
+            extras = _regular_fd(extras_out_fd, write=True)
+        except Error as e:
+            os.close(src)
+            return error(e)
+
+        def work():
+            try:
+                return dbus.Dictionary(self._import(uid, src, extras, _s(opts)), signature="ss")
+            finally:
+                os.close(src)
+                os.close(extras)
+        # imports are creates: serialised with them, as the lowest free number is taken
+        self.run_async("__create__", work, reply, error)
 
     @_async_method("s", "")
     def Delete(self, iid, sender, reply, error):
