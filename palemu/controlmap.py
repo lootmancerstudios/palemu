@@ -15,6 +15,11 @@ picture's shorter side.
         {"type": "swipe", "key": "KEY_E", "x": 0.5, "y": 0.8, "x2": 0.5, "y2": 0.4, "ms": 120},
         {"type": "repeat", "key": "KEY_F", "x": 0.7, "y": 0.8, "rate": 10}]}
 
+A stick or an aim area also follows a gamepad's stick: "axis": "ABS_LEFT_STICK" or
+"ABS_RIGHT_STICK". Without one, a profile's first stick follows the left stick and its aim area the
+right one. Pad buttons bind like keys (BTN_SOUTH is A, and so on; the triggers are BTN_TL2 and
+BTN_TR2, the D-pad BTN_DPAD_*).
+
 Tap: a finger is down while the key is. Stick: four keys (up, left, down, right) move a finger
 round its centre. Aim: the mouse looks round (the pointer is held still) by dragging a finger, while
 the key is held ("hold") or from one press to the next ("toggle"). Fire: a tap while aiming. Swipe:
@@ -59,6 +64,7 @@ CODES.update({
 })
 NAMES = {v: k for k, v in CODES.items()}
 MOUSE_BUTTONS = frozenset(range(0x110, 0x118))
+AXES = (CODES["ABS_LEFT_STICK"], CODES["ABS_RIGHT_STICK"])
 TOGGLE_KEY = CODES["KEY_F12"]       # switches the controls off and on (for typing)
 
 # Short labels drawn on the picture
@@ -102,6 +108,7 @@ class Control:
     y2: float = 0.5
     ms: int = 120                       # swipe: how long it takes
     rate: float = 10.0                  # repeat: taps a second
+    axis: Optional[int] = None          # stick, aim: the pad stick it follows (AXES); None: the usual one
 
     def bound(self) -> list:
         """Every input code the control answers to."""
@@ -114,6 +121,8 @@ class Control:
             d["r"] = round(self.r, 4)
         else:
             d["key"] = NAMES.get(self.key) if self.key is not None else None
+        if self.type in ("stick", "aim") and self.axis is not None:
+            d["axis"] = NAMES[self.axis]
         if self.type == "aim":
             d.update(mode=self.mode, r=round(self.r, 4), sens=self.sens)
         elif self.type == "swipe":
@@ -154,6 +163,10 @@ def control_from_json(d: dict) -> Control:
         c.r = _fraction(d, "r", 0.12)
     else:
         c.key = _code(d.get("key"))
+    if c.type in ("stick", "aim") and d.get("axis") is not None:
+        c.axis = _code(d["axis"])
+        if c.axis not in AXES:
+            raise ProfileError("axis is ABS_LEFT_STICK or ABS_RIGHT_STICK")
     if c.type == "aim":
         c.mode = d.get("mode", "hold")
         if c.mode not in AIM_MODES:

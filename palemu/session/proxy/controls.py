@@ -47,6 +47,7 @@ class ControlsMixin:
         self.ctl_lock = None         # our zwp_locked_pointer_v1 while aiming
         self.ctl_relative = None     # our zwp_relative_pointer_v1
         self.controls_due = None     # (monotonic time,) of the next step
+        self.pad_init()
         self.controls_load()
 
     def controls_load(self) -> None:
@@ -179,7 +180,9 @@ class ControlsMixin:
         """Lift every finger the controls hold and stop aiming: focus went, the profile changed,
         the controls were switched off."""
         self._aim_stop()
+        self.pad_look = None
         self.fingers_up("ctl")
+        self.fingers_up("pad")
         self.ctl_sticks, self.ctl_swipes, self.ctl_repeats = {}, {}, {}
         self.ctl_down = set()
         self.controls_due = None
@@ -212,13 +215,14 @@ class ControlsMixin:
         reach = c.r * self._short_side()
         return dx / n * reach, dy / n * reach
 
-    def _aim(self, i: int, c) -> None:
+    def _aim(self, i: int, c, lock: bool = True) -> None:
         if self.ctl_aim:
             return
         if not self.finger_down(("aim",), *self._ctl_point(c.x, c.y)):
             return
         self.ctl_aim = {"i": i, "off": [0.0, 0.0]}
-        self._pointer_lock()
+        if lock:                      # a pad's stick turns the look: the pointer may roam
+            self._pointer_lock()
 
     def _aim_stop(self) -> None:
         if not self.ctl_aim:
@@ -266,6 +270,7 @@ class ControlsMixin:
                     rep[0] = now + TAP_DOWN_S
                 rep[1] = not rep[1]
             due.append(rep[0])
+        due += self.pad_step(now)
         self.controls_due = (min(due),) if due else None
         return self.fingers_frame()
 

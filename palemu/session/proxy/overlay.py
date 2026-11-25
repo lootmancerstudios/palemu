@@ -155,7 +155,7 @@ class OverlayMixin:
             return
         c = self.ovl_edit[i]
         if c.type == "stick":
-            self.ovl_msg = "Stick: press keys for up, left, down, right · wheel resizes"
+            self.ovl_msg = "Stick: press keys for up, left, down, right · lean a pad stick to follow it · wheel resizes"
         elif c.key is None:
             self.ovl_msg = "Press a key or mouse button for this {}".format(c.type)
         elif c.type == "aim":

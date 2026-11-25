@@ -8,6 +8,9 @@
   toolbar's new gamepad button, saved per game, and shared by every device.
 - F12 switches them off and on; they step aside while Android's keyboard is up.
 - `palemu controls` lists, exports and imports them, and switches a window's on or off.
+- Gamepads drive the same controls: buttons, triggers and the D-pad bind like keys, the left stick
+  moves a stick and the right stick turns the aim. Only the window in front reads the pad;
+  `palemu doctor` says when a pad can't be read.
 
 ## 0.1.4
 

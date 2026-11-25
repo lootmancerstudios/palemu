@@ -66,6 +66,10 @@ the key or mouse button for it. *Save* (or Enter) keeps them for that game; ever
 - **Fire**: a tap that only works while aiming, the left mouse button to start with
 - **Swipe** and **Repeat**: one drag, or taps over and over while the key is held
 
+**Gamepads** work on the same controls: bind a pad button like a key (select a control in the
+editor and press it). A profile's stick follows the left stick and its aim area the right one; lean
+another stick while one is selected to change that. Only the device window in front reads the pad.
+
 F12 switches the controls off and on, for typing; they also step aside while Android's own
 keyboard is up.
 

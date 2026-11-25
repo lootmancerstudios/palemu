@@ -67,6 +67,18 @@ def _desktop(r: Report) -> None:
     else:
         r.check(os.environ.get("WAYLAND_DISPLAY"), "Wayland session", "WAYLAND_DISPLAY not set")
         r.check(shutil.which("wl-copy"), "wl-clipboard installed", "wl-clipboard missing: no clipboard sharing")
+    _gamepads(r)
+
+
+def _gamepads(r: Report) -> None:
+    """Pads only show when there are any: none plugged in is no fault."""
+    from ..session.proxy import gamepad
+    pads = gamepad.joysticks()
+    if pads:
+        locked = gamepad.unreadable_joysticks()
+        r.check(not locked, "{} gamepad{} readable".format(len(pads), "" if len(pads) == 1 else "s"),
+                "gamepad{} not readable by you: {} (log in at the machine, or add yourself to the "
+                "input group)".format("" if len(locked) == 1 else "s", ", ".join(locked)))
 
 
 def _graphics(r: Report) -> None:

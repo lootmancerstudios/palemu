@@ -26,6 +26,7 @@ from . import common
 from .. import gbm
 from .common import BACKOFF_MAX, BACKOFF_START, FAIL_LIMIT, FAIL_WINDOW, log_error, recent_lines
 from .connection import Connection, status_lines
+from .gamepad import Gamepads
 
 LISTEN_BACKLOG = 16
 CONTROL_READ = 4096
@@ -120,6 +121,7 @@ class Proxy:
         self.failures = collections.deque()
         self.refuse_until = 0.0
         self.backoff = BACKOFF_START
+        self.pads = Gamepads(self.sel, self._pad_input)
 
     def emit(self, ev: str) -> None:
         try:
@@ -303,12 +305,32 @@ class Proxy:
                         c.pump()
                 except Exception:  # noqa: BLE001  same: a tooltip or a resize mustn't end the window
                     log_error("error in a delayed action")
+            self._pads_follow_focus()
+
+    def _pads_follow_focus(self) -> None:
+        """Pads are open while one of this device's windows has focus (gamepad.py)."""
+        try:
+            self.pads.set_active(self.cfg.controls == "on" and any(c.session in common.FOCUSED for c in self.conns))
+            self.pads.tick(time.monotonic())
+        except Exception:  # noqa: BLE001
+            log_error("error with the gamepads")
+
+    def _pad_input(self, kind: str, code: int, value) -> None:
+        for c in self.conns:
+            if c.session in common.FOCUSED:
+                try:
+                    c.session.pad_input(kind, code, value)
+                except Exception:  # noqa: BLE001
+                    log_error("error handling a gamepad")
+                c.pump()
 
     def _timeout(self) -> Optional[float]:
         """Until the sessions' next delayed action (a tooltip, following the display, a pinch step)."""
         due = [d[0] for c in self.conns
                for d in (c.session.tip_due, c.session.follow_due, c.session.gesture_due,
                          c.session.controls_due) if d]
+        if self.pads.scan_due:
+            due.append(self.pads.scan_due[0])
         return max(0.0, min(due) - time.monotonic()) if due else None
 
     def dump_state(self) -> None:

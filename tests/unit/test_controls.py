@@ -72,7 +72,7 @@ class RotationLinesTest(unittest.TestCase):
         self.assertEqual(rest, b"ap")
 
 
-class ControlsTest(unittest.TestCase):
+class ControlsBase(unittest.TestCase):
     def setUp(self):
         self.h = Harness(zoom="50")
         self.h.setup_globals()
@@ -110,6 +110,7 @@ class ControlsTest(unittest.TestCase):
             self.h.s2c.out.clear()
         return out
 
+class ControlsTest(ControlsBase):
     def test_tap_holds_a_finger_while_its_key_is_down(self):
         self.use(cm.Control("tap", 0.5, 0.25, key=SPACE))
         out = self.key(SPACE, 1)
@@ -259,6 +260,97 @@ class OverlayTest(unittest.TestCase):
         h.ev(msg(KBD, P.WL_KEYBOARD_EV_KEY, "uuuu", 10, 0, 1, 1))     # leaves
         self.assertFalse(h.s.ctl_editing)
         self.assertEqual(h.s.ctl_profile, [])
+
+
+class GamepadTest(unittest.TestCase):
+    def pad(self):
+        from palemu.session.proxy import gamepad
+        r, w = os.pipe()
+        os.set_blocking(r, False)
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        got = []
+        pad = gamepad.Pad("/dev/input/event99", r, lambda *a: got.append(a))
+        pad.axes = {gamepad.ABS_X: (0, 32767, 0.15), gamepad.ABS_Y: (0, 32767, 0.15),
+                    gamepad.ABS_RZ: (0, 255, 0.15)}
+        return gamepad, pad, w, got
+
+    def feed(self, gp, pad, w, *events):
+        os.write(w, b"".join(gp.EVENT.pack(0, 0, *e) for e in events))
+        pad.on_event(None, None)
+
+    def test_sticks_triggers_hats_and_buttons(self):
+        gp, pad, w, got = self.pad()
+        left = cm.CODES["ABS_LEFT_STICK"]
+        self.feed(gp, pad, w, (gp.EV_ABS, gp.ABS_X, 2000))                 # inside the dead zone
+        self.assertEqual(got[-1], ("stick", left, (0.0, 0.0)))
+        self.feed(gp, pad, w, (gp.EV_ABS, gp.ABS_X, 32767))
+        self.assertEqual(got[-1], ("stick", left, (1.0, 0.0)))
+        self.feed(gp, pad, w, (gp.EV_ABS, gp.ABS_Y, -32767))
+        self.assertEqual(got[-1], ("stick", left, (1.0, -1.0)))
+        got.clear()
+        self.feed(gp, pad, w, (gp.EV_ABS, gp.ABS_RZ, 200), (gp.EV_ABS, gp.ABS_RZ, 250),
+                  (gp.EV_KEY, cm.CODES["BTN_TR2"], 1), (gp.EV_ABS, gp.ABS_RZ, 10))
+        self.assertEqual(got, [("button", cm.CODES["BTN_TR2"], True), ("button", cm.CODES["BTN_TR2"], False)])
+        got.clear()
+        self.feed(gp, pad, w, (gp.EV_ABS, gp.ABS_HAT0X, -1), (gp.EV_ABS, gp.ABS_HAT0X, 0),
+                  (gp.EV_KEY, cm.CODES["BTN_SOUTH"], 1), (gp.EV_KEY, cm.CODES["BTN_SOUTH"], 2))
+        self.assertEqual(got, [("button", cm.CODES["BTN_DPAD_LEFT"], True),
+                               ("button", cm.CODES["BTN_DPAD_LEFT"], False),
+                               ("button", cm.CODES["BTN_SOUTH"], True)])       # autorepeat ignored
+
+    def test_pads_open_only_with_focus(self):
+        import selectors
+        from palemu.session.proxy import gamepad
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d))
+        path = os.path.join(d, "event5")
+        os.mkfifo(path)
+        keep = os.open(path, os.O_RDWR)           # a writer, so reads don't see EOF
+        self.addCleanup(os.close, keep)
+        sel = selectors.DefaultSelector()
+        pads = gamepad.Gamepads(sel, lambda *a: None)
+        with mock.patch.object(gamepad, "joysticks", lambda: [path]), \
+                mock.patch.object(gamepad.Pad, "__init__", lambda self, p, fd, cb: (
+                    setattr(self, "path", p), setattr(self, "fd", fd), setattr(self, "on_input", cb),
+                    setattr(self, "held", set()), setattr(self, "sticks", {}), setattr(self, "axes", {}))[0]):
+            pads.set_active(True)
+            self.assertEqual(list(pads.pads), [path])
+            pads.set_active(False)
+            self.assertEqual(pads.pads, {})
+        self.assertEqual(len(sel.get_map()), 0)
+
+
+class PadControlsTest(ControlsBase):
+    def test_buttons_and_sticks_drive_controls(self):
+        h = self.h
+        h.s.cfg.app = ""
+        self.use(cm.Control("tap", 0.9, 0.5, key=cm.CODES["BTN_SOUTH"]),
+                 cm.Control("stick", 0.5, 0.5, keys=[W, A, 31, D], r=0.1),
+                 cm.Control("aim", 0.25, 0.25, key=BTN_RIGHT, r=0.2))
+        h.s._focus(True)
+        h.s.pad_input("button", cm.CODES["BTN_SOUTH"], True)
+        self.assertEqual(len(self.touches(self.flush(), P.WL_TOUCH_EV_DOWN)), 1)
+        h.s.pad_input("stick", cm.CODES["ABS_LEFT_STICK"], (0.0, -1.0))
+        out = self.flush()
+        self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_DOWN)), 1)
+        self.assertAlmostEqual(P.fixed_to_float(self.touches(out, P.WL_TOUCH_EV_MOTION)[-1][3]), 360 - 72, delta=1)
+        h.s.pad_input("stick", cm.CODES["ABS_LEFT_STICK"], (0.0, 0.0))
+        self.assertEqual(len(self.touches(self.flush(), P.WL_TOUCH_EV_UP)), 1)
+        # the right stick turns the aim's look over the frames it leans
+        h.s.pad_input("stick", cm.CODES["ABS_RIGHT_STICK"], (1.0, 0.0))
+        self.assertTrue(h.s.ctl_aim)
+        self.assertIsNone(h.s.ctl_lock)                         # no pointer lock for a pad
+        moves = self.touches(self.run_ticks(5), P.WL_TOUCH_EV_MOTION)
+        self.assertGreater(len(moves), 2)
+        h.s.pad_input("stick", cm.CODES["ABS_RIGHT_STICK"], (0.0, 0.0))
+        self.assertIsNone(h.s.ctl_aim)
+        h.s._focus(False)
+
+    def flush(self):
+        out = parse(bytes(self.h.s2c.out))
+        self.h.s2c.out.clear()
+        return out
 
 
 def wp_palette(width):
