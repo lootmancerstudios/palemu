@@ -93,7 +93,8 @@ class WindowMixin:
                  "--upstream", upstream, "--id", self.iid, "--name", inst.name,
                  "--width", inst.get("width"), "--height", inst.get("height"), "--zoom", inst.get("zoom"),
                  "--theme", color_scheme(), "--close-action", inst.get("close_action"),
-                 "--clipboard", inst.get("clipboard"), "--wheel-zoom", inst.get("wheel_zoom")]
+                 "--clipboard", inst.get("clipboard"), "--wheel-zoom", inst.get("wheel_zoom"),
+                 "--controls", inst.get("controls")]
                 + (["--cpu-buffers", cpu_buffers] if cpu_buffers else [])
                 + (["--logical-pointer"] if android == "11" else [])
                 + (["--nested"] if getattr(self, "weston", None) is not None else []))
@@ -164,6 +165,8 @@ class WindowMixin:
                 self._zoom_timer = GLib.timeout_add(ZOOM_SAVE_DELAY_MS, self._save_zoom)
         elif ev.startswith("install "):           # an APK dropped on the window
             self.install_apk(ev[len("install "):])
+        elif ev.startswith("controls saved "):
+            log.info("game controls saved for %s", ev.split()[2])
         elif ev.startswith("action key "):
             log.info("sending key %s", ev.split()[2])
             self._async("SendKey", self.iid, dbus.UInt32(int(ev.split()[2])))

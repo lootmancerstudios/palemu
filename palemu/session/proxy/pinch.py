@@ -11,9 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from .. import wlproto as P
-from ..wlproto import msg
-from .common import MOD_CONTROL, PINCH_IDLE_S, PINCH_IDS, PINCH_STEP_S
+from .common import MOD_CONTROL, PINCH_IDLE_S, PINCH_STEP_S
 
 # How far apart the fingers may be, as fractions of the display's shorter side
 SPREAD_MIN, SPREAD_MAX = 0.05, 0.42
@@ -27,7 +25,6 @@ SETTLED = 0.5               # px: close enough to the target
 @dataclass
 class Pinch:
     """A pinch in progress, in the HWC's touch coordinates (Android's natural orientation)."""
-    touch: int              # the wl_touch the fingers are on
     surface: int            # the surface they went down on
     cx: float               # the point they spread around
     cy: float
@@ -40,10 +37,6 @@ class Pinch:
         nw, nh = self.size
         y = min(max(self.cy, 0.0), nh - 1.0)
         return [(min(max(self.cx + side * self.spread, 0.0), nw - 1.0), y) for side in (-1, 1)]
-
-
-def now_ms() -> int:
-    return int(time.monotonic() * 1000) & 0xffffffff
 
 
 class PinchMixin:
@@ -61,8 +54,7 @@ class PinchMixin:
     def pinch_by(self, factor: float, at: Optional[tuple] = None) -> None:
         """Pinch Android's display by factor (above 1 spreads the fingers: zoom in) around at,
         a (surface, x, y) in the HWC's coordinates, or the display's centre."""
-        touch = self.touch or self.own_touch
-        if not touch or not self.window or not self.res or factor == 1:
+        if not self.touch_device() or not self.window or not self.res or factor == 1:
             return
         nw, nh = self.natural_size()
         span = min(nw, nh)
@@ -72,20 +64,18 @@ class PinchMixin:
             self._pinch_lift()          # the fingers ran out of room: lift them and grip again
             p = None
         if p is None:
-            p = self._pinch_start(touch, at, (nw, nh), span * (START_IN if factor > 1 else START_OUT))
+            p = self._pinch_start(at, (nw, nh), span * (START_IN if factor > 1 else START_OUT))
         p.target = min(hi, max(lo, p.target * factor))
         p.last_input = time.monotonic()
         if not self.gesture_due:
             self.gesture_due = (p.last_input + PINCH_STEP_S,)
 
-    def _pinch_start(self, touch: int, at, size: tuple, spread: float) -> Pinch:
+    def _pinch_start(self, at, size: tuple, spread: float) -> Pinch:
         surface, cx, cy = at or (self.window.surface, size[0] / 2, size[1] / 2)
-        p = self.pinch = Pinch(touch, surface, cx, cy, spread, spread, size)
-        serial, t = self.last_serial, now_ms()
-        for touch_id, (x, y) in zip(PINCH_IDS, p.fingers()):
-            self.to_client(msg(touch, P.WL_TOUCH_EV_DOWN, "uuoiff", serial, t, surface, touch_id,
-                               P.float_to_fixed(x), P.float_to_fixed(y)))
-        self.to_client(msg(touch, P.WL_TOUCH_EV_FRAME))
+        p = self.pinch = Pinch(surface, cx, cy, spread, spread, size)
+        for i, (x, y) in enumerate(p.fingers()):
+            self.finger_down(("pinch", i), x, y, surface)
+        self.fingers_frame()
         return p
 
     def _pinch_step(self, now: float) -> bool:
@@ -100,11 +90,9 @@ class PinchMixin:
             if abs(step) < MIN_STEP:
                 step = math.copysign(min(MIN_STEP, abs(left)), left)
             p.spread += step
-            t = now_ms()
-            for touch_id, (x, y) in zip(PINCH_IDS, p.fingers()):
-                self.to_client(msg(p.touch, P.WL_TOUCH_EV_MOTION, "uiff", t, touch_id,
-                                   P.float_to_fixed(x), P.float_to_fixed(y)))
-            self.to_client(msg(p.touch, P.WL_TOUCH_EV_FRAME))
+            for i, (x, y) in enumerate(p.fingers()):
+                self.finger_move(("pinch", i), x, y)
+            self.fingers_frame()
         elif now - p.last_input >= PINCH_IDLE_S:
             self._pinch_lift()
             return True
@@ -115,7 +103,5 @@ class PinchMixin:
         p, self.pinch, self.gesture_due = self.pinch, None, None
         if p is None:
             return
-        t = now_ms()
-        for touch_id in PINCH_IDS:
-            self.to_client(msg(p.touch, P.WL_TOUCH_EV_UP, "uui", self.last_serial, t, touch_id))
-        self.to_client(msg(p.touch, P.WL_TOUCH_EV_FRAME))
+        self.fingers_up("pinch")
+        self.fingers_frame()

@@ -66,6 +66,7 @@ class InputMixin:
         self.last_serial = serial
         self.kbd_focus = None
         self._focus(False)
+        self.controls_release()           # keys held now will never be seen released
         if self.kbd_held:
             self.kbd_held = False
             return []
@@ -83,9 +84,15 @@ class InputMixin:
             return []
         w = self.window
         ours = key == KEY_F11 or (key == KEY_ESC and self.fullscreen)
+        if state == 1 and w and self.kbd_focus == w.surface and key == KEY_ESC and self.ctl_aim:
+            self.swallowed_keys.add(key)  # Esc lets go of the pointer before anything else
+            self.controls_release()
+            return []
         if state == 1 and w and self.kbd_focus == w.surface and ours:
             self.swallowed_keys.add(key)
             self.toggle_fullscreen(leave_only=(key == KEY_ESC))
+            return []
+        if self.overlay_key(key, state == 1) or self.controls_key(key, state == 1):
             return []
         return None
 
@@ -123,14 +130,30 @@ class InputMixin:
                 self._wheel_pinch(r)
             self.ptr_group_dropped = True
             return []
-        self.ptr_group_forwarded = True
-        if op == P.WL_POINTER_EV_BUTTON:
+        if op == P.WL_POINTER_EV_BUTTON and focus and focus[0] == "tree":
+            self.last_serial, _t, button, state = r.u(), r.u(), r.u(), r.u()
+            if self.controls_key(button, state == 1):
+                self.ptr_group_dropped = True     # a mouse button bound to a control
+                return []
+        elif op == P.WL_POINTER_EV_BUTTON:
             self.last_serial = r.u()
         elif op == P.WL_POINTER_EV_MOTION and focus and focus[0] == "tree":
             t, x, y = r.u(), r.f(), r.f()
             ux, uy = self.unscale_point(focus[1], x, y, pointer=True)
-            self.ptr_android = (focus[1], to_float(ux), to_float(uy))
+            last, self.ptr_android = self.ptr_android, (focus[1], to_float(ux), to_float(uy))
+            if self.ctl_aim:
+                # aiming with the pointer free (no pointer lock here): its moves turn the look
+                if last and last[0] == focus[1] and not self.ctl_lock:
+                    z = self.zoom or 1.0
+                    self.controls_pointer_motion((to_float(x) - self.ptr_raw[0]) / z,
+                                                 (to_float(y) - self.ptr_raw[1]) / z)
+                self.ptr_raw = (to_float(x), to_float(y))
+                self.ptr_group_dropped = True
+                return []
+            self.ptr_raw = (to_float(x), to_float(y))
+            self.ptr_group_forwarded = True
             return [msg(pid, op, "uff", t, ux, uy)]
+        self.ptr_group_forwarded = True
         return None
 
     def _pointer_enter(self, pid: int, op: int, r) -> Optional[list]:
@@ -153,6 +176,7 @@ class InputMixin:
         self.ptr_focus = ("tree", sid)
         ux, uy = self.unscale_point(sid, x, y, pointer=True)
         self.ptr_android = (sid, to_float(ux), to_float(uy))
+        self.ptr_raw = (to_float(x), to_float(y))
         return [msg(pid, op, "uoff", serial, sid, ux, uy)]
 
     def _pointer_leave(self, r) -> Optional[list]:
@@ -166,6 +190,8 @@ class InputMixin:
         return None
 
     def _pointer_on_frame(self, sid: int, op: int, r) -> None:
+        if self.overlay_pointer(sid, op, r):
+            return
         if op == P.WL_POINTER_EV_MOTION:
             r.u()
             self.ptr_pos = (to_float(r.f()), to_float(r.f()))
@@ -200,9 +226,11 @@ class InputMixin:
         if op in (P.WL_TOUCH_EV_FRAME, P.WL_TOUCH_EV_CANCEL):
             forwarded, dropped = self.touch_group
             self.touch_group = [False, False]
-            on_android = any(v[0] != "mine" for v in self.touches.values())
+            on_android = bool(self.fingers) or any(v[0] != "mine" for v in self.touches.values())
             if op == P.WL_TOUCH_EV_CANCEL:
                 self.touches = {}         # every touch is cancelled, ours and the HWC's
+                self.pinch = self.gesture_due = None
+                self.fingers_lost()
             return [] if dropped and not forwarded and not on_android else None
         return None
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Game controls**
+- Keys and mouse buttons can touch the screen: taps, a WASD stick, mouse aiming with the pointer
+  held still, fire buttons, swipes and repeated taps. They are placed on the game itself from the
+  toolbar's new gamepad button, saved per game, and shared by every device.
+- F12 switches them off and on; they step aside while Android's keyboard is up.
+- `palemu controls` lists, exports and imports them, and switches a window's on or off.
+
 ## 0.1.4
 
 **Security**

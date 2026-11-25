@@ -26,6 +26,7 @@ TOOLBAR = [
     None,
     ("zoom_in", "zoom-in-symbolic"),
     ("zoom_out", "zoom-out-symbolic"),
+    ("controls", "input-gaming-symbolic"),
     None,
     ("rotate", "object-rotate-right-symbolic"),
     ("screenshot", "camera-photo-symbolic"),
@@ -37,7 +38,7 @@ TOOLTIPS = {"settings": "Settings", "restart": "Restart", "back": "Back", "home"
             "volume_up": "Volume up", "volume_down": "Volume down", "screenshot": "Screenshot",
             "install": "Install APK", "fullscreen": "Fullscreen (F11)",
             "zoom_in": "Zoom in (Ctrl+wheel)", "zoom_out": "Zoom out (Ctrl+wheel)",
-            "rotate": "Portrait / landscape"}
+            "rotate": "Portrait / landscape", "controls": "Game controls (F12 turns them off)"}
 SEPARATOR_H = 9
 
 THEMES = {

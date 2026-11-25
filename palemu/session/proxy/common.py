@@ -15,8 +15,8 @@ RECV_SIZE = 65536             # bytes per socket read
 HIGH_WATER = 4 * 1024 * 1024  # bytes queued for one side before we stop reading the other
 FULL_UI_APP_ID = "Waydroid"   # the HWC's app id for the full-UI window (the HWC's name, not ours)
 OWN_DMABUF_NAME = 0xfff00000  # registry name of the zwp_linux_dmabuf_v1 we serve ourselves (buffers.py)
-# Pinch zoom (pinch.py): two fingers of our own on the HWC's wl_touch. The HWC indexes its
-# touch arrays by id, so they take small ids a touchscreen's first fingers leave free
+# Pinch zoom (pinch.py): two fingers of our own (fingers.py) on the HWC's wl_touch, which get
+# these ids when nothing else is touching
 PINCH_IDS = (8, 9)
 PINCH_STEP_S = 0.016        # a motion per frame: games read touches once per frame
 PINCH_IDLE_S = 0.2          # fingers lift once the wheel has been still this long

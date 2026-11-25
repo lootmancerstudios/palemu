@@ -18,11 +18,14 @@ from .dragdrop import DragDropMixin
 from .chrome import ChromeMixin
 from .actions import ActionsMixin
 from .pinch import PinchMixin
+from .fingers import FingersMixin
+from .controls import ControlsMixin
+from .overlay import OverlayMixin
 from .windowstate import WindowStateMixin
 
 
 class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsMixin, WindowStateMixin,
-              InputMixin, ClipboardMixin, DragDropMixin, PinchMixin, ChromeMixin, ActionsMixin):
+              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, OverlayMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
@@ -76,8 +79,11 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.kbd_held = False    # focus is on our frame with no window yet: keys are held back
         self.swallowed_keys = set()   # keys whose press we kept (F11, Esc): their release too
         self.ptr_android = None  # (surface, x, y): the pointer over Android, in the HWC's coordinates
+        self.ptr_raw = (0.0, 0.0)  # ... and where it was on that surface, as the compositor said
         self.fake_touch = False  # the compositor has no touch: the HWC gets a wl_touch of ours
         self.own_touch = None    # that wl_touch
+        self.fingers = {}        # our own fingers on Android (fingers.py): key -> touch id
+        self.fingers_moved = False   # finger events sent since the last touch frame
         self.pinch = None        # the pinch in progress (pinch_by)
         self.gesture_due = None  # (monotonic time,) of its next step
         self.touch_group = [False, False]   # forwarded, dropped
@@ -106,6 +112,8 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.drag_action = 0      # what the compositor chose for it
         self.drag_surface = None  # Android's surface under a drag the HWC gets
         self.watch = None         # (fd, done(bytes)) -> read fd to EOF from the main loop
+        self.controls_init()      # game controls (controls.py) and their overlay (overlay.py)
+        self.overlay_init()
 
     # -- helpers ------------------------------------------------------------------
     def new_id(self, kind):
@@ -149,6 +157,9 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         if self.gesture_due and now >= self.gesture_due[0]:
             self.gesture_due = None
             queued = self._pinch_step(now) or queued
+        if self.controls_due and now >= self.controls_due[0]:
+            self.controls_due = None
+            queued = self.controls_step(now) or queued
         return queued
 
     def request_apply(self):
@@ -171,17 +182,21 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
             self.to_server(msg(w.own_vp, P.WP_VIEWPORT_DESTROY))
         if w.frame:
             for key in ("tip_sub", "title_sub", "toolbar_sub", "border_sub", "border_vp", "backdrop_sub",
-                        "backdrop_vp", "grip_left_sub", "grip_left_vp", "grip_bottom_sub", "grip_bottom_vp"):
+                        "backdrop_vp", "grip_left_sub", "grip_left_vp", "grip_bottom_sub", "grip_bottom_vp",
+                        "overlay_sub"):
                 oid = w.frame.get(key)
                 if oid:
                     op = P.WL_SUBSURFACE_DESTROY if key.endswith("_sub") else P.WP_VIEWPORT_DESTROY
                     self.to_server(msg(oid, op))
-            for key in ("tip", "title", "toolbar", "border", "backdrop") + GRIP_KINDS:
+            for key in ("tip", "title", "toolbar", "border", "backdrop", "overlay") + GRIP_KINDS:
                 oid = w.frame.get(key)
                 if oid:
                     self.to_server(msg(oid, P.WL_SURFACE_DESTROY))
         self.window = None
         self.tip_due = self.tip_shown = None
+        self.controls_release()
+        self.ctl_editing = False
+        self.ovl_size, self.ovl_shown, self.ovl_input = None, False, None
 
     def _forget_surface(self, sid):
         s = self.surfaces.pop(sid, None)

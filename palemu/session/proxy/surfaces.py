@@ -44,10 +44,11 @@ class SurfacesMixin:
                 self.surfaces[parent].children.append(sid)
         w = self.window
         if w and w.frame and parent == w.surface:
-            # a new HWC layer would cover the toolbar's tooltip and our inside-edge grips
+            # a new HWC layer would cover the toolbar's tooltip, our inside-edge grips and the controls'
+            # overlay (placed last: right above the layer, under the others)
             return [msg(obj, op, "noo", new, sid, parent)] + [
                 msg(w.frame[kind + "_sub"], P.WL_SUBSURFACE_PLACE_ABOVE, "o", sid)
-                for kind in ("toolbar",) + GRIP_KINDS]
+                for kind in ("toolbar",) + GRIP_KINDS + ("overlay",) if kind + "_sub" in w.frame]
         return None
 
     def _viewporter_request(self, obj: int, op: int, r) -> Optional[list]:

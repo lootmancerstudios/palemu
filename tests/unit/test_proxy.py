@@ -1650,6 +1650,7 @@ class PinchTest(unittest.TestCase):
     def test_no_touch_offered_when_off(self):
         h = self.h
         h.s.cfg.wheel_zoom = "off"
+        h.s.cfg.controls = "off"
         out = h.ev(msg(SEAT, 0, "u", 3))
         self.assertEqual(args(out[0][2], "u"), [3])
 

@@ -34,6 +34,7 @@ ACTIONS = ("stop", "freeze", "none")
 ARM = ("houdini", "libndk", "none")
 CLIPBOARD = ("focus", "always", "off")
 WHEEL_ZOOM = ("ctrl", "wheel", "off")
+CONTROLS = ("on", "off")
 
 
 def host_memory_bytes() -> int:
@@ -179,6 +180,8 @@ SETTINGS = {
                   "its window has focus)|always|off (restart)"),
     "wheel_zoom": (_choice(WHEEL_ZOOM), "ctrl", "mouse wheel pinches to zoom in Android (games, maps): ctrl "
                    "(Ctrl+wheel)|wheel (the wheel alone)|off (restart)"),
+    "controls": (_choice(CONTROLS), "on", "game controls: keys and mouse buttons that touch Android, set up "
+                 "from the window's toolbar (F12 switches them off while playing) (restart)"),
     "android": (_choice(tuple(catalog.VERSIONS)), catalog.DEFAULT,
                 "Android version: " + "|".join(catalog.VERSIONS) + " (chosen at creation)"),
     "gpu": (_gpu, "auto", "graphics: auto (the GPU that shows the desktop, if usable; NVIDIA if none does) | "
@@ -196,7 +199,8 @@ ADMIN_SETTINGS = {"root", "system_writable"}
 
 # Settings that only take effect at the next start
 RESTART_SETTINGS = {"width", "height", "dpi", "cpus", "cpuset", "memory", "device_model",
-                    "system_writable", "root", "arm_translation", "gpu", "clipboard", "wheel_zoom"}
+                    "system_writable", "root", "arm_translation", "gpu", "clipboard", "wheel_zoom",
+                    "controls"}
 
 
 def setting_default(key: str) -> str:

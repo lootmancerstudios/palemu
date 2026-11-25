@@ -7,8 +7,8 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
 - **One device per account**: each has its own apps, Google sign-in, settings and window
 - **Google Play** on every device (Waydroid's official Android 13)
 - **Fast graphics** on AMD, Intel and NVIDIA (proprietary driver)
-- **Made for games**: portrait phone screens, pinch zoom with Ctrl+scroll or the toolbar, a
-  portrait/landscape button
+- **Made for games**: keys and mouse mapped onto the touchscreen (WASD sticks, mouse aiming),
+  portrait phone screens, pinch zoom with Ctrl+scroll or the toolbar, a portrait/landscape button
 - **Clone** a device for another account: the copy starts signed out, as a new phone
 - **Safe by design**: Android can't reach your files, your disks, your home network or the
   programs on your PC
@@ -52,6 +52,28 @@ the bottom. **Ctrl + mouse wheel** pinches to zoom in games.
 Sign in to Google on one device, then create the next one from the app (*New device*), or clone
 a device from its menu. A clone starts signed out with a new device identity: sign in to it with
 the other account. Never sign the same account in on two devices.
+
+### Game controls
+
+Press the **gamepad button** on the toolbar to put controls on the game: pick *Tap*, *Stick*,
+*Aim*, *Fire*, *Swipe* or *Repeat* from the palette, drag it where the game's button is, and press
+the key or mouse button for it. *Save* (or Enter) keeps them for that game; every device uses them.
+
+- **Tap**: a finger on that spot while the key is held
+- **Stick**: four keys (WASD to start with) push a finger round a joystick; the wheel resizes it
+- **Aim**: hold the right mouse button (or press a key to switch it on and off) and the mouse
+  looks round; the pointer stays put. Esc lets go
+- **Fire**: a tap that only works while aiming, the left mouse button to start with
+- **Swipe** and **Repeat**: one drag, or taps over and over while the key is held
+
+F12 switches the controls off and on, for typing; they also step aside while Android's own
+keyboard is up.
+
+```bash
+palemu controls list                          # games with controls
+palemu controls export com.some.game game.json
+palemu controls import game.json com.some.game
+```
 
 ### Look
 

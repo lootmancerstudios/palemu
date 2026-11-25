@@ -10,6 +10,7 @@ from typing import Optional
 from .. import __version__, catalog
 from ..client import DaemonError
 from .common import daemon, die
+from .controls import cmd_controls
 from .doctor import cmd_doctor
 from .inside import cmd_adb, cmd_app, cmd_log, cmd_prop, cmd_shell
 from .instances import (cmd_clone, cmd_config, cmd_create, cmd_delete, cmd_devices, cmd_gsf, cmd_images, cmd_list,
@@ -180,7 +181,27 @@ def _inside_commands(sub) -> None:
     c.set_defaults(fn=cmd_log)
 
 
+def _controls_command(sub) -> None:
+    c = sub.add_parser("controls", help="game controls: keys and mouse buttons that touch Android, per app")
+    acts = c.add_subparsers(dest="action", metavar="ACTION", required=True)
+    for a, text in (("on", "switch a window's controls on"), ("off", "switch them off (F12 in the window)"),
+                    ("toggle", "switch them on or off"), ("edit", "edit them on the window's picture"),
+                    ("reload", "read its app's profile again"), ("hints", "show or hide where they are")):
+        acts.add_parser(a, help=text).add_argument("id")
+    acts.add_parser("list", help="the profiles there are")
+    acts.add_parser("show", help="print a profile").add_argument("name", help="package name, or default")
+    e = acts.add_parser("export", help="save a profile to a file")
+    e.add_argument("name")
+    e.add_argument("file", nargs="?")
+    i = acts.add_parser("import", help="use a profile from a file for an app")
+    i.add_argument("file")
+    i.add_argument("name", help="package name, or default")
+    acts.add_parser("delete", help="delete a profile").add_argument("name")
+    c.set_defaults(fn=cmd_controls)
+
+
 def _host_commands(sub) -> None:
+    _controls_command(sub)
     sub.add_parser("doctor", help="check the host setup").set_defaults(fn=cmd_doctor)
     c = sub.add_parser("firewall", help="whether your firewall blocks devices' network; allow (or deny) adding "
                                          "rules that let them through (needs root)")

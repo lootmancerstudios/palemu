@@ -138,7 +138,8 @@ class RequestsMixin:
 
     def _own_touch_request(self, obj: int, op: int) -> list:
         if op == TOUCH_RELEASE:
-            self.own_touch = self.touch = self.pinch = None
+            self.own_touch = self.touch = self.pinch = self.gesture_due = None
+            self.fingers_lost()
             self.objs.pop(obj, None)
             if self.tr:
                 self.tr.iface.pop(obj, None)

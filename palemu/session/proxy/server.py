@@ -5,10 +5,13 @@ The session starts one proxy per device (`python -m palemu.session.proxy`). Andr
 to the socket it listens on as if it were the compositor; each connection is passed on to the real
 one (connection.py). The session writes to the proxy's stdin as things change (control lines, see
 Proxy.on_event) and reads one event per line from its stdout ("ready", "error <s>", "focus 0|1",
-"install <path>" and the like).
+"install <path>" and the like). The user's own programs (the command line, the device manager, other
+devices' proxies) reach it on a datagram socket beside the one the HWC connects to: "control",
+which only the user can write to and Android never sees (only the HWC's socket is bound into it).
 """
 import argparse
 import collections
+import re
 import gc
 import os
 import selectors
@@ -28,6 +31,9 @@ LISTEN_BACKLOG = 16
 CONTROL_READ = 4096
 MAX_SIDE = 16384            # px: a "size" line past this is a mistake, not a display
 ROTATIONS = (b"0", b"1", b"2", b"3")     # Surface.ROTATION_*
+CONTROL_SOCKET = "control"  # beside the HWC's socket (ControlSocket)
+DATAGRAM_MAX = 65536
+PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 
 
 class Config:
@@ -58,11 +64,42 @@ class Config:
         self.x11_fullscreen = False   # nested: that window is fullscreen (stdin, from the session)
         self.clipboard = "focus"      # the instance's clipboard setting (instance.CLIPBOARD)
         self.wheel_zoom = "ctrl"      # what makes the wheel pinch in Android (instance.WHEEL_ZOOM)
+        self.controls = "on"          # game controls from the keyboard and mouse (controls.py)
+        self.app = ""                 # the package of the app in front, from Android (control lines)
+        self.ime = False              # Android's on-screen keyboard is up: someone is typing
         # Invisible resize edges of our own (the border round the window, the grips inside the
         # picture's edges), for desktops that leave resizing to windows with their own title bar,
         # as GNOME does. Hyprland resizes windows itself, and blurs what is behind transparent
         # surfaces: there the strips would show, and leave faint trails as the window moves.
         self.resize_edges = not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+
+
+class ControlSocket:
+    """The user's datagram socket into the proxy: each datagram holds whole control lines."""
+
+    def __init__(self, proxy, path: str):
+        self.proxy, self.path = proxy, path
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        old = os.umask(0o177)                 # created 0600: no moment where others could write
+        try:
+            self.sock.bind(path)
+        finally:
+            os.umask(old)
+        self.sock.setblocking(False)
+
+    def on_event(self, _fileobj, _mask) -> None:
+        while True:
+            try:
+                data = self.sock.recv(DATAGRAM_MAX)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                return
+            self.proxy.control_lines(data.split(b"\n"), user=True)
 
 
 class Proxy:
@@ -111,11 +148,55 @@ class Proxy:
             self.sel.unregister(self.control_fd)
             return
         *lines, self.control_buf = (self.control_buf + data).split(b"\n")
+        self.control_lines(lines, user=False)
+
+    def listen_control(self) -> None:
+        """Open the user's control socket (ControlSocket) beside the HWC's."""
+        path = os.path.join(os.path.dirname(self.listen_path), CONTROL_SOCKET)
+        self.control_socket = ControlSocket(self, path)
+        self.sel.register(self.control_socket.sock, selectors.EVENT_READ, self.control_socket)
+
+    def control_lines(self, lines: list, user: bool) -> None:
+        """Lines from the session's pipe (user=False: it also carries what Android's rotation
+        loop prints) or the user's control socket (user=True)."""
         changed = False
         for line in lines:
-            changed = self._control_line(line.strip()) or changed
+            line = line.strip()
+            if not line:
+                continue
+            if self._session_line(line, user):
+                continue
+            changed = self._control_line(line) or changed
         if changed:
             self._turned()
+
+    def _session_line(self, line: bytes, user: bool) -> bool:
+        """A line for the windows' sessions rather than the proxy's settings: the app in front,
+        the on-screen keyboard, the game controls. True if it was one."""
+        words = line.split()
+        cmd = words[0]
+        if cmd == b"app" and len(words) == 2:
+            app = words[1].decode("ascii", "replace")
+            if valid_package(app) and app != self.cfg.app:
+                self.cfg.app = app
+                self._each_session("app_changed")
+            return True
+        if line in (b"ime 0", b"ime 1"):
+            self.cfg.ime = line == b"ime 1"
+            self._each_session("ime_changed")
+            return True
+        if cmd == b"controls" and len(words) == 2 and user:
+            self._each_session("controls_command", words[1].decode("ascii", "replace"))
+            return True
+        return cmd in (b"app", b"controls")
+
+    def _each_session(self, method: str, *args) -> None:
+        for c in self.conns:
+            try:
+                getattr(c.session, method)(*args)
+            except Exception:  # noqa: BLE001  one window's trouble mustn't stop the rest
+                log_error("error in " + method)
+            c.pump()
 
     def _control_line(self, line: bytes) -> bool:
         """Take in one control line. True if the open windows must follow it."""
@@ -226,7 +307,8 @@ class Proxy:
     def _timeout(self) -> Optional[float]:
         """Until the sessions' next delayed action (a tooltip, following the display, a pinch step)."""
         due = [d[0] for c in self.conns
-               for d in (c.session.tip_due, c.session.follow_due, c.session.gesture_due) if d]
+               for d in (c.session.tip_due, c.session.follow_due, c.session.gesture_due,
+                         c.session.controls_due) if d]
         return max(0.0, min(due) - time.monotonic()) if due else None
 
     def dump_state(self) -> None:
@@ -266,6 +348,7 @@ def parse_args(argv: Optional[list]) -> argparse.Namespace:
     p.add_argument("--logical-pointer", action="store_true", help="Android 11: pointer positions stay turned")
     p.add_argument("--clipboard", default="focus", choices=("focus", "always", "off"))
     p.add_argument("--wheel-zoom", default="ctrl", choices=("ctrl", "wheel", "off"))
+    p.add_argument("--controls", default="on", choices=("on", "off"))
     p.add_argument("--nested", action="store_true", help="upstream is the session's Weston on X11 (Config.nested)")
     return p.parse_args(argv)
 
@@ -276,7 +359,13 @@ def config_from(o: argparse.Namespace) -> Config:
     cfg.nested = o.nested
     cfg.clipboard = o.clipboard
     cfg.wheel_zoom = o.wheel_zoom
+    cfg.controls = o.controls
     return cfg
+
+
+def valid_package(name: str) -> bool:
+    """An Android package name (com.example.game): what may name a controls profile file."""
+    return 0 < len(name) <= 255 and bool(PACKAGE_RE.fullmatch(name))
 
 
 def log_path(inst_id: str) -> str:
@@ -293,6 +382,10 @@ def main(argv: Optional[list] = None) -> None:
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     proxy = Proxy(o.listen, o.upstream, cfg)
     proxy.watch_control(sys.stdin.fileno())
+    try:
+        proxy.listen_control()
+    except OSError as e:
+        sys.stderr.write("proxy: no control socket: {}\n".format(e))
     signal.signal(signal.SIGUSR1, lambda *_: proxy.dump_state())
     try:
         proxy.run()

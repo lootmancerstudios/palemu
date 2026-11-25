@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Game controls: keys and mouse buttons that touch Android (controlmap.py's profiles).
+
+Mobile games are played with fingers. A profile places controls on the picture; the keys bound
+to them are kept from Android and move fingers of our own instead (fingers.py): a tap held while
+its key is, a stick pushed round by four keys, an area the mouse looks round with (the pointer
+held still, its motion dragging a finger), a swipe, a tap repeated. Keys no control uses reach
+Android as before, and F12 switches the controls off and on, for typing; they also stand aside
+while Android's on-screen keyboard is up.
+
+The profile follows the app in front (the "app" control line); the overlay (overlay.py) shows
+where each control is and edits them.
+"""
+import math
+import time
+
+from ... import controlmap as cm
+from .. import wlproto as P
+from ..wlproto import msg
+
+STEP_S = 0.016              # a step per frame: games read touches once per frame
+STICK_EASE = 0.5            # the share of the way to its target a stick finger moves each step
+STICK_MIN_STEP = 4.0        # px
+TAP_DOWN_S = 0.035          # how long a repeated tap's finger stays down
+LOCK_PERSISTENT = 2         # zwp_pointer_constraints_v1.lifetime
+POINTER_CONSTRAINTS_LOCK = 1
+RELATIVE_POINTER_GET = 1
+DESTROY = 0
+RELATIVE_MOTION = 0         # zwp_relative_pointer_v1.relative_motion
+
+
+class ControlsMixin:
+    """Loads the app's profile and turns the input bound in it into fingers."""
+
+    # -- state --------------------------------------------------------------------------------
+
+    def controls_init(self) -> None:
+        self.ctl_on = True           # F12: the user's switch
+        self.ctl_name = cm.DEFAULT_PROFILE
+        self.ctl_profile = []        # [Control]
+        self.ctl_bound = {}          # input code -> [index of a control it drives]
+        self.ctl_down = set()        # codes whose press we kept from Android: their release too
+        self.ctl_sticks = {}         # index -> {"dirs": set of 0-3, "off": [dx, dy]} (view px)
+        self.ctl_aim = None          # {"i": index, "off": [dx, dy]} while aiming
+        self.ctl_swipes = {}         # index -> start time
+        self.ctl_repeats = {}        # index -> [next time, finger down?]
+        self.ctl_lock = None         # our zwp_locked_pointer_v1 while aiming
+        self.ctl_relative = None     # our zwp_relative_pointer_v1
+        self.controls_due = None     # (monotonic time,) of the next step
+        self.controls_load()
+
+    def controls_load(self) -> None:
+        self.ctl_name, self.ctl_profile = cm.load_for(self.cfg.app)
+        self._controls_index()
+
+    def _controls_index(self) -> None:
+        self.ctl_bound = {}
+        for i, c in enumerate(self.ctl_profile):
+            for code in c.bound():
+                self.ctl_bound.setdefault(code, []).append(i)
+
+    def controls_live(self) -> bool:
+        """Do bound keys drive fingers right now?"""
+        return (self.cfg.controls == "on" and self.ctl_on and not self.cfg.ime and bool(self.ctl_profile)
+                and self.window is not None and not getattr(self, "ctl_editing", False))
+
+    # -- from the proxy's control lines -------------------------------------------------------
+
+    def app_changed(self) -> None:
+        """Another app came to the front: its profile takes over."""
+        self.controls_release()
+        self.controls_load()
+        self.overlay_changed()
+
+    def ime_changed(self) -> None:
+        if self.cfg.ime:
+            self.controls_release()
+        self.overlay_changed()
+
+    def controls_command(self, word: str) -> None:
+        """`palemu controls on|off|toggle|edit|reload|hints <id>`."""
+        if word in ("on", "off", "toggle"):
+            self.ctl_on = not self.ctl_on if word == "toggle" else word == "on"
+            self.controls_release()
+            self.overlay_changed()
+        elif word == "reload":
+            self.controls_release()
+            self.controls_load()
+            self.overlay_changed()
+        elif word == "edit":
+            self.overlay_edit(True)
+        elif word == "hints":
+            self.ovl_hints = not self.ovl_hints
+            self.overlay_changed()
+
+    # -- input --------------------------------------------------------------------------------
+
+    def controls_key(self, code: int, pressed: bool) -> bool:
+        """A key or button for Android: True if the controls took it (it never reaches Android)."""
+        if code == cm.TOGGLE_KEY and self.cfg.controls == "on" and self.ctl_profile:
+            if pressed:
+                self.controls_command("toggle")
+            return True
+        if not pressed and code in self.ctl_down:
+            self.ctl_down.discard(code)
+            self._controls_input(code, False)
+            return True
+        if not pressed or not self.controls_live():
+            return False
+        if self._controls_input(code, True):
+            self.ctl_down.add(code)
+            return True
+        return False
+
+    def _controls_input(self, code: int, pressed: bool) -> bool:
+        took = False
+        now = time.monotonic()
+        for i in self.ctl_bound.get(code, ()):
+            c = self.ctl_profile[i]
+            if c.type == "tap" or (c.type == "fire" and (self.ctl_aim or not pressed)):
+                if pressed:
+                    took = self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)) or took
+                else:
+                    self.finger_up(("ctl", i))
+            elif c.type == "stick":
+                self._stick_key(i, c, c.keys.index(code), pressed)
+                took = True
+            elif c.type == "aim":
+                if c.mode == "hold":
+                    self._aim(i, c) if pressed else self._aim_stop()
+                elif pressed:
+                    self._aim_stop() if self.ctl_aim else self._aim(i, c)
+                took = True
+            elif c.type == "swipe" and pressed:
+                if self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)):
+                    self.ctl_swipes[i] = now
+                    self._controls_soon(now)
+                took = True
+            elif c.type == "repeat":
+                if pressed:
+                    self.ctl_repeats[i] = [now, False]
+                    self._controls_soon(now)
+                else:
+                    self.ctl_repeats.pop(i, None)
+                    self.finger_up(("ctl", i))
+                took = True
+        self.fingers_frame()
+        return took or not pressed
+
+    def controls_pointer_motion(self, dx: float, dy: float) -> bool:
+        """Mouse motion (unlocked: from wl_pointer.motion) while aiming drags the aim finger.
+        True if the controls took it."""
+        if not self.ctl_aim:
+            return False
+        c, aim = self.ctl_profile[self.ctl_aim["i"]], self.ctl_aim
+        aim["off"][0] += dx * c.sens
+        aim["off"][1] += dy * c.sens
+        limit = c.r * self._short_side()
+        if math.hypot(*aim["off"]) > limit:
+            # the finger reached the area's edge: lift it and put it down again in the middle, as
+            # a thumb does, so the look can go on turning
+            self.finger_up(("aim",))
+            self.fingers_frame()
+            aim["off"] = [dx * c.sens, dy * c.sens]
+            self.finger_down(("aim",), *self._ctl_point(c.x, c.y))
+        self.finger_move(("aim",), *self._ctl_point(c.x, c.y, *aim["off"]))
+        self.fingers_frame()
+        return True
+
+    def controls_relative_event(self, payload: bytes) -> None:
+        """zwp_relative_pointer_v1.relative_motion, on our own object."""
+        r = P.Reader(payload)
+        r.u(), r.u()
+        dx, dy = P.fixed_to_float(r.f()), P.fixed_to_float(r.f())
+        if self.ctl_lock:
+            self.controls_pointer_motion(dx, dy)
+
+    def controls_release(self) -> None:
+        """Lift every finger the controls hold and stop aiming: focus went, the profile changed,
+        the controls were switched off."""
+        self._aim_stop()
+        self.fingers_up("ctl")
+        self.ctl_sticks, self.ctl_swipes, self.ctl_repeats = {}, {}, {}
+        self.ctl_down = set()
+        self.controls_due = None
+        self.fingers_frame()
+
+    # -- the kinds of control -----------------------------------------------------------------
+
+    def _stick_key(self, i: int, c, direction: int, pressed: bool) -> None:
+        st = self.ctl_sticks.get(i)
+        if pressed:
+            if st is None:
+                if not self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)):
+                    return
+                st = self.ctl_sticks[i] = {"dirs": set(), "off": [0.0, 0.0]}
+            st["dirs"].add(direction)
+        elif st:
+            st["dirs"].discard(direction)
+        if st is not None and not st["dirs"]:
+            del self.ctl_sticks[i]
+            self.finger_up(("ctl", i))
+        self._controls_soon(time.monotonic())
+
+    def _stick_target(self, c, dirs: set) -> tuple:
+        # keys: up, left, down, right
+        dx = (3 in dirs) - (1 in dirs)
+        dy = (2 in dirs) - (0 in dirs)
+        n = math.hypot(dx, dy)
+        if not n:
+            return 0.0, 0.0
+        reach = c.r * self._short_side()
+        return dx / n * reach, dy / n * reach
+
+    def _aim(self, i: int, c) -> None:
+        if self.ctl_aim:
+            return
+        if not self.finger_down(("aim",), *self._ctl_point(c.x, c.y)):
+            return
+        self.ctl_aim = {"i": i, "off": [0.0, 0.0]}
+        self._pointer_lock()
+
+    def _aim_stop(self) -> None:
+        if not self.ctl_aim:
+            return
+        self.ctl_aim = None
+        self.finger_up(("aim",))
+        # fire buttons still down lift with the aim
+        for i, c in enumerate(self.ctl_profile):
+            if c.type == "fire":
+                self.finger_up(("ctl", i))
+        self._pointer_unlock()
+
+    def controls_step(self, now: float) -> bool:
+        """One step of what moves on its own: sticks easing to where their keys push them,
+        swipes, repeated taps. True if messages were queued."""
+        due = []
+        for i, st in self.ctl_sticks.items():
+            c = self.ctl_profile[i]
+            tx, ty = self._stick_target(c, st["dirs"])
+            ox, oy = st["off"]
+            left = math.hypot(tx - ox, ty - oy)
+            if left > 0.5:
+                step = max(left * STICK_EASE, min(STICK_MIN_STEP, left))
+                st["off"] = [ox + (tx - ox) * step / left, oy + (ty - oy) * step / left]
+                self.finger_move(("ctl", i), *self._ctl_point(c.x, c.y, *st["off"]))
+                due.append(now + STEP_S)
+        for i, start in list(self.ctl_swipes.items()):
+            c = self.ctl_profile[i]
+            t = (now - start) * 1000 / c.ms
+            if t >= 1:
+                self.finger_move(("ctl", i), *self._ctl_point(c.x2, c.y2))
+                self.fingers_frame()
+                self.finger_up(("ctl", i))
+                del self.ctl_swipes[i]
+                continue
+            self.finger_move(("ctl", i), *self._ctl_point(c.x + (c.x2 - c.x) * t, c.y + (c.y2 - c.y) * t))
+            due.append(now + STEP_S)
+        for i, rep in self.ctl_repeats.items():
+            c = self.ctl_profile[i]
+            if now >= rep[0]:
+                if rep[1]:
+                    self.finger_up(("ctl", i))
+                    rep[0] = now + max(STEP_S, 1 / c.rate - TAP_DOWN_S)
+                elif self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)):
+                    rep[0] = now + TAP_DOWN_S
+                rep[1] = not rep[1]
+            due.append(rep[0])
+        self.controls_due = (min(due),) if due else None
+        return self.fingers_frame()
+
+    def _controls_soon(self, now: float) -> None:
+        if not self.controls_due or self.controls_due[0] > now:
+            self.controls_due = (now,)
+
+    # -- where ---------------------------------------------------------------------------------
+
+    def _short_side(self) -> float:
+        vw, vh = self.view() or (1, 1)
+        return float(min(vw, vh))
+
+    def _ctl_point(self, fx: float, fy: float, dx: float = 0.0, dy: float = 0.0) -> tuple:
+        """A control's point (fractions of the picture as shown) moved by (dx, dy) shown pixels, in
+        the HWC's touch coordinates."""
+        vw, vh = self.view() or (1, 1)
+        return self.view_px_to_touch(fx * vw + dx, fy * vh + dy)
+
+    # -- holding the pointer still while aiming -----------------------------------------------
+
+    def _pointer_lock(self) -> None:
+        if not self.pointer:
+            return
+        rel_mgr = self._bind("zwp_relative_pointer_manager_v1", 1)
+        if rel_mgr and not self.ctl_relative:
+            self.ctl_relative = self.new_id("relative_pointer")
+            self.to_server(msg(rel_mgr, RELATIVE_POINTER_GET, "no", self.ctl_relative, self.pointer))
+        constraints = self._bind("zwp_pointer_constraints_v1", 1)
+        focus = self.ptr_focus[1] if self.ptr_focus and self.ptr_focus[0] == "tree" else None
+        if constraints and rel_mgr and focus and not self.ctl_lock:
+            self.ctl_lock = self.new_id("locked_pointer")
+            self.to_server(msg(constraints, POINTER_CONSTRAINTS_LOCK, "nooou", self.ctl_lock, focus,
+                               self.pointer, 0, LOCK_PERSISTENT))
+
+    def _pointer_unlock(self) -> None:
+        if self.ctl_lock:
+            self.to_server(msg(self.ctl_lock, DESTROY))
+            self.mine[self.ctl_lock] = "locked_pointer (destroyed)"
+            self.ctl_lock = None

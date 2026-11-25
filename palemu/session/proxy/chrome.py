@@ -82,6 +82,8 @@ class ChromeMixin:
         self.to_server(msg(comp, P.WL_COMPOSITOR_CREATE_REGION, "n", region))
         self.to_server(msg(f["tip"], P.WL_SURFACE_SET_INPUT_REGION, "o", region))
         self.to_server(msg(region, P.WL_REGION_DESTROY))
+        # the game controls' overlay on the picture (overlay.py), above it and below the grips
+        self.overlay_create(f)
         w.frame = f
         self.surface_kinds = {f[part]: part for part in INPUT_PARTS}
 
@@ -114,6 +116,7 @@ class ChromeMixin:
         ox, oy = self.area_origin()
         out = self._backdrop_update(f)
         out.append(msg(f["backdrop_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox, oy))
+        out.extend(self.overlay_messages())
         if self.cfg.nested and f["sizes"].get("title") != HIDDEN:
             out.extend(self._hide_part(f, "title"))        # the X11 window manager draws one
         if self.fullscreen or not self.cfg.frame:
@@ -260,6 +263,9 @@ class ChromeMixin:
     def _own_object_event(self, obj: int, op: int, payload: bytes) -> None:
         """An event for an object of ours: a frame buffer the compositor is done with."""
         kind = self.mine.get(obj)
+        if kind == "relative_pointer" and op == 0:                 # relative_motion: aiming
+            self.controls_relative_event(payload)
+            return
         if kind in ("buffer_shm", "buffer_pixel") and op == 0:     # wl_buffer.release
             # destroyed once: Hyprland can release a buffer twice, and a second destroy (before the
             # compositor's delete_id) names a dead object, which ends the connection
