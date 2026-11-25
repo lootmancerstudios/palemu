@@ -196,10 +196,13 @@ class Proxy:
         if cmd == b"controls" and len(words) == 2 and user:
             self._each_session("controls_command", words[1].decode("ascii", "replace"))
             return True
+        if cmd == b"macro" and user and len(words) >= 2:
+            self._each_session("macro_command", [w.decode("ascii", "replace") for w in words[1:]])
+            return True
         if cmd == b"sync" and user:
             self._sync_line([w.decode("ascii", "replace") for w in words[1:]])
             return True
-        return cmd in (b"app", b"controls", b"sync")
+        return cmd in (b"app", b"controls", b"sync", b"macro")
 
     # -- input sync (sync.py) -----------------------------------------------------------------
 
@@ -360,7 +363,7 @@ class Proxy:
         """Until the sessions' next delayed action (a tooltip, following the display, a pinch step)."""
         due = [d[0] for c in self.conns
                for d in (c.session.tip_due, c.session.follow_due, c.session.gesture_due,
-                         c.session.controls_due) if d]
+                         c.session.controls_due, c.session.macro_due) if d]
         if self.pads.scan_due:
             due.append(self.pads.scan_due[0])
         return max(0.0, min(due) - time.monotonic()) if due else None

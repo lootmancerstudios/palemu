@@ -92,9 +92,9 @@ class InputMixin:
             self.swallowed_keys.add(key)
             self.toggle_fullscreen(leave_only=(key == KEY_ESC))
             return []
-        if self.overlay_key(key, state == 1) or self.controls_key(key, state == 1):
+        if self.overlay_key(key, state == 1) or self.macro_key(key, state == 1) or self.controls_key(key, state == 1):
             return []
-        self.sync_key(key, state == 1)
+        self.capture_key(key, state == 1)
         return None
 
     def _focus(self, on: bool) -> None:
@@ -139,7 +139,7 @@ class InputMixin:
             if button == P.BTN_LEFT and self.ptr_android:
                 # followers get the leader's left button as a touch
                 self.sync_ptr = state == 1
-                self.sync_touch("down" if self.sync_ptr else "up", "p", *self.ptr_android[1:])
+                self.capture_touch("down" if self.sync_ptr else "up", "p", *self.ptr_android[1:])
         elif op == P.WL_POINTER_EV_BUTTON:
             self.last_serial = r.u()
         elif op == P.WL_POINTER_EV_MOTION and focus and focus[0] == "tree":
@@ -158,7 +158,7 @@ class InputMixin:
             self.ptr_raw = (to_float(x), to_float(y))
             self.ptr_group_forwarded = True
             if self.sync_ptr:
-                self.sync_touch("move", "p", *self.ptr_android[1:])
+                self.capture_touch("move", "p", *self.ptr_android[1:])
             return [msg(pid, op, "uff", t, ux, uy)]
         self.ptr_group_forwarded = True
         return None
@@ -256,7 +256,7 @@ class InputMixin:
         if not on_android:
             return None
         ux, uy = self.unscale_point(sid, x, y)
-        self.sync_touch("down", "t{}".format(point), to_float(ux), to_float(uy))
+        self.capture_touch("down", "t{}".format(point), to_float(ux), to_float(uy))
         return [msg(tid, op, "uuoiff", serial, t, sid, point, ux, uy)]
 
     def _touch_up(self, r) -> Optional[list]:
@@ -268,7 +268,7 @@ class InputMixin:
             return []
         self.touch_group[0] = True
         if touch and touch[0] == "tree":
-            self.sync_touch("up", "t{}".format(point))
+            self.capture_touch("up", "t{}".format(point))
         return None
 
     def _touch_motion(self, tid: int, op: int, r) -> Optional[list]:
@@ -280,6 +280,6 @@ class InputMixin:
         self.touch_group[0] = True
         if touch and touch[0] == "tree":
             ux, uy = self.unscale_point(touch[1], x, y)
-            self.sync_touch("move", "t{}".format(point), to_float(ux), to_float(uy))
+            self.capture_touch("move", "t{}".format(point), to_float(ux), to_float(uy))
             return [msg(tid, op, "uiff", t, point, ux, uy)]
         return None

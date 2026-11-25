@@ -22,12 +22,13 @@ from .fingers import FingersMixin
 from .controls import ControlsMixin
 from .pad import PadMixin
 from .sync import SyncMixin
+from .macros import MacroMixin
 from .overlay import OverlayMixin
 from .windowstate import WindowStateMixin
 
 
 class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsMixin, WindowStateMixin,
-              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, PadMixin, SyncMixin, OverlayMixin, ChromeMixin, ActionsMixin):
+              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, PadMixin, SyncMixin, MacroMixin, OverlayMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
@@ -117,6 +118,7 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.controls_init()      # game controls (controls.py) and their overlay (overlay.py)
         self.overlay_init()
         self.sync_init()
+        self.macro_init()
 
     # -- helpers ------------------------------------------------------------------
     def new_id(self, kind):
@@ -163,6 +165,9 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         if self.controls_due and now >= self.controls_due[0]:
             self.controls_due = None
             queued = self.controls_step(now) or queued
+        if self.macro_due and now >= self.macro_due[0]:
+            self.macro_due = None
+            queued = self.macro_step(now) or queued
         return queued
 
     def request_apply(self):
@@ -198,6 +203,8 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.window = None
         self.tip_due = self.tip_shown = None
         self.controls_release()
+        self.mac_rec = None
+        self.macro_stop()
         self.ctl_editing = False
         self.ovl_size, self.ovl_shown, self.ovl_input = None, False, None
 

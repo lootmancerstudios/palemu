@@ -27,6 +27,7 @@ TOOLBAR = [
     ("zoom_in", "zoom-in-symbolic"),
     ("zoom_out", "zoom-out-symbolic"),
     ("controls", "input-gaming-symbolic"),
+    ("macro", "media-record-symbolic"),
     ("sync", "view-dual-symbolic"),
     None,
     ("rotate", "object-rotate-right-symbolic"),
@@ -40,7 +41,8 @@ TOOLTIPS = {"settings": "Settings", "restart": "Restart", "back": "Back", "home"
             "install": "Install APK", "fullscreen": "Fullscreen (F11)",
             "zoom_in": "Zoom in (Ctrl+wheel)", "zoom_out": "Zoom out (Ctrl+wheel)",
             "rotate": "Portrait / landscape", "controls": "Game controls (F12 turns them off)",
-            "sync": "Input sync: do the same on other devices"}
+            "sync": "Input sync: do the same on other devices",
+            "macro": "Record a macro (F1-F10 play them)"}
 SEPARATOR_H = 9
 
 THEMES = {

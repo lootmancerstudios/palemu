@@ -31,21 +31,25 @@ class SyncMixin:
         return (len(self.cfg.sync_members) > 1 and self.sync_member() and self in FOCUSED
                 and self.window is not None and bool(self.res))
 
-    # -- leading ------------------------------------------------------------------------------
+    # -- what reaches Android: for the followers and a macro being recorded ------------------
 
-    def sync_touch(self, op: str, slot: str, x: float = 0.0, y: float = 0.0) -> None:
-        """A touch on this window's Android (HWC coordinates), for the followers."""
-        if not self.sync_leading():
+    def capture_touch(self, op: str, slot: str, x: float = 0.0, y: float = 0.0) -> None:
+        """A touch on this window's Android (HWC coordinates)."""
+        if not self.window or not self.res:
             return
         if op == "up":
-            self._sync_send("up {}".format(slot))
+            self._captured("up {}".format(slot))
             return
         fx, fy = self.touch_to_view(x, y)
-        self._sync_send("{} {} {:.5f} {:.5f}".format(op, slot, fx, fy))
+        self._captured("{} {} {:.5f} {:.5f}".format(op, slot, fx, fy))
 
-    def sync_key(self, code: int, pressed: bool) -> None:
+    def capture_key(self, code: int, pressed: bool) -> None:
+        self._captured("key {} {}".format(code, int(pressed)))
+
+    def _captured(self, line: str) -> None:
+        self.macro_record(line)
         if self.sync_leading():
-            self._sync_send("key {} {}".format(code, int(pressed)))
+            self._sync_send(line)
 
     def _sync_send(self, line: str) -> None:
         send = getattr(self.cfg, "sync_send", None)
@@ -66,21 +70,29 @@ class SyncMixin:
         """One change from the leader: words after "sync <leader id>"."""
         if not self.window or not self.res or self in FOCUSED:
             return                   # the window in front is the leader, not a follower
+        self.replay("sync", words)
+
+    def replay(self, owner: str, words: list) -> None:
+        """One captured change (capture_touch, capture_key) done again: its fingers are owner's."""
+        if not words:
+            return
         op = words[0]
         try:
             if op in ("down", "move") and len(words) == 4:
                 fx, fy = (min(max(float(v), 0.0), 1.0) for v in words[2:4])
                 x, y = self.view_to_touch(fx, fy)
-                if op == "down" or ("sync", words[1]) not in self.fingers:
-                    self.finger_down(("sync", words[1]), x, y)
+                if op == "down" or (owner, words[1]) not in self.fingers:
+                    self.finger_down((owner, words[1]), x, y)
                 else:
-                    self.finger_move(("sync", words[1]), x, y)
+                    self.finger_move((owner, words[1]), x, y)
             elif op == "up" and len(words) == 2:
-                self.finger_up(("sync", words[1]))
+                self.finger_up((owner, words[1]))
             elif op == "key" and len(words) == 3 and words[2] in ("0", "1"):
                 code = int(words[1])
                 if 0 < code < 0x300:
                     self._sync_key(code, words[2] == "1")
+                    if owner == "macro":
+                        self._captured(" ".join(words))   # a macro's keys reach the followers too
         except ValueError:
             return
         self.fingers_frame()

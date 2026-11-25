@@ -49,7 +49,7 @@ class FingersMixin:
         self.to_client(msg(touch, P.WL_TOUCH_EV_DOWN, "uuoiff", self.last_serial, now_ms(),
                            surface or self.window.surface, tid, P.float_to_fixed(x), P.float_to_fixed(y)))
         self.fingers_moved = True
-        self.sync_touch("down", "f{}".format(tid), x, y)
+        self.capture_touch("down", "f{}".format(tid), x, y)
         return True
 
     def finger_move(self, key, x: float, y: float) -> None:
@@ -60,7 +60,7 @@ class FingersMixin:
         self.to_client(msg(touch, P.WL_TOUCH_EV_MOTION, "uiff", now_ms(), tid,
                            P.float_to_fixed(x), P.float_to_fixed(y)))
         self.fingers_moved = True
-        self.sync_touch("move", "f{}".format(tid), x, y)
+        self.capture_touch("move", "f{}".format(tid), x, y)
 
     def finger_up(self, key) -> None:
         tid, touch = self.fingers.pop(key, None), self.touch_device()
@@ -68,7 +68,7 @@ class FingersMixin:
             return
         self.to_client(msg(touch, P.WL_TOUCH_EV_UP, "uui", self.last_serial, now_ms(), tid))
         self.fingers_moved = True
-        self.sync_touch("up", "f{}".format(tid))
+        self.capture_touch("up", "f{}".format(tid))
 
     def fingers_up(self, owner) -> None:
         """Lift every finger whose key is a tuple starting with owner."""

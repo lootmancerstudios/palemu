@@ -87,3 +87,47 @@ def cmd_sync(o) -> None:
         die("give two devices or more (or 'off')")
     ids = syncgroup.write(ids)
     print("Input sync: " + (" ".join("#" + i for i in ids) + " (the window in front leads)" if ids else "off"))
+
+
+def cmd_macros(o) -> None:
+    """`palemu macros`: the apps' macros, and recording and playing them in a running window."""
+    from .. import macrostore as ms
+    a = o.action
+    if a in ("record", "stop"):
+        send_control(o.id, "macro " + a)
+        return
+    if a == "play":
+        send_control(o.id, "macro play {}{}".format(o.slot, " loop" if o.loop else ""))
+        return
+    if a == "list":
+        names = ms.names()
+        if not names:
+            print("No macros yet: the record button on a device's toolbar makes one.")
+        for name in names:
+            for slot, m in sorted(ms.load(name).items()):
+                print("{:40} F{:<3} {:>5} events  {:.1f} s".format(name, slot, len(m.events), m.length_ms() / 1000))
+        return
+    if not cm.valid_name(o.name):
+        die("not a package name: " + o.name)
+    macros = ms.load(o.name)
+    if a == "delete":
+        if o.slot not in macros:
+            die("{} has no macro on F{}".format(o.name, o.slot))
+        del macros[o.slot]
+        ms.save(o.name, macros)
+        print("Deleted F{} of {}".format(o.slot, o.name))
+    elif a == "export":
+        text = ms.dumps(macros)
+        if o.file:
+            with open(o.file, "w", encoding="utf-8") as f:
+                f.write(text)
+            print("Saved to " + o.file)
+        else:
+            sys.stdout.write(text)
+    elif a == "import":
+        try:
+            with open(o.file, encoding="utf-8") as f:
+                macros.update(ms.parse(f.read(8 << 20)))
+            print("Saved to " + ms.save(o.name, macros))
+        except (OSError, ms.MacroError) as e:
+            die(e)

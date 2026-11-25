@@ -12,6 +12,12 @@
   moves a stick and the right stick turns the aim. Only the window in front reads the pad;
   `palemu doctor` says when a pad can't be read.
 
+**Macros**
+- The toolbar's record button records what is done on a game: touches, clicks, keys and game
+  controls, with their timing. F1 to F10 play an app's macros, Shift loops one, Esc stops it; on
+  the leader of a sync group it plays on every device. `palemu macros` lists, plays, exports and
+  imports them.
+
 **Input sync**
 - Devices in a sync group copy what is done on the window in front: taps, drags (the left mouse
   button as a finger), keys, game controls, pads and pinch zoom, at the same place on each screen

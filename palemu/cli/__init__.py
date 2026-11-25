@@ -10,7 +10,7 @@ from typing import Optional
 from .. import __version__, catalog
 from ..client import DaemonError
 from .common import daemon, die
-from .controls import cmd_controls, cmd_sync
+from .controls import cmd_controls, cmd_macros, cmd_sync
 from .doctor import cmd_doctor
 from .inside import cmd_adb, cmd_app, cmd_log, cmd_prop, cmd_shell
 from .instances import (cmd_clone, cmd_config, cmd_create, cmd_delete, cmd_devices, cmd_gsf, cmd_images, cmd_list,
@@ -200,8 +200,31 @@ def _controls_command(sub) -> None:
     c.set_defaults(fn=cmd_controls)
 
 
+def _macros_command(sub) -> None:
+    c = sub.add_parser("macros", help="macros: what was done on a device, played again with F1-F10")
+    acts = c.add_subparsers(dest="action", metavar="ACTION", required=True)
+    acts.add_parser("list", help="the apps' macros")
+    acts.add_parser("record", help="start or stop recording in a window").add_argument("id")
+    acts.add_parser("stop", help="stop recording or playing in a window").add_argument("id")
+    p = acts.add_parser("play", help="play a macro in a window")
+    p.add_argument("slot", type=int, choices=range(1, 11), metavar="SLOT", help="1-10, as F1-F10")
+    p.add_argument("id")
+    p.add_argument("--loop", action="store_true", help="over and over, until stopped")
+    d = acts.add_parser("delete", help="delete a macro")
+    d.add_argument("name", help="package name, or default")
+    d.add_argument("slot", type=int, choices=range(1, 11), metavar="SLOT")
+    e = acts.add_parser("export", help="save an app's macros to a file")
+    e.add_argument("name")
+    e.add_argument("file", nargs="?")
+    i = acts.add_parser("import", help="add macros from a file to an app's")
+    i.add_argument("file")
+    i.add_argument("name")
+    c.set_defaults(fn=cmd_macros)
+
+
 def _host_commands(sub) -> None:
     _controls_command(sub)
+    _macros_command(sub)
     c = sub.add_parser("sync", help="input sync: devices that do what the window in front does")
     c.add_argument("members", nargs="*", metavar="ID", help="two devices or more, or 'off'; none: show the group")
     c.set_defaults(fn=cmd_sync)
