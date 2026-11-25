@@ -13,7 +13,9 @@ picture's shorter side.
         {"type": "aim", "key": "BTN_RIGHT", "mode": "hold", "x": 0.6, "y": 0.45, "r": 0.25, "sens": 1.0},
         {"type": "fire", "key": "BTN_LEFT", "x": 0.88, "y": 0.6},
         {"type": "swipe", "key": "KEY_E", "x": 0.5, "y": 0.8, "x2": 0.5, "y2": 0.4, "ms": 120},
-        {"type": "repeat", "key": "KEY_F", "x": 0.7, "y": 0.8, "rate": 10}]}
+        {"type": "repeat", "key": "KEY_F", "x": 0.7, "y": 0.8, "rate": 10},
+        {"type": "walk", "keys": ["KEY_UP", "KEY_LEFT", "KEY_DOWN", "KEY_RIGHT"], "run": "KEY_LEFTSHIFT",
+         "x": 0.9, "y": 0.15, "r": 0.06}]}
 
 A stick or an aim area also follows a gamepad's stick: "axis": "ABS_LEFT_STICK" or
 "ABS_RIGHT_STICK". Without one, a profile's first stick follows the left stick and its aim area the
@@ -23,7 +25,9 @@ BTN_TR2, the D-pad BTN_DPAD_*).
 Tap: a finger is down while the key is. Stick: four keys (up, left, down, right) move a finger
 round its centre. Aim: the mouse looks round (the pointer is held still) by dragging a finger, while
 the key is held ("hold") or from one press to the next ("toggle"). Fire: a tap while aiming. Swipe:
-one drag from (x, y) to (x2, y2). Repeat: taps over and over while the key is held.
+one drag from (x, y) to (x2, y2). Repeat: taps over and over while the key is held. Walk: four
+keys (and a pad stick, by "axis") move the device's virtual location (location.py), north up, at
+twice the speed while the "run" key is held; it touches nothing, and is drawn where it is placed.
 """
 import json
 import os
@@ -33,7 +37,8 @@ from typing import Optional
 
 PROFILE_VERSION = 1
 DEFAULT_PROFILE = "default"
-TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat")
+TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk")
+KEYED = ("stick", "walk")              # four keys: up, left, down, right
 AIM_MODES = ("hold", "toggle")
 MAX_CONTROLS = 64
 PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
@@ -99,16 +104,16 @@ class Control:
     type: str
     x: float
     y: float
-    key: Optional[int] = None           # tap, aim, fire, swipe, repeat
-    keys: list = field(default_factory=list)    # stick: up, left, down, right (None for unbound)
-    r: float = 0.1                      # stick, aim: radius, as a share of the shorter side
+    key: Optional[int] = None           # tap, aim, fire, swipe, repeat; walk: its run key
+    keys: list = field(default_factory=list)    # stick, walk: up, left, down, right (None for unbound)
+    r: float = 0.1                      # stick, aim, walk: radius, as a share of the shorter side
     mode: str = "hold"                  # aim
     sens: float = 1.0                   # aim: mouse sensitivity
     x2: float = 0.5                     # swipe: where it ends
     y2: float = 0.5
     ms: int = 120                       # swipe: how long it takes
     rate: float = 10.0                  # repeat: taps a second
-    axis: Optional[int] = None          # stick, aim: the pad stick it follows (AXES); None: the usual one
+    axis: Optional[int] = None          # stick, aim, walk: the pad stick it follows (AXES); None: the usual one
 
     def bound(self) -> list:
         """Every input code the control answers to."""
@@ -116,12 +121,14 @@ class Control:
 
     def to_json(self) -> dict:
         d = {"type": self.type, "x": round(self.x, 4), "y": round(self.y, 4)}
-        if self.type == "stick":
+        if self.type in KEYED:
             d["keys"] = [NAMES.get(k) if k is not None else None for k in self.keys]
             d["r"] = round(self.r, 4)
+            if self.type == "walk":
+                d["run"] = NAMES.get(self.key) if self.key is not None else None
         else:
             d["key"] = NAMES.get(self.key) if self.key is not None else None
-        if self.type in ("stick", "aim") and self.axis is not None:
+        if self.type in ("stick", "aim", "walk") and self.axis is not None:
             d["axis"] = NAMES[self.axis]
         if self.type == "aim":
             d.update(mode=self.mode, r=round(self.r, 4), sens=self.sens)
@@ -155,15 +162,17 @@ def control_from_json(d: dict) -> Control:
     if not isinstance(d, dict) or d.get("type") not in TYPES:
         raise ProfileError("a control needs a type: " + ", ".join(TYPES))
     c = Control(d["type"], _fraction(d, "x"), _fraction(d, "y"))
-    if c.type == "stick":
+    if c.type in KEYED:
         keys = d.get("keys", [])
         if not isinstance(keys, list) or len(keys) != 4:
-            raise ProfileError("a stick needs four keys: up, left, down, right")
+            raise ProfileError("a {} needs four keys: up, left, down, right".format(c.type))
         c.keys = [_code(k) for k in keys]
-        c.r = _fraction(d, "r", 0.12)
+        c.r = _fraction(d, "r", 0.12 if c.type == "stick" else 0.06)
+        if c.type == "walk":
+            c.key = _code(d.get("run"))
     else:
         c.key = _code(d.get("key"))
-    if c.type in ("stick", "aim") and d.get("axis") is not None:
+    if c.type in ("stick", "aim", "walk") and d.get("axis") is not None:
         c.axis = _code(d["axis"])
         if c.axis not in AXES:
             raise ProfileError("axis is ABS_LEFT_STICK or ABS_RIGHT_STICK")

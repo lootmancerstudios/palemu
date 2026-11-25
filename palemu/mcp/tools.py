@@ -10,6 +10,7 @@ import time
 from typing import Callable
 
 from .. import controlmap as cm
+from .. import location
 from .. import macrostore as ms
 from .. import syncgroup
 from .device import KEYS, LOGCAT_MAX, LONG_PRESS_S, SCREEN_MAX, Devices, cli_errors
@@ -379,6 +380,52 @@ def build(devices: Devices, read_only: bool = False) -> dict:
         except cm.ProfileError as e:
             raise ToolError(str(e)) from None
         return text("saved controls for " + args["app"])
+
+    # -- the virtual location -----------------------------------------------------------------
+
+    @tool("get_location", "A device's virtual location: on, lat, lon, accuracy (m), moving, speed (m/s), "
+          "preset, natural, and the route still to go.", {"device": DEVICE}, ("device",))
+    def get_location(args):
+        iid, _ = device_arg(args)
+        return text(json.dumps(location.read_state(iid) or {"on": False}))
+
+    @tool("set_location", "Put a device at a place at once (its virtual location; apps see a mock "
+          "location).", {"device": DEVICE, "lat": {"type": "number"}, "lon": {"type": "number"}},
+          ("device", "lat", "lon"), acts=True)
+    def set_location(args):
+        iid, _ = device_arg(args)
+        d.send(iid, "location set " + location.point_text(*place(args["lat"], args["lon"])))
+        return text("set")
+
+    @tool("travel_to", "Move a device's virtual location to a place, or through several, the way a person or "
+          "car would (with turns and speed changes). speed: walk, jog, bike, drive or metres a second.",
+          {"device": DEVICE, "lat": {"type": "number"}, "lon": {"type": "number"},
+           "via": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
+                   "description": "[[lat, lon], ...] to pass through first"},
+           "speed": {"type": "string", "default": "walk"}}, ("device", "lat", "lon"), acts=True)
+    def travel_to(args):
+        iid, _ = device_arg(args)
+        points = [place(*p[:2]) for p in args.get("via", []) if len(p) >= 2] + [place(args["lat"], args["lon"])]
+        try:
+            _preset, mps = location.parse_speed(str(args.get("speed", "walk")))
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        d.send(iid, "location speed {:g}".format(mps))
+        d.send(iid, "location go " + " ".join(location.point_text(*p) for p in points))
+        return text("on the way")
+
+    @tool("stop_location", "Stop a device's virtual location moving (off: true turns it off).",
+          {"device": DEVICE, "off": {"type": "boolean", "default": False}}, ("device",), acts=True)
+    def stop_location(args):
+        iid, _ = device_arg(args)
+        d.send(iid, "location off" if args.get("off") else "location stop")
+        return text("off" if args.get("off") else "stopped")
+
+    def place(lat, lon) -> tuple:
+        try:
+            return location.parse_point("{},{}".format(float(lat), float(lon)))
+        except (TypeError, ValueError) as e:
+            raise ToolError(str(e)) from None
 
     @tool("get_sync", "The input sync group: devices that copy the window in front.", {})
     def get_sync(_args):

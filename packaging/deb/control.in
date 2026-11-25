@@ -9,7 +9,7 @@ Depends: waydroid, lxc, dnsmasq-base | dnsmasq, iproute2, iptables | nftables, d
  python3, python3-dbus, python3-gi, python3-gi-cairo, python3-cairo, python3-gbinder, libglibutil (>= 1.0.52),
  libepoxy0, libgbm1,
  gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-rsvg-2.0, gir1.2-pango-1.0
-Recommends: wl-clipboard, weston, xclip, pkexec | policykit-1
+Recommends: wl-clipboard, weston, xclip, pkexec | policykit-1, gir1.2-shumate-1.0
 Description: create and run Android devices with Waydroid
  Palemu creates and runs Android devices on Linux with Waydroid.
  Each device picks its Android version (11 to 17, with Google Play), runs

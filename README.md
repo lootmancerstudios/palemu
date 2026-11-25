@@ -164,6 +164,30 @@ The **video camera** button on the toolbar records the device's screen with its 
 press it again (or `palemu record 2` to start and stop). Recordings go to
 `~/Videos/Palemu/<device>/`. It needs `ffmpeg`, which setup installs.
 
+### Location
+
+The **location pin** on the toolbar opens a map of where the device is. Search for a place (or
+type `LAT, LON`), click the map to **Jump here** or **Go here**, or add points to a **route** that
+stops at the end, starts again, or goes back and forth. The device walks, jogs, bikes or drives
+there at the speed you pick, turning and speeding up the way a person or car does; *Natural
+movement* adds the small wander of speed, heading and GPS a real phone shows. Steer it by hand
+with the window's joystick, or put a **Walk** control in a game's controls (arrow keys, Shift to
+run, or a pad's stick).
+
+```bash
+palemu location 2 set 40.758,-73.9855
+palemu location 2 go 40.7614,-73.9776 --speed jog
+palemu location 2            # where it is and what it's doing
+palemu location 2 off
+```
+
+**Use my location** puts the device in the town your internet connection comes from, as a
+starting point (it asks ipinfo.io, only when you press it; behind a VPN that is the VPN's end).
+
+It uses Android's own test location provider, so apps see a **mock location**: Palemu doesn't
+hide that, and games that refuse mock locations will refuse it. The map is OpenStreetMap's (it
+needs `libshumate`, which setup installs); searches go to OpenStreetMap too.
+
 ### Moving or backing up a device
 
 Save a device to one file, with its apps, their data and sign-ins, its settings, and your game

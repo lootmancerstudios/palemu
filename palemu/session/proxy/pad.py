@@ -45,6 +45,9 @@ class PadMixin:
             return c.axis
         if c.type == "aim":
             return RIGHT
+        if c.type == "walk":        # the left stick, unless a stick of the game's has it
+            taken = any(o.type == "stick" and o.axis is None for o in self.ctl_profile)
+            return None if taken else LEFT
         first = next((j for j, o in enumerate(self.ctl_profile) if o.type == "stick" and o.axis is None), None)
         return LEFT if i == first else None
 
@@ -52,9 +55,13 @@ class PadMixin:
         x, y = pos
         live = self.controls_live()
         for i, c in enumerate(self.ctl_profile):
-            if c.type not in ("stick", "aim") or self.pad_axis(i, c) != code:
+            if c.type not in ("stick", "aim", "walk") or self.pad_axis(i, c) != code:
                 continue
-            if c.type == "stick":
+            if c.type == "walk":
+                # the pad's y grows downward; north is up
+                self.ctl_walk_pad = (x, -y) if live and (x or y) else None
+                self.walk_update()
+            elif c.type == "stick":
                 key = ("pad", i)
                 if live and (x or y):
                     reach = c.r * self._short_side()
@@ -91,7 +98,7 @@ class PadMixin:
         if self.ovl_sel is None or math.hypot(*pos) < BIND_TILT:
             return
         c = self.ovl_edit[self.ovl_sel]
-        if c.type in ("stick", "aim") and c.axis != code:
+        if c.type in ("stick", "aim", "walk") and c.axis != code:
             c.axis = code
             self.ovl_msg = "{} follows the {}".format(c.type.capitalize(), cm.label(code))
             self.overlay_changed()

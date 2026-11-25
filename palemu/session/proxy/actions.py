@@ -11,7 +11,7 @@ KEYS = {"back": [158], "home": [172], "volume_up": [115], "volume_down": [114]}
 APP_SWITCH = 580            # KEYCODE_APP_SWITCH: dropped by the HWC, written by the daemon instead
 ZOOM_STEP = 1.3             # a zoom button's pinch
 KEY_RELEASE_MS = 30         # between a synthetic key's press and its release
-SESSION_ACTIONS = ("screenshot", "record", "install", "settings", "restart", "rotate")   # the session does these
+SESSION_ACTIONS = ("screenshot", "record", "install", "settings", "restart", "rotate", "location")   # the session does these
 
 
 class ActionsMixin:

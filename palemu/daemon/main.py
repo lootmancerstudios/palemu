@@ -31,7 +31,7 @@ from ..instance import Instance
 from ..schema import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, preset_of, preset_values, validate_adb_key,
                       validate_prop)
 from ..netconfig import describe_blockers
-from . import container, cpus, graphics, images, nvidia, rootfs, rotation, storage, streams, wallpaper
+from . import container, cpus, graphics, images, location, nvidia, rootfs, rotation, storage, streams, wallpaper
 from .core import ACTIVE, CoreMixin
 from .creating import MAX_PER_USER, CreateMixin
 from .errors import Error
@@ -40,7 +40,7 @@ from .keys import KeysMixin
 from .lifecycle import LifecycleMixin
 from .network import Network, firewall_consent, set_firewall_consent
 from .status import StatusMixin
-from .util import container_pid, log, lxc_state, open_in_container
+from .util import CommandError, container_pid, log, lxc_state, open_in_container
 from .watcher import WatcherMixin
 
 AID_SYSTEM, AID_SHELL = 1000, 2000   # adb_keys is system:shell 0640, as Android writes it on "Always allow"
@@ -114,6 +114,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         self.locks = collections.defaultdict(threading.Lock)
         self.transient = {}      # id -> STARTING/STOPPING/CLONING/DELETING
         self.recordings = {}     # id -> the stop event of its screen recording (RecordScreen)
+        self.location_shells = location.Shells()   # SetLocation's shells into Android
         self.picked = set()      # ids starting whose CPUs are picked (see cpus_busy)
         self.known = {}          # id -> last observed state
         self.reboots = {}        # id -> monotonic times of its recent Android reboots
@@ -292,6 +293,29 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         stop = self.recordings.get(inst.id)
         if stop:
             stop.set()
+
+    @_async_method("sddd", "")
+    def SetLocation(self, iid, lat, lon, accuracy, sender, reply, error):
+        """Put the device at lat, lon (degrees), accurate to accuracy metres: Android's test gps
+        provider, which apps see as a mock location (location.py). The session's virtual location."""
+        def work(inst):
+            if lxc_state(inst.id) not in ("RUNNING", "FROZEN"):
+                raise Error("instance #{} is not running".format(inst.id), "NotRunning")
+            try:
+                self.location_shells.set(inst.id, inst.container, float(lat), float(lon), float(accuracy))
+            except location.LocationError as e:
+                raise Error(str(e), "InvalidArgs")
+            except CommandError as e:
+                raise Error(str(e), "Failed")
+        self._owned_async(iid, sender, reply, error, work, lock=False)
+
+    @_async_method("s", "")
+    def ClearLocation(self, iid, sender, reply, error):
+        """Stop the device's virtual location: the test provider goes."""
+        def work(inst):
+            running = lxc_state(inst.id) in ("RUNNING", "FROZEN")
+            self.location_shells.clear(inst.id, inst.container if running else None)
+        self._owned_async(iid, sender, reply, error, work, lock=False)
 
     @_async_method("s", "")
     def Delete(self, iid, sender, reply, error):

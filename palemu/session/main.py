@@ -28,6 +28,7 @@ from . import desktop, services
 from .adb import AdbMixin
 from .apps import AppEntriesMixin
 from .eco import EcoMixin
+from .location import LocationMixin
 from .recording import RecordingMixin
 from .nested import NestedMixin
 from .notices import notify
@@ -64,7 +65,7 @@ def pulse_socket() -> str:
 
 
 class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesMixin, AdbMixin, EcoMixin,
-              RecordingMixin):
+              RecordingMixin, LocationMixin):
     """One device's session, from its start to its stop."""
 
     def __init__(self, iid: str, background: bool = False):
@@ -73,6 +74,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.focused = False        # the window has keyboard focus (proxy "focus" events)
         self.eco_init()
         self.recording_init()
+        self.location_init()
         self.inst = Instance.load(iid)
         self.loop = GLib.MainLoop()
         self.proxy = None
@@ -123,6 +125,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.copied = self.cpu_buffers(render)
         wl = self.start_proxy(upstream, cpu_buffers=self.copied)
         self.window_settings()
+        self._loc_write_state()            # the Location window shows where it was
         desktop.write_launcher(self.iid, self.inst.name)    # rewritten only when it changed (a new icon)
         self.session = self.session_dict(wl)
         if render["mode"] == "nvidia":
@@ -176,6 +179,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         if shutil.which("adb") and self.adb_key is None:
             threading.Thread(target=self.adb_prepare, daemon=True, name="adb").start()
         self.unlocked = True
+        self.location_resume()
         GLib.idle_add(self.queue_app_sync)      # also removes entries left from when the setting was on
 
     # -- the daemon's news --------------------------------------------------------------------
@@ -248,6 +252,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.stopping = True
         if self.rec:
             self.stop_recording()       # the file is finished, not cut off
+        self.location_cleanup()
         self.stop_renderer()
         if getattr(self, "rotation_w", None) is not None:
             os.close(self.rotation_w)

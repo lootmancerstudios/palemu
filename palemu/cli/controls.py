@@ -150,3 +150,73 @@ def cmd_record(o) -> None:
     """`palemu record <id>`: the window's record button, from the command line."""
     send_control(o.id, "record")
     print("Recording of #{} started or stopped: the window shows ● REC while it records.".format(o.id))
+
+
+def cmd_location(o) -> None:
+    """`palemu location ID [ACTION ...]`: a device's virtual location."""
+    from .. import location
+    args = list(o.args)
+    opts = {"--loop": "loop", "--bounce": "bounce"}
+    mode = next((opts[a] for a in args if a in opts), None)
+    speed = None
+    if "--speed" in args:
+        i = args.index("--speed")
+        if i + 1 >= len(args):
+            die("--speed what? (walk, jog, bike, drive or metres a second)")
+        speed = args[i + 1]
+        del args[i:i + 2]
+    args = [a for a in args if a not in opts]
+    a = o.action
+    try:
+        if a == "show":
+            return _show_location(o.id, location)
+        if a == "set" and len(args) == 1:
+            line = "set " + location.point_text(*location.parse_point(args[0]))
+        elif a == "go" and args:
+            line = "go " + " ".join(location.point_text(*location.parse_point(p)) for p in args)
+            line += " " + mode if mode else ""
+        elif a == "speed" and len(args) == 1:
+            location.parse_speed(args[0])
+            line = "speed " + args[0].lower()
+        elif a == "natural" and args in (["on"], ["off"]):
+            line = "natural " + ("1" if args == ["on"] else "0")
+        elif a in ("on", "off", "stop", "pause", "resume") and not args:
+            line = a
+        else:
+            die("usage: palemu location ID [set LAT,LON | go LAT,LON ... [--speed S] [--loop|--bounce] | "
+                "speed walk|jog|bike|drive|M/S | natural on|off | on | off | stop | pause | resume]")
+    except ValueError as e:
+        die(e)
+    if speed is not None:
+        try:
+            location.parse_speed(speed)
+        except ValueError as e:
+            die(e)
+        send_control(o.id, "location speed " + speed.lower())
+    send_control(o.id, "location " + line)
+
+
+def _show_location(iid: str, location) -> None:
+    s = location.read_state(iid)
+    if s is None:                   # its window isn't open: what it was left at
+        saved = location.load_saved(iid)
+        s = dict(saved, on=False)
+        resumes = bool(saved.get("on")) and "lat" in saved
+    else:
+        resumes = False
+    where = "{:.6f}, {:.6f}".format(s["lat"], s["lon"]) if "lat" in s else "nowhere yet"
+    if not s.get("on"):
+        print("#{} location: {} (last at {})".format(iid, "not running; on again when it starts" if resumes
+                                                     else "off", where))
+        return
+    print("#{} location: {} (±{:g} m)".format(iid, where, s.get("accuracy", 0)))
+    speed = s.get("preset", "walk")
+    if speed == "custom":
+        speed = "{:g} km/h".format(round(float(s.get("speed", 0)) * 3.6, 1))
+    state = "moving at {:.1f} km/h, heading {:.0f}°".format(float(s.get("now", 0)) * 3.6, float(s.get("heading", 0))) \
+        if s.get("moving") else "standing"
+    print("{}{} · speed {} · natural movement {}".format(
+        state, " (paused)" if s.get("paused") else "", speed, "on" if s.get("natural", True) else "off"))
+    if s.get("route"):
+        print("{} point{} to go{}".format(len(s["route"]), "" if len(s["route"]) == 1 else "s",
+                                          "" if s.get("mode", "once") == "once" else ", then " + s["mode"]))

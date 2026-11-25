@@ -10,7 +10,7 @@ from typing import Optional
 from .. import __version__, catalog
 from ..client import DaemonError
 from .common import daemon, die
-from .controls import cmd_controls, cmd_macros, cmd_record, cmd_sync
+from .controls import cmd_controls, cmd_location, cmd_macros, cmd_record, cmd_sync
 from .mcp import cmd_mcp
 from .transfer import cmd_export, cmd_import
 from .doctor import cmd_doctor
@@ -247,8 +247,22 @@ def _record_command(sub) -> None:
     c.set_defaults(fn=cmd_record)
 
 
+def _location_command(sub) -> None:
+    c = sub.add_parser("location", help="a running device's virtual location: where it is, and moving it "
+                                        "(apps see a mock location)",
+                       description="ACTION: show (the default), set LAT,LON, go LAT,LON [LAT,LON ...] "
+                                   "[--speed walk|jog|bike|drive|M/S] [--loop|--bounce], speed S, "
+                                   "natural on|off, on, off, stop, pause, resume")
+    c.add_argument("id")
+    c.add_argument("action", nargs="?", default="show",
+                   choices=("show", "set", "go", "speed", "natural", "on", "off", "stop", "pause", "resume"))
+    c.add_argument("args", nargs=argparse.REMAINDER, help="places are LAT,LON (e.g. 40.758,-73.9855)")
+    c.set_defaults(fn=cmd_location)
+
+
 def _host_commands(sub) -> None:
     _record_command(sub)
+    _location_command(sub)
     c = sub.add_parser("mcp", help="a Model Context Protocol server on stdin/stdout, for AI agents: only "
                                    "devices with agent access set on")
     c.add_argument("--devices", help="only these devices (ids or names, comma-separated)")

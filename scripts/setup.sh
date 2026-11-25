@@ -186,12 +186,12 @@ if [ "$FAMILY" = ubuntu ]; then
     PKGS="waydroid python3-gbinder lxc dnsmasq-base iproute2 iptables openssl curl gnupg
           python3 python3-dbus python3-gi python3-gi-cairo python3-cairo libepoxy0 libgbm1
           gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-rsvg-2.0 gir1.2-pango-1.0
-          adb wl-clipboard weston xclip ffmpeg pulseaudio-utils"
+          adb wl-clipboard weston xclip ffmpeg pulseaudio-utils gir1.2-shumate-1.0"
     have_pkg() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"; }
 else
     PKGS="waydroid python-gbinder lxc dnsmasq iproute2 openssl python python-dbus python-gobject
           python-cairo gtk4 libadwaita librsvg pango libepoxy mesa android-tools wl-clipboard weston xclip
-          ffmpeg libpulse"
+          ffmpeg libpulse libshumate"
     command -v iptables >/dev/null || PKGS="$PKGS iptables"
     have_pkg() { pacman -Qq "$1" >/dev/null 2>&1; }
 fi

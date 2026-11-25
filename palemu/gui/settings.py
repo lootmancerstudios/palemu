@@ -19,6 +19,7 @@ from .adwcompat import present_alone  # noqa: E402
 from .backend import Backend  # noqa: E402
 from .confirm import APP_ID as MANAGER_ID  # noqa: E402
 from .dialogs import InstanceDialog, restart_dialog, save_settings  # noqa: E402
+from .location import open_window as open_location  # noqa: E402
 from .macros import open_window as open_macros  # noqa: E402
 from .window import ACTIVE  # noqa: E402
 
@@ -30,18 +31,22 @@ class SettingsApp(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.windows = {}       # instance id -> its InstanceDialog; None while its info is on the way
         self.macro_windows = {}  # instance id -> its MacrosWindow; None while its info is on the way
+        self.location_windows = {}  # instance id -> its LocationWindow; the same
         self.busy = 0           # saves, restarts and error messages under way
         self.restarting = set()
         self.add_main_option("restart", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Restart the instance", None)
         self.add_main_option("macros", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Open the instance's macros", None)
+        self.add_main_option("location", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+                             "Open the instance's location", None)
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         self.hold()             # runs on without a window, until quit_if_idle
         self.backend = Backend(self.quit_if_idle)       # called when an instance starts or stops
-        for name, cb in (("open", self.open), ("restart", self.restart), ("macros", self.macros)):
+        for name, cb in (("open", self.open), ("restart", self.restart), ("macros", self.macros),
+                         ("location", self.location)):
             a = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
             a.connect("activate", lambda _a, iid, cb=cb: cb(iid.get_string()))
             self.add_action(a)
@@ -49,7 +54,8 @@ class SettingsApp(Adw.Application):
     def do_command_line(self, cmd) -> int:
         """`python -m palemu.gui.settings [--restart] ID...`: open each device's settings, or restart it."""
         opts = cmd.get_options_dict()
-        action = self.restart if opts.contains("restart") else self.macros if opts.contains("macros") else self.open
+        action = (self.restart if opts.contains("restart") else self.macros if opts.contains("macros")
+                  else self.location if opts.contains("location") else self.open)
         for iid in cmd.get_arguments()[1:]:
             action(iid)
         return 0
@@ -76,30 +82,38 @@ class SettingsApp(Adw.Application):
 
     def macros(self, iid: str) -> None:
         """The device's Macros window (macros.py): raised if open, else shown."""
-        if iid in self.macro_windows:
-            if self.macro_windows[iid]:
-                self.macro_windows[iid].present()
+        self._tool(iid, self.macro_windows, open_macros, "Could not open the macros")
+
+    def location(self, iid: str) -> None:
+        """The device's Location window (location.py): raised if open, else shown."""
+        self._tool(iid, self.location_windows, open_location, "Could not open the location")
+
+    def _tool(self, iid: str, windows: dict, opener: Callable, failure: str) -> None:
+        if iid in windows:
+            if windows[iid]:
+                windows[iid].present()
             return
-        self.macro_windows[iid] = None
+        windows[iid] = None
 
         def got(info):
             def closed():
-                self.macro_windows.pop(iid, None)
+                windows.pop(iid, None)
                 GLib.idle_add(lambda: (self.quit_if_idle(), False)[1])
-            self.macro_windows[iid] = open_macros(iid, info["name"], self, closed)
+            windows[iid] = opener(iid, info["name"], self, closed)
 
         def failed(msg):
-            self.macro_windows.pop(iid, None)
-            self.alert("Could not open the macros", msg)
+            windows.pop(iid, None)
+            self.alert(failure, msg)
         self.backend.call("Get", iid, ok=got, fail=failed, timeout=30)
 
     def quit_if_idle(self) -> None:
         """Quit once no window or message is open and no device runs: a running one's toolbar may want us again."""
-        if self.windows or self.macro_windows or self.busy:
+        if self.windows or self.macro_windows or self.location_windows or self.busy:
             return
 
         def listed(items):
-            if not (self.windows or self.macro_windows or self.busy or any(i["state"] in ACTIVE for i in items)):
+            if not (self.windows or self.macro_windows or self.location_windows or self.busy
+                    or any(i["state"] in ACTIVE for i in items)):
                 self.quit()
         self.backend.call("List", ok=listed, fail=lambda _m: self.quit(), timeout=30)
 

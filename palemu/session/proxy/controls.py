@@ -44,6 +44,9 @@ class ControlsMixin:
         self.ctl_aim = None          # {"i": index, "off": [dx, dy]} while aiming
         self.ctl_swipes = {}         # index -> start time
         self.ctl_repeats = {}        # index -> [next time, finger down?]
+        self.ctl_walk = {}           # index -> {"dirs": set of 0-3, "run": bool}: walk keys held
+        self.ctl_walk_pad = None     # (east, north) of a pad stick on a walk control
+        self.ctl_walk_sent = (0.0, 0.0, False)   # the last `walk` told to the session
         self.ctl_lock = None         # our zwp_locked_pointer_v1 while aiming
         self.ctl_relative = None     # our zwp_relative_pointer_v1
         self.controls_due = None     # (monotonic time,) of the next step
@@ -145,6 +148,15 @@ class ControlsMixin:
                     self.ctl_repeats.pop(i, None)
                     self.finger_up(("ctl", i))
                 took = True
+            elif c.type == "walk":
+                st = self.ctl_walk.setdefault(i, {"dirs": set(), "run": False})
+                if code in c.keys:
+                    d = c.keys.index(code)
+                    st["dirs"].add(d) if pressed else st["dirs"].discard(d)
+                if code == c.key:
+                    st["run"] = pressed
+                self.walk_update()
+                took = True
         self.fingers_frame()
         return took or not pressed
 
@@ -184,6 +196,8 @@ class ControlsMixin:
         self.fingers_up("ctl")
         self.fingers_up("pad")
         self.ctl_sticks, self.ctl_swipes, self.ctl_repeats = {}, {}, {}
+        self.ctl_walk, self.ctl_walk_pad = {}, None
+        self.walk_update()
         self.ctl_down = set()
         self.controls_due = None
         self.fingers_frame()
@@ -214,6 +228,25 @@ class ControlsMixin:
             return 0.0, 0.0
         reach = c.r * self._short_side()
         return dx / n * reach, dy / n * reach
+
+    def walk_update(self) -> None:
+        """Tell the session where the walk controls point (`walk EAST NORTH RUN`, north up), when
+        that changes: its virtual location moves (session/location.py)."""
+        east = north = 0.0
+        run = False
+        for st in self.ctl_walk.values():
+            east += (3 in st["dirs"]) - (1 in st["dirs"])
+            north += (0 in st["dirs"]) - (2 in st["dirs"])
+            run = run or st["run"]
+        n = math.hypot(east, north)
+        if n:
+            east, north = east / n, north / n
+        elif self.ctl_walk_pad:
+            east, north = self.ctl_walk_pad
+        now = (round(east, 2), round(north, 2), run)
+        if now != self.ctl_walk_sent:
+            self.ctl_walk_sent = now
+            self.emit("walk {:g} {:g} {}".format(now[0], now[1], int(run)))
 
     def _aim(self, i: int, c, lock: bool = True) -> None:
         if self.ctl_aim:

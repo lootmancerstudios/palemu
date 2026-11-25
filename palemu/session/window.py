@@ -33,6 +33,7 @@ ACTIONS = {
     "action settings": "open_settings_app",
     "action restart": "restart_from_settings",
     "action macros": "open_macros_app",
+    "action location": "open_location_app",
     "action record": "toggle_recording",
     "action rotate": "rotate",
     "fullscreen": "toggle_x11_fullscreen",
@@ -171,6 +172,10 @@ class WindowMixin:
             self.install_apk(ev[len("install "):])
         elif ev.startswith("controls saved "):
             log.info("game controls saved for %s", ev.split()[2])
+        elif ev.startswith("location "):         # the Location window, palemu location, mcp
+            self.location_command(ev.split()[1:])
+        elif ev.startswith("walk "):             # a walk control's keys or stick
+            self.location_walk(ev.split()[1:])
         elif ev.startswith("action key "):
             log.info("sending key %s", ev.split()[2])
             self._async("SendKey", self.iid, dbus.UInt32(int(ev.split()[2])))
@@ -197,6 +202,9 @@ class WindowMixin:
 
     def open_macros_app(self) -> None:
         open_tool(self.iid, "macros")
+
+    def open_location_app(self) -> None:
+        open_tool(self.iid, "location")
 
     def restart_from_settings(self) -> None:
         open_settings(self.iid, restart=True)

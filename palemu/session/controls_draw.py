@@ -17,7 +17,7 @@ EMBER = (0.93, 0.42, 0.31)
 HINT_R = 15                     # a tap hint's radius, logical px
 HANDLE_R = 9                    # a swipe's end handle
 PALETTE = [("tap", "Tap"), ("stick", "Stick"), ("aim", "Aim"), ("fire", "Fire"), ("swipe", "Swipe"),
-           ("repeat", "Repeat"), (None, None), ("save", "Save"), ("cancel", "Cancel")]
+           ("repeat", "Repeat"), ("walk", "Walk"), (None, None), ("save", "Save"), ("cancel", "Cancel")]
 BTN_H, BTN_PAD, BTN_GAP, PAL_MARGIN = 30, 12, 6, 10
 FONT = 12
 HELP = ("Click a control to place it · drag to move · wheel to resize · "
@@ -67,7 +67,7 @@ def control_at(controls: list, x: float, y: float, w: int, h: int) -> Optional[t
         c = controls[i]
         if c.type == "swipe" and math.hypot(x - c.x2 * w, y - c.y2 * h) <= HANDLE_R + 4:
             return i, "end"
-        reach = c.r * short if c.type in ("stick", "aim") else HINT_R + 4
+        reach = c.r * short if c.type in ("stick", "aim", "walk") else HINT_R + 4
         if math.hypot(x - c.x * w, y - c.y * h) <= reach:
             return i, "start"
     return None
@@ -90,6 +90,9 @@ def _draw_control(cr, c, w: int, h: int, alpha: float, selected: bool) -> None:
     cx, cy, short = c.x * w, c.y * h, min(w, h)
     dark = (0.05, 0.13, 0.14, 0.55 * alpha)
     ring = GOLD if selected else (1, 1, 1)
+    if c.type == "walk":
+        _draw_walk(cr, c, cx, cy, max(c.r * short, 2 * HINT_R), ring, dark, alpha, selected)
+        return
     if c.type in ("stick", "aim"):
         r = c.r * short
         cr.set_source_rgba(*ring, (0.9 if selected else 0.45) * alpha)
@@ -130,6 +133,25 @@ def _draw_control(cr, c, w: int, h: int, alpha: float, selected: bool) -> None:
         cr.set_line_width(2)
         cr.arc(cx, cy, HINT_R + 4, 0, 2 * math.pi)
         cr.stroke()
+
+
+def _draw_walk(cr, c, cx: float, cy: float, r: float, ring: tuple, dark: tuple, alpha: float,
+               selected: bool) -> None:
+    """A compass: the ring with N marked, its four keys round it, "GPS" (and the run key) inside."""
+    cr.set_source_rgba(*TEAL, (0.9 if selected else 0.6) * alpha)
+    cr.set_line_width(2 if selected else 1.5)
+    cr.arc(cx, cy, r, 0, 2 * math.pi)
+    cr.stroke()
+    cr.move_to(cx, cy - r - 7)              # north's tick
+    cr.line_to(cx - 4, cy - r + 1)
+    cr.line_to(cx + 4, cy - r + 1)
+    cr.close_path()
+    cr.set_source_rgba(*ring, 0.8 * alpha)
+    cr.fill()
+    for k, (dx, dy) in zip(c.keys, ((0, -1), (-1, 0), (0, 1), (1, 0))):
+        _pill(cr, cm.label(k), cx + dx * r, cy + dy * r, dark, 10)
+    inner = "GPS" if c.key is None else "GPS · " + cm.label(c.key)
+    _pill(cr, inner, cx, cy, (TEAL[0] * 0.4, TEAL[1] * 0.4, TEAL[2] * 0.4, 0.7 * alpha), 9)
 
 
 def render_overlay(w: int, h: int, scale: float, controls: list, editing: bool = False,

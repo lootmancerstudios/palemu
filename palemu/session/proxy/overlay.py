@@ -24,8 +24,11 @@ NEW = {
     "fire": dict(x=0.86, y=0.62, key=cm.CODES["BTN_LEFT"]),
     "swipe": dict(x=0.5, y=0.62, x2=0.5, y2=0.38),
     "repeat": dict(x=0.5, y=0.5),
+    "walk": dict(x=0.88, y=0.16, r=0.06, keys=[cm.CODES[k] for k in ("KEY_UP", "KEY_LEFT", "KEY_DOWN", "KEY_RIGHT")],
+                 key=cm.CODES["KEY_LEFTSHIFT"]),
 }
 STICK_DIRS = ("up", "left", "down", "right")
+WALK_SLOTS = STICK_DIRS + ("run",)
 VERTICAL = 0
 R_MIN, R_MAX = 0.03, 0.5
 KEY_ESC, KEY_ENTER, KEY_BACKSPACE, KEY_DELETE = 1, 28, 14, 111
@@ -159,6 +162,9 @@ class OverlayMixin:
         c = self.ovl_edit[i]
         if c.type == "stick":
             self.ovl_msg = "Stick: press keys for up, left, down, right · lean a pad stick to follow it · wheel resizes"
+        elif c.type == "walk":
+            self.ovl_msg = ("Walk moves the location: press keys for up, left, down, right, then run "
+                            "· lean a pad stick to follow it")
         elif c.key is None:
             self.ovl_msg = "Press a key or mouse button for this {}".format(c.type)
         elif c.type == "aim":
@@ -174,6 +180,16 @@ class OverlayMixin:
             self.ovl_stick_dir = (self.ovl_stick_dir + 1) % 4
             self.ovl_msg = "Stick: {} is {} · next key binds {}".format(
                 STICK_DIRS[(self.ovl_stick_dir - 1) % 4], cm.label(code), STICK_DIRS[self.ovl_stick_dir])
+            return
+        if c.type == "walk":
+            slot = self.ovl_stick_dir
+            if slot < 4:
+                c.keys[slot] = code
+            else:
+                c.key = code
+            self.ovl_stick_dir = (slot + 1) % len(WALK_SLOTS)
+            self.ovl_msg = "Walk: {} is {} · next key binds {}".format(
+                WALK_SLOTS[slot], cm.label(code), WALK_SLOTS[self.ovl_stick_dir])
             return
         c.key = code
         self._overlay_select(self.ovl_sel)
@@ -243,7 +259,7 @@ class OverlayMixin:
             r.u()
             if r.u() == VERTICAL and self.ovl_sel is not None:
                 c, v = self.ovl_edit[self.ovl_sel], P.fixed_to_float(r.f())
-                if c.type in ("stick", "aim"):
+                if c.type in ("stick", "aim", "walk"):
                     c.r = min(R_MAX, max(R_MIN, c.r * math.exp(-v * 0.01)))
                 elif c.type == "repeat":
                     c.rate = min(30.0, max(1.0, c.rate - math.copysign(1, v)))

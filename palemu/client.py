@@ -269,7 +269,7 @@ def open_settings(iid: str, restart: bool = False) -> None:
 
 def open_tool(iid: str, action: str) -> None:
     """The device toolbar's windows, all in gui/settings.py's process: its settings ("open"), a
-    full restart ("restart"), its macros ("macros").
+    full restart ("restart"), its macros ("macros"), its location ("location").
 
     It runs in its own unit: restarting stops the session's unit and everything in it.
     """

@@ -38,6 +38,8 @@ CONTROL_SOCKET = "control"  # beside the HWC's socket (ControlSocket)
 WINDOW_STATE = "window-state"   # the app in front and the keyboard (Proxy.write_window_state)
 DATAGRAM_MAX = 65536
 PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
+LOCATION_RE = re.compile(rb"location( [a-z0-9.,+-]+)+")   # location.py's lines: words and numbers
+LOCATION_LINE_MAX = 8000
 
 
 class Config:
@@ -223,10 +225,15 @@ class Proxy:
         if cmd == b"macro" and user and len(words) >= 2:
             self._each_session("macro_command", [w.decode("ascii", "replace") for w in words[1:]])
             return True
+        if cmd == b"location" and user and len(words) >= 2 and len(line) <= LOCATION_LINE_MAX \
+                and LOCATION_RE.fullmatch(line):
+            # the virtual location (location.py): the session moves it
+            self.emit(line.decode("ascii"))
+            return True
         if cmd == b"sync" and user:
             self._sync_line([w.decode("ascii", "replace") for w in words[1:]])
             return True
-        return cmd in (b"app", b"controls", b"sync", b"macro", b"agent", b"rec", b"record")
+        return cmd in (b"app", b"controls", b"sync", b"macro", b"agent", b"rec", b"record", b"location")
 
     def write_window_state(self) -> None:
         """The app in front and Android's keyboard, for `palemu mcp`: window-state beside the

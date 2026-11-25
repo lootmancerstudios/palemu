@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Location**
+- The toolbar's new location button opens a map: search for a place or click it, then jump there
+  or travel there, through a route that can loop or go back and forth. Walk, jog, bike, drive or a
+  speed of your own; natural movement varies speed, heading and GPS accuracy a little, the way a
+  real phone's location does. A joystick in the window steers by hand.
+- Use my location puts the device in the town the internet connection comes from (ipinfo.io).
+- A Walk control in a game's controls moves the location with keys (arrow keys, Shift to run) or
+  a pad's stick.
+- `palemu location <id>` shows and sets it; agents get get_location, set_location, travel_to and
+  stop_location.
+- It uses Android's test location provider: apps see a mock location.
+
 ## 0.4.0
 
 **Performance**

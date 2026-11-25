@@ -28,6 +28,7 @@ TOOLBAR = [
     ("zoom_out", "zoom-out-symbolic"),
     ("controls", "input-gaming-symbolic"),
     ("macros", "media-record-symbolic"),
+    ("location", "mark-location-symbolic"),
     ("sync", "view-dual-symbolic"),
     None,
     ("rotate", "object-rotate-right-symbolic"),
@@ -44,6 +45,7 @@ TOOLTIPS = {"settings": "Settings", "restart": "Restart", "back": "Back", "home"
             "rotate": "Portrait / landscape", "controls": "Game controls (F12 turns them off)",
             "sync": "Input sync: do the same on other devices",
             "macros": "Macros: record and play them",
+            "location": "Location: put the device somewhere, walk it round",
             "record": "Record the screen (again to stop)"}
 SEPARATOR_H = 9
 

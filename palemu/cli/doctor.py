@@ -72,6 +72,17 @@ def _desktop(r: Report) -> None:
     r.check(len(have) == 2, "ffmpeg and pactl installed (screen recording with sound)",
             "screen recording needs ffmpeg and pactl (pulseaudio-utils / libpulse): missing "
             + " and ".join(t for t in ("ffmpeg", "pactl") if t not in have))
+    r.check(_has_map(), "libshumate installed (the Location window's map)",
+            "the Location window has no map without libshumate (gir1.2-shumate-1.0 / libshumate)")
+
+
+def _has_map() -> bool:
+    try:
+        import gi
+        gi.require_version("Shumate", "1.0")
+        return True
+    except (ImportError, ValueError):
+        return False
 
 
 def _gamepads(r: Report) -> None:
