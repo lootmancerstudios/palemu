@@ -164,10 +164,26 @@ def render_overlay(w: int, h: int, scale: float, controls: list, editing: bool =
         cr.set_source_rgba(1, 1, 1, 0.95)
         _text(cr, line, w / 2, h - 22, size)
     elif status:
-        tw = _text_w(status, 11) + 20
-        cr.set_source_rgba(0, 0, 0, 0.6)
-        _rounded(cr, 8, 8, tw, 22, 11)
-        cr.fill()
-        cr.set_source_rgba(1, 1, 1, 0.9)
-        _text(cr, status, 8 + tw / 2, 19, 11, bold=True)
+        _status_pill(cr, status)
     return _finish(surf)
+
+
+REC_DOT = "\u25cf "     # "● " leads a status that is recording: drawn as a red dot (the toy font
+                        # API has no fallback for symbols the UI font lacks, so the glyph showed as a box)
+
+
+def _status_pill(cr, status: str) -> None:
+    dot = status.startswith(REC_DOT)
+    text = status[len(REC_DOT):] if dot else status
+    tw = _text_w(text, 11) + 20 + (12 if dot else 0)
+    cr.set_source_rgba(0, 0, 0, 0.6)
+    _rounded(cr, 8, 8, tw, 22, 11)
+    cr.fill()
+    x = 8
+    if dot:
+        cr.set_source_rgba(*EMBER, 1)
+        cr.arc(8 + 13, 19, 4, 0, 2 * math.pi)
+        cr.fill()
+        x += 12
+    cr.set_source_rgba(1, 1, 1, 0.9)
+    _text(cr, text, x + (tw - (x - 8)) / 2, 19, 11, bold=True)
