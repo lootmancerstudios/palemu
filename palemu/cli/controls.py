@@ -170,7 +170,7 @@ def cmd_location(o) -> None:
     try:
         if a == "show":
             return _show_location(o.id, location)
-        if a in ("places", "save", "forget"):
+        if a in ("places", "save", "forget", "home"):
             return _places(o.id, a, args, location)
         if a == "set" and len(args) == 1:
             line = "set " + location.point_text(*location.resolve(args[0]))
@@ -187,7 +187,8 @@ def cmd_location(o) -> None:
         else:
             die("usage: palemu location ID [set PLACE | go PLACE ... [--speed S] [--loop|--bounce] | "
                 "speed walk|jog|bike|drive|M/S | natural on|off | on | off | stop | pause | resume | "
-                "places | save NAME | forget NAME]; a PLACE is LAT,LON or a saved place's name")
+                "places | save NAME | forget NAME | home [NAME | --none]]; a PLACE is LAT,LON or a saved "
+                "place's name")
     except ValueError as e:
         die(e)
     if speed is not None:
@@ -206,11 +207,25 @@ def _places(iid: str, action: str, args: list, location) -> None:
         if not places:
             print("No saved places yet: palemu location {} save NAME keeps where it is.".format(iid))
         for p in places:
-            print("{:30.30} {:.6f},{:.6f}".format(p["name"], p["lat"], p["lon"]))
+            print("{:30.30} {:.6f},{:.6f}{}".format(p["name"], p["lat"], p["lon"], "  (home)" if p.get("home") else ""))
+        return
+    if action == "home" and not args:
+        home = location.home_place()
+        print("Home is \u201c{}\u201d: a device that has been nowhere starts there.".format(home["name"]) if home
+              else "No home place: palemu location {} home NAME makes a saved place the home.".format(iid))
+        return
+    if action == "home" and args == ["--none"]:
+        location.set_home(None)
+        print("No place is the home now.")
         return
     name = " ".join(args)
     if not name:
         die("{} which place? (a name)".format(action))
+    if action == "home":
+        if not location.set_home(name):
+            die("no saved place {!r} (palemu location {} places)".format(name, iid))
+        print("\u201c{}\u201d is the home: a device that has been nowhere starts there.".format(name))
+        return
     if action == "forget":
         if not location.remove_place(name):
             die("no saved place {!r} (palemu location {} places)".format(name, iid))
@@ -231,7 +246,12 @@ def _show_location(iid: str, location) -> None:
         resumes = bool(saved.get("on")) and "lat" in saved
     else:
         resumes = False
-    where = "{:.6f}, {:.6f}".format(s["lat"], s["lon"]) if "lat" in s else "nowhere yet"
+    if "lat" not in s:
+        home = location.home_place()
+        print("#{} location: off (nowhere yet{})".format(
+            iid, "; starts at \u201c{}\u201d, the home".format(home["name"]) if home else ""))
+        return
+    where = "{:.6f}, {:.6f}".format(s["lat"], s["lon"])
     if not s.get("on"):
         print("#{} location: {} (last at {})".format(iid, "not running; on again when it starts" if resumes
                                                      else "off", where))

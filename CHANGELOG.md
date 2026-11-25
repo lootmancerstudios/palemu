@@ -11,6 +11,10 @@
 - Saved places: star where the device is, a search result or a spot on the map, and jump or travel
   back to it from the window's list, by name with `palemu location`, or from the agent tools
   (list_places; set_location and travel_to take a place's name).
+- One saved place can be the home: a device that has never been anywhere starts there when its
+  location is switched on.
+- Natural movement glides: the wander of the reported position, speed and heading is smoothed, so
+  the position no longer shakes while it moves.
 - How far and how long is left while travelling, a route's length and time before it starts, and
   the distance to a place clicked on the map.
 - A Walk control in a game's controls moves the location with keys (arrow keys, Shift to run) or

@@ -253,11 +253,12 @@ def _location_command(sub) -> None:
                        description="ACTION: show (the default), set PLACE, go PLACE [PLACE ...] "
                                    "[--speed walk|jog|bike|drive|M/S] [--loop|--bounce], speed S, "
                                    "natural on|off, on, off, stop, pause, resume; and the saved places: "
-                                   "places (list them), save NAME (where the device is), forget NAME")
+                                   "places (list them), save NAME (where the device is), forget NAME, "
+                                   "home [NAME | --none] (where a device that has been nowhere starts)")
     c.add_argument("id")
     c.add_argument("action", nargs="?", default="show",
                    choices=("show", "set", "go", "speed", "natural", "on", "off", "stop", "pause", "resume",
-                            "places", "save", "forget"))
+                            "places", "save", "forget", "home"))
     c.add_argument("args", nargs=argparse.REMAINDER,
                    help="a PLACE is LAT,LON (e.g. 40.758,-73.9855) or a saved place's name")
     c.set_defaults(fn=cmd_location)

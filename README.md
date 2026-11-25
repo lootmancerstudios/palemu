@@ -176,7 +176,9 @@ run, or a pad's stick).
 
 **Star** a place to keep it (the star by *Position*, in a search result, or *Save this place…*
 on the map's menu): saved places are listed in the window with **Jump** and **Go**, shown as stars
-on the map, shared by all your devices, and usable by name on the command line. While the device
+on the map, shared by all your devices, and usable by name on the command line. A place's **⋮**
+menu makes it the **home**: where a device that has never been anywhere starts when its location
+is switched on (a device that has been somewhere comes back where it was). While the device
 travels, the window shows how far and how long is left; a route shows its length and time before
 you start it, and the map's menu how far the place clicked is.
 
@@ -186,6 +188,7 @@ palemu location 2 go 40.7614,-73.9776 --speed jog
 palemu location 2            # where it is, what it's doing, how long is left
 palemu location 2 save Home  # keep where it is; then: palemu location 2 go Home
 palemu location 2 places     # the saved places (forget NAME removes one)
+palemu location 2 home Home  # new devices start there
 palemu location 2 off
 ```
 

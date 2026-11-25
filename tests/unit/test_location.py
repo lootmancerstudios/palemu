@@ -140,15 +140,18 @@ class GeoTest(unittest.TestCase):
         self.assertLess(max(late), geo.SPEEDS["walk"] * 1.09)
         self.assertGreater(min(late), geo.SPEEDS["walk"] * 0.91)
         self.assertGreater(max(late) - min(late), 0.01)               # it does vary
-        # smooth: the reported position never jumps far between two steps a tenth of a second apart
+        # it glides: what the wander adds to the reported position moves far slower than a walk
+        # (a random walk alone shook it at twice walking speed)
         prev = None
         m3 = self.mover(natural=True, seed=3)
-        for _ in range(300):
+        m3.set_stick(0.0, 1.0)
+        for _ in range(1200):
             m3.step(0.1)
             r = m3.reported()
+            off = geo.delta(m3.lat, m3.lon, r[0], r[1])
             if prev:
-                self.assertLess(geo.distance(r[0], r[1], prev[0], prev[1]), 1.5)
-            prev = r
+                self.assertLess(math.hypot(off[0] - prev[0], off[1] - prev[1]) / 0.1, 0.5)   # m/s
+            prev = off
 
     def test_without_natural_reports_the_true_place(self):
         m = self.mover()
@@ -355,6 +358,22 @@ class SessionLocationTest(unittest.TestCase):
         self.assertEqual(again.loc_preset, "bike")
         self.assertEqual(len(again.sets), 1)
 
+    def test_a_device_that_has_been_nowhere_starts_at_home(self):
+        s = self.session()
+        s.location_command(["on"])
+        self.assertIsNone(s.mover)                                   # no home, no place: stays off
+        loc.add_place("Home", 49.9, -97.1)
+        loc.set_home("Home")
+        s.location_command(["natural", "0"])
+        s.location_command(["on"])
+        self.assertEqual((s.mover.lat, s.mover.lon), (49.9, -97.1))
+        self.assertEqual(s.sets, [(49.9, -97.1, 3.0)])
+        s.location_command(["set", "51.5,-0.12"])
+        s.location_cleanup()
+        again = self.session()                                       # it has a place of its own now
+        again.location_command(["on"])
+        self.assertEqual((again.mover.lat, again.mover.lon), (51.5, -0.12))
+
     def test_bad_lines_change_nothing(self):
         s = self.session()
         for words in (["set", "here"], ["go"], ["speed", "fly"], ["teleport"], ["stick", "nan", "0"], ["on"]):
@@ -534,6 +553,23 @@ class PlacesTest(unittest.TestCase):
             self.assertTrue(server.call("set_location", {"device": "1"}).get("isError"))
         self.assertEqual(sent[-1], "location set 49.9000000,-97.1000000")
         self.assertEqual(json.loads(server.call("list_places", {})["content"][0]["text"])[0]["name"], "Home")
+
+    def test_home(self):
+        from palemu.cli import controls as cc
+        self.assertIsNone(loc.home_place())
+        self.assertFalse(loc.set_home("Home"))                       # not a saved place
+        loc.add_place("Home", 49.9, -97.1)
+        loc.add_place("Gym", 49.8, -97.2)
+        cc.cmd_location(mock.Mock(id="2", action="home", args=["home"]))
+        self.assertEqual(loc.home_place()["name"], "Home")
+        loc.set_home("Gym")
+        self.assertEqual([p["name"] for p in loc.load_places() if p.get("home")], ["Gym"])    # one only
+        loc.add_place("gym", 49.85, -97.25)                          # saved again elsewhere: still the home
+        self.assertEqual(loc.home_place(), {"name": "gym", "lat": 49.85, "lon": -97.25, "home": True})
+        cc.cmd_location(mock.Mock(id="2", action="home", args=["--none"]))
+        self.assertIsNone(loc.home_place())
+        with self.assertRaises(SystemExit):
+            cc.cmd_location(mock.Mock(id="2", action="home", args=["Nowhere"]))
 
     def test_save_where_the_device_is(self):
         from palemu.cli import controls as cc

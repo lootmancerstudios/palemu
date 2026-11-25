@@ -52,10 +52,10 @@ class LocationMixin:
         cmd, args = (words[0], words[1:]) if words else ("", [])
         if cmd == "on":
             if self.mover is None:
-                s = self.loc_saved
-                if "lat" not in s:
+                start = self._loc_start()
+                if start is None:
                     raise ValueError("no place yet: set one first")
-                self._loc_on(location.parse_point("{},{}".format(s["lat"], s["lon"])))
+                self._loc_on(start)
         elif cmd == "set" and len(args) == 1:
             point = location.parse_point(args[0])
             if self.mover is None:
@@ -69,9 +69,7 @@ class LocationMixin:
             if not points:
                 raise ValueError("go where?")
             if self.mover is None:
-                s = self.loc_saved
-                start = (s["lat"], s["lon"]) if "lat" in s else points[0]
-                self._loc_on(location.parse_point("{},{}".format(*start)))
+                self._loc_on(self._loc_start() or points[0])
             self.mover.go(points, mode)
         elif cmd == "speed" and len(args) == 1:
             self.loc_preset, mps = location.parse_speed(args[0])
@@ -96,6 +94,18 @@ class LocationMixin:
             self.location_off()
         elif cmd not in ("pause", "resume", "stop"):
             raise ValueError("unknown command")
+
+    def _loc_start(self):
+        """Where the device is when its location comes on: where it was last, else the user's home
+        place (location.home_place), else None."""
+        s = self.loc_saved
+        try:
+            if "lat" in s:
+                return location.parse_point("{},{}".format(s["lat"], s["lon"]))
+        except ValueError:
+            pass
+        home = location.home_place()
+        return (home["lat"], home["lon"]) if home else None
 
     def location_walk(self, words: list) -> None:
         """The proxy's `walk EAST NORTH RUN`: a walk control's keys or stick."""

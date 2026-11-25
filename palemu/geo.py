@@ -6,10 +6,12 @@ step it goes toward what it is told: a stick's direction (keys or a pad, north u
 point of a route. It turns at a limited rate, so a new direction is a curve, never a snap; it
 speeds up and slows down over a moment; it slows before a sharp corner and stops on the last point.
 
-With natural movement on, small slow wanders are added, each a mean-reverting random walk (an
-Ornstein-Uhlenbeck process) rather than per-step jitter: the speed a few per cent either way, the
-heading a degree or two, and the reported position drifts a few metres off the true one, with an
-accuracy that changes, as a real GPS's does.
+With natural movement on, small slow wanders are added: the speed a few per cent either way, the
+heading a degree or so, and the reported position drifts a metre or two off the true one, with an
+accuracy that changes, as a real GPS's does. Each is a mean-reverting random walk (an
+Ornstein-Uhlenbeck process) eased through a low-pass, so it glides: the random walk alone is
+never far off but moves in fits, which at ten steps a second shook the position faster than a
+walk carries it.
 
 Pure: no I/O and no clock. The session steps it (session/location.py).
 """
@@ -77,16 +79,19 @@ def accel(target: float) -> float:
 
 
 class Wander:
-    """A value that drifts round zero: std sigma, forgetting its past over tau seconds."""
+    """A value that glides round zero: a random walk of std sigma that forgets its past over tau
+    seconds, which the value follows over ease seconds (so it has no sudden moves)."""
 
-    def __init__(self, sigma: float, tau: float, limit: float):
-        self.sigma, self.tau, self.limit = sigma, tau, limit
-        self.value = 0.0
+    def __init__(self, sigma: float, tau: float, limit: float, ease: float):
+        self.sigma, self.tau, self.limit, self.ease = sigma, tau, limit, ease
+        self.aim = 0.0              # the random walk
+        self.value = 0.0            # what follows it
 
     def step(self, dt: float, rng: random.Random) -> float:
         k = min(1.0, dt / self.tau)
-        self.value += -self.value * k + self.sigma * math.sqrt(2 * k) * rng.gauss(0, 1)
-        self.value = max(-self.limit, min(self.limit, self.value))
+        self.aim += -self.aim * k + self.sigma * math.sqrt(2 * k) * rng.gauss(0, 1)
+        self.aim = max(-self.limit, min(self.limit, self.aim))
+        self.value += (self.aim - self.value) * min(1.0, dt / self.ease)
         return self.value
 
 
@@ -104,11 +109,11 @@ class Mover:
         self.mode = "once"              # once | loop | bounce
         self.paused = False
         self.rng = rng or random.Random()
-        self.w_speed = Wander(0.04, 6.0, 0.08)
-        self.w_heading = Wander(1.5, 4.0, 3.0)
-        self.w_north = Wander(1.8, 10.0, 4.0)
-        self.w_east = Wander(1.8, 10.0, 4.0)
-        self.w_acc = Wander(1.2, 8.0, 2.5)
+        self.w_speed = Wander(0.04, 10.0, 0.07, 3.0)        # a share of the speed
+        self.w_heading = Wander(1.2, 8.0, 2.5, 3.0)         # degrees
+        self.w_north = Wander(1.5, 30.0, 3.0, 6.0)          # metres off, as a GPS is
+        self.w_east = Wander(1.5, 30.0, 3.0, 6.0)
+        self.w_acc = Wander(1.2, 20.0, 2.5, 5.0)            # metres of accuracy
 
     # -- what it is told --------------------------------------------------------------------
 

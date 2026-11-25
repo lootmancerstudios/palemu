@@ -42,6 +42,7 @@ END_MODES = [("once", "Stop"), ("loop", "Start again"), ("bounce", "Back and for
 STICK_SEND_S = 0.05
 STREET_ZOOM = 17
 TOWN_ZOOM = 12
+WORLD_ZOOM = 2.5
 ROUTE_HINT = "Click the map and pick Add to route"
 CLICK_SLOP_PX = 6               # the pointer moved further between press and release: a drag
 
@@ -130,7 +131,7 @@ class LocationWindow(Adw.Window):
         if app:
             self.set_application(app)
         self.iid = iid
-        self.state = loc.read_state(iid) or {}
+        self.state = self._read() or {}
         self.updating = False           # refresh() is setting the widgets: not the user
         self.follow = True
         self.route = []                 # points added on the map, before Start
@@ -384,8 +385,19 @@ class LocationWindow(Adw.Window):
                 mon.cancel()
         self.monitor = self.places_monitor = None
 
-    def on_changed(self) -> None:
+    def _read(self) -> Optional[dict]:
+        """What the session says it is doing; with no session (the device stopped), where the
+        device was left, so the map still opens there."""
         state = loc.read_state(self.iid)
+        if state is None:
+            saved = loc.load_saved(self.iid)
+            if "lat" in saved:
+                state = {k: saved[k] for k in ("lat", "lon", "preset", "speed", "natural") if k in saved}
+                state["on"] = False
+        return state
+
+    def on_changed(self) -> None:
+        state = self._read()
         if state is not None:
             self.state = state
             self.refresh()
@@ -404,9 +416,12 @@ class LocationWindow(Adw.Window):
             self.natural_row.set_active(s.get("natural", True) is not False)
         finally:
             self.updating = False
+        home = None if "lat" in s else loc.home_place()
         if "lat" in s:
             self.pos_row.set_subtitle("{:.6f}, {:.6f}".format(s["lat"], s["lon"])
                                       + ("" if on else " (off)"))
+        else:                           # it has been nowhere: at the home place once switched on
+            self.pos_row.set_subtitle("Not set · starts at {}".format(home["name"]) if home else "Not set")
         moving = on and s.get("moving")
         if not on:
             self.move_row.set_subtitle("Off")
@@ -440,6 +455,15 @@ class LocationWindow(Adw.Window):
                 if center and self.viewport.get_zoom_level() < 10:
                     self.viewport.set_zoom_level(STREET_ZOOM)
                 self.map.center_on(s["lat"], s["lon"])
+        elif center:                    # nowhere yet: look at the home place, where it would start
+            home = loc.home_place()
+            if home:
+                if self.viewport.get_zoom_level() < 10:
+                    self.viewport.set_zoom_level(TOWN_ZOOM)
+                self.map.center_on(home["lat"], home["lon"])
+            elif self.viewport.get_zoom_level() < WORLD_ZOOM:
+                self.viewport.set_zoom_level(WORLD_ZOOM)      # the continents, not a speck of them
+                self.map.center_on(25.0, 0.0)
         self.path.remove_all()
         line = [(s["lat"], s["lon"])] + [tuple(p) for p in s.get("route", [])] if has and s.get("route") \
             else list(self.route)
@@ -477,10 +501,11 @@ class LocationWindow(Adw.Window):
             return
         if not sw.get_active():
             self.send("off")
-        elif "lat" in self.state:
-            self.send("on")
+        elif "lat" in self.state or loc.home_place():
+            self.send("on")             # where it was last, else at the home place
         else:
-            self.toasts.add_toast(Adw.Toast(title="Pick a place first: search, or click the map"))
+            self.toasts.add_toast(Adw.Toast(title="Pick a place first: search, click the map, or make a "
+                                                  "saved place the home"))
             self.updating = True
             sw.set_active(False)
             self.updating = False
@@ -623,19 +648,48 @@ class LocationWindow(Adw.Window):
         dlg.present(self)
         entry.grab_focus()
 
+    def _place_menu(self, name: str, is_home: bool) -> Gtk.Widget:
+        """A saved place's ⋮: make it the home (or no longer), forget it."""
+        pop = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        for text, tip, cb in (
+                ("No longer the home" if is_home else "Make this the home",
+                 "The home is where a device starts when it has been nowhere yet",
+                 lambda: self.on_home(name, not is_home)),
+                ("Forget this place", None, lambda: (loc.remove_place(name), self._places_rows()))):
+            b = Gtk.Button(label=text, tooltip_text=tip)
+            b.add_css_class("flat")
+            b.get_child().set_xalign(0)
+            # after the popover has closed: the rows are made again, this menu among them
+            b.connect("clicked", lambda _b, cb=cb: (pop.popdown(), GLib.idle_add(lambda: (cb(), False)[1])))
+            box.append(b)
+        pop.set_child(box)
+        menu = Gtk.MenuButton(icon_name="view-more-symbolic", popover=pop, valign=Gtk.Align.CENTER,
+                              tooltip_text="More")
+        menu.add_css_class("flat")
+        return menu
+
+    def on_home(self, name: str, on: bool) -> None:
+        try:
+            loc.set_home(name if on else None)
+        except OSError as e:
+            self.toasts.add_toast(Adw.Toast(title="Not saved: {}".format(e)))
+        self._places_rows()
+        self.refresh(center="lat" not in self.state)
+
     def _places_rows(self) -> None:
         places = loc.load_places()
         self.places_list.remove_all()
         for p in places:
             point = (p["lat"], p["lon"])
+            is_home = bool(p.get("home"))
             row = Adw.ActionRow(title=GLib.markup_escape_text(p["name"]), title_lines=1,
-                                tooltip_text="{}\n{:.6f}, {:.6f}".format(p["name"], *point))
+                                tooltip_text="{}{}\n{:.6f}, {:.6f}".format(p["name"], " (home)" if is_home else "",
+                                                                          *point))
+            if is_home:
+                row.add_prefix(Gtk.Image(icon_name="go-home-symbolic", tooltip_text="The home place"))
             self._place_buttons(row, point)
-            rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
-                            tooltip_text="Forget this place")
-            rm.add_css_class("flat")
-            rm.connect("clicked", lambda _b, name=p["name"]: (loc.remove_place(name), self._places_rows()))
-            row.add_suffix(rm)
+            row.add_suffix(self._place_menu(p["name"], is_home))
             if Shumate is not None:
                 row.set_activatable(True)
                 row.connect("activated", lambda _r, pt=point: self._look_at(pt))
@@ -649,8 +703,8 @@ class LocationWindow(Adw.Window):
         self.place_markers = []
         for p in places:
             m = Shumate.Marker()
-            m.set_child(Gtk.Image(icon_name="starred-symbolic", pixel_size=18, tooltip_text=p["name"],
-                                  css_classes=["warning"]))
+            m.set_child(Gtk.Image(icon_name="go-home-symbolic" if p.get("home") else "starred-symbolic",
+                                  pixel_size=18, tooltip_text=p["name"], css_classes=["warning"]))
             m.set_location(p["lat"], p["lon"])
             self.markers.add_marker(m)
             self.place_markers.append(m)

@@ -18,7 +18,8 @@ What a device was set to (on, where, the speed, natural) is kept in
 
 Saved places (the window's stars) are the user's, for every device: ~/.config/palemu/places.json,
 a list of {"name", "lat", "lon"}. Where a place is asked for, a saved one's name does too
-(resolve); only numbers ever go to a session.
+(resolve); only numbers ever go to a session. One of them can be the home ("home": true): where a
+device that has never been anywhere starts when its location is switched on.
 """
 import json
 import math
@@ -157,7 +158,8 @@ def clean_name(name: str) -> str:
 
 
 def load_places() -> list:
-    """[{"name", "lat", "lon"}], in the order they were saved; what can't be read is left out."""
+    """[{"name", "lat", "lon"}], in the order they were saved, the home one with "home": True; what
+    can't be read is left out."""
     try:
         with open(places_path()) as f:
             items = json.load(f)
@@ -167,9 +169,12 @@ def load_places() -> list:
     for it in items if isinstance(items, list) else []:
         try:
             lat, lon = parse_point("{},{}".format(float(it["lat"]), float(it["lon"])))
-            out.append({"name": clean_name(it["name"]), "lat": lat, "lon": lon})
+            place = {"name": clean_name(it["name"]), "lat": lat, "lon": lon}
         except (KeyError, TypeError, ValueError):
             continue
+        if it.get("home") is True and not any(p.get("home") for p in out):
+            place["home"] = True
+        out.append(place)
     return out[:MAX_PLACES]
 
 
@@ -184,10 +189,13 @@ def add_place(name: str, lat: float, lon: float) -> dict:
     name or place, or when there are too many."""
     name = clean_name(name)
     lat, lon = parse_point("{},{}".format(float(lat), float(lon)))
-    places = [p for p in load_places() if p["name"].lower() != name.lower()]
+    before = load_places()
+    places = [p for p in before if p["name"].lower() != name.lower()]
     if len(places) >= MAX_PLACES:
         raise ValueError("that's as many places as can be saved ({})".format(MAX_PLACES))
     place = {"name": name, "lat": round(lat, 7), "lon": round(lon, 7)}
+    if any(p.get("home") for p in before if p["name"].lower() == name.lower()):
+        place["home"] = True            # the home, moved
     save_places(places + [place])
     return place
 
@@ -198,6 +206,24 @@ def remove_place(name: str) -> bool:
     if len(kept) == len(places):
         return False
     save_places(kept)
+    return True
+
+
+def home_place() -> Optional[dict]:
+    return next((p for p in load_places() if p.get("home")), None)
+
+
+def set_home(name: Optional[str]) -> bool:
+    """Make the saved place of that name the home (None: no place is); False if there is none."""
+    want = None if name is None else " ".join(str(name).split()).lower()
+    places = load_places()
+    if want is not None and not any(p["name"].lower() == want for p in places):
+        return False
+    for p in places:
+        p.pop("home", None)
+        if p["name"].lower() == want:
+            p["home"] = True
+    save_places(places)
     return True
 
 
