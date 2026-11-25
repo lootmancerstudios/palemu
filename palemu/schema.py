@@ -34,6 +34,7 @@ ACTIONS = ("stop", "freeze", "none")
 ARM = ("houdini", "libndk", "none")
 CLIPBOARD = ("focus", "always", "off")
 WHEEL_ZOOM = ("ctrl", "wheel", "off")
+PERFORMANCE = ("low", "balanced", "high", "custom")
 CONTROLS = ("on", "off")
 
 
@@ -56,6 +57,28 @@ def default_cpus() -> str:
 def default_memory() -> str:
     """4 GB per instance, but small hosts (<= 6 GB RAM) get 2 GB."""
     return "4G" if host_memory_bytes() > 6 * 1024 ** 3 else "2G"
+
+
+def preset_values(name: str) -> dict:
+    """The CPU and memory a performance preset stands for, sized to this PC; {} for custom."""
+    cores = os.cpu_count() or 2
+    ram_g = max(1, host_memory_bytes() // 1024 ** 3)
+    if name == "low":
+        return {"cpus": str(min(2, cores)), "memory": "3G" if ram_g > 6 else "2G"}
+    if name == "balanced":
+        return {"cpus": str(min(4, cores)), "memory": "{}G".format(min(4, max(2, ram_g // 2)))}
+    if name == "high":
+        return {"cpus": str(min(8, cores)), "memory": "{}G".format(min(6, max(2, ram_g // 2)))}
+    return {}
+
+
+def preset_of(cpus: str, memory: str) -> str:
+    """The preset these limits are, or custom."""
+    for name in PERFORMANCE[:-1]:
+        v = preset_values(name)
+        if v["cpus"] == cpus and v["memory"] == memory:
+            return name
+    return "custom"
 
 
 def _bool(v) -> str:
@@ -189,6 +212,12 @@ SETTINGS = {
     "gpu": (_gpu, "auto", "graphics: auto (the GPU that shows the desktop, if usable; NVIDIA if none does) | "
             "software | a GPU's PCI address, listed by doctor (restart)"),
     "desktop_apps": (_bool, "false", "create desktop entries for this instance's apps"),
+    "eco": (_choice(("on", "off")), "on", "eco mode: while its window isn't the one in front, the device "
+            "gets a smaller share of the CPU (at most half its cores); full speed again when clicked, and "
+            "while a macro or input sync drives it"),
+    "fps_counter": (_choice(("on", "off")), "off", "show frames per second on the picture"),
+    "performance": (_choice(PERFORMANCE), "custom", "a preset for cpus and memory, sized to this PC: "
+                    "low|balanced|high, or custom (restart)"),
 }
 
 # Settings fixed when the instance is created: Android data can't move to another version
@@ -202,7 +231,7 @@ ADMIN_SETTINGS = {"root", "system_writable"}
 # Settings that only take effect at the next start
 RESTART_SETTINGS = {"width", "height", "dpi", "cpus", "cpuset", "memory", "device_model",
                     "system_writable", "root", "arm_translation", "gpu", "clipboard", "wheel_zoom",
-                    "controls"}
+                    "controls", "performance"}
 
 
 def setting_default(key: str) -> str:

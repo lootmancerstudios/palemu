@@ -63,7 +63,7 @@ class Clip:
 
 class Surf:
     __slots__ = ("id", "viewport", "parent", "sub", "dirty", "req_dest", "req_pos", "req_transform", "req_src",
-                 "children")
+                 "children", "fresh")
 
     def __init__(self, sid):
         self.id = sid
@@ -76,6 +76,7 @@ class Surf:
         self.req_transform = 0  # buffer transform the HWC asked for
         self.req_src = None    # viewport source the HWC asked for (wl_fixed x, y, w, h)
         self.children = []
+        self.fresh = False     # a buffer is attached that the next commit shows (an FPS frame)
 
 
 class Window:

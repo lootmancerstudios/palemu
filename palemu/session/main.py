@@ -27,6 +27,7 @@ from ..instance import Instance
 from . import desktop, services
 from .adb import AdbMixin
 from .apps import AppEntriesMixin
+from .eco import EcoMixin
 from .nested import NestedMixin
 from .notices import notify
 from .prompts import PromptsMixin
@@ -61,13 +62,14 @@ def pulse_socket() -> str:
     return p if os.path.exists(p) else ""
 
 
-class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesMixin, AdbMixin):
+class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesMixin, AdbMixin, EcoMixin):
     """One device's session, from its start to its stop."""
 
     def __init__(self, iid: str, background: bool = False):
         self.iid = iid
         self.background = background
         self.focused = False        # the window has keyboard focus (proxy "focus" events)
+        self.eco_init()
         self.inst = Instance.load(iid)
         self.loop = GLib.MainLoop()
         self.proxy = None
@@ -117,6 +119,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.warn_software(render["mode"])
         self.copied = self.cpu_buffers(render)
         wl = self.start_proxy(upstream, cpu_buffers=self.copied)
+        self.window_settings()
         desktop.write_launcher(self.iid, self.inst.name)    # rewritten only when it changed (a new icon)
         self.session = self.session_dict(wl)
         if render["mode"] == "nvidia":
@@ -144,6 +147,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         for name in ("ConfigChanged", "InstanceAdded", "InstanceRemoved"):
             receive(self.adb_sync, name)
         receive(self.on_config, "ConfigChanged")
+        receive(lambda iid: str(iid) == self.iid and self.window_settings(), "ConfigChanged")
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal_add(sig, self.on_signal)
 

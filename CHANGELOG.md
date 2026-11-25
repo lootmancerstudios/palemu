@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Performance**
+- Eco mode, on by default: a device whose window isn't the one in front gets a fifth of the CPU
+  weight and at most half its cores, so the one you're playing stays smooth while the others keep
+  running. Full speed again on a click, and while a macro plays or the device is in a sync group.
+- Performance presets (low, balanced, high) set CPU cores and memory sized to the PC.
+- An FPS counter on the picture, switched on per device.
+
 ## 0.3.0
 
 **Moving and backing up devices**

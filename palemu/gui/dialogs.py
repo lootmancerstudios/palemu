@@ -10,9 +10,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from .. import catalog, devices  # noqa: E402
-from ..schema import RESTART_SETTINGS, setting_default  # noqa: E402
+from ..schema import RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
 from ..session import desktop  # noqa: E402
-from .rows import (ACTIONS, ANDROID, ARM, IDLE, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
+from .rows import (ACTIONS, ANDROID, ARM, IDLE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
                    gpu_options, memory_options, resolution_presets, select, spin, switch, toggles, with_current,
                    wrapping)
 
@@ -142,6 +142,14 @@ class InstanceDialog(_Dialog):
                                 "while its window is open",
                                 self.info.get("agent", "off") == "on")
         g.add(self.agent_row)
+        self.eco_row = switch("Run slower in the background",
+                              "While its window isn't the one in front, the device gets a smaller share of "
+                              "the CPU; full speed again when you click it, and while a macro plays",
+                              self.info.get("eco", "on") == "on")
+        g.add(self.eco_row)
+        self.fps_row = switch("Show frames per second", "A counter on the picture",
+                              self.info.get("fps_counter", "off") == "on")
+        g.add(self.fps_row)
         self.idle_row = combo("When Android goes idle", IDLE, value=self.info.get("idle_action", "freeze"))
         g.add(self.idle_row)
 
@@ -189,6 +197,9 @@ class InstanceDialog(_Dialog):
     def _performance_page(self) -> None:
         page = self._page("performance", "Performance", "power-profile-performance-symbolic")
         g = self._group(page, description=self._next_start("Limits apply at the next start"))
+        self.preset_row = combo("Preset", PRESETS, subtitle="Sized to this PC; changing a limit makes it custom",
+                                value=self.info.get("performance", "custom"))
+        g.add(self.preset_row)
         cur = self.info.get("cpus") or setting_default("cpus")
         self.cpu_opts = with_current(cpu_options(), cur, lambda v: "{} cores".format(v))
         self.cpu_row = combo("CPU", self.cpu_opts, value=cur)
@@ -197,6 +208,29 @@ class InstanceDialog(_Dialog):
         self.mem_opts = with_current(memory_options(), cur, lambda v: v.replace("G", " GB").replace("M", " MB"))
         self.mem_row = combo("Memory", self.mem_opts, value=cur)
         g.add(self.mem_row)
+        self._on(self.preset_row, "notify::selected", lambda *_: self._preset_chosen())
+        for row in (self.cpu_row, self.mem_row):
+            self._on(row, "notify::selected", lambda *_: self._limits_changed())
+
+    def _preset_chosen(self) -> None:
+        """A preset fills in its CPU and memory (added to the lists if this PC's sizes aren't there)."""
+        v = preset_values(chosen(self.preset_row, PRESETS))
+        if not v:
+            return
+        self._presetting = True
+        try:
+            for row, opts, key in ((self.cpu_row, self.cpu_opts, "cpus"), (self.mem_row, self.mem_opts, "memory")):
+                if all(o[0] != v[key] for o in opts):
+                    opts.append((v[key], v[key]))
+                    row.get_model().append(v[key])
+                select(row, opts, v[key])
+        finally:
+            self._presetting = False
+
+    def _limits_changed(self) -> None:
+        if getattr(self, "_presetting", False):
+            return
+        select(self.preset_row, PRESETS, preset_of(chosen(self.cpu_row, self.cpu_opts), chosen(self.mem_row, self.mem_opts)))
 
     def _graphics_page(self) -> None:
         page = self._page("graphics", "Graphics", "applications-graphics-symbolic")
@@ -299,6 +333,9 @@ class InstanceDialog(_Dialog):
                 v[DEVICE_PROP + f] = r.get_text().strip()
         v["cpus"] = chosen(self.cpu_row, self.cpu_opts)
         v["memory"] = chosen(self.mem_row, self.mem_opts)
+        v["performance"] = chosen(self.preset_row, PRESETS)
+        v["eco"] = "on" if self.eco_row.get_active() else "off"
+        v["fps_counter"] = "on" if self.fps_row.get_active() else "off"
         v["close_action"] = chosen(self.close_row, ACTIONS)
         v["wheel_zoom"] = chosen(self.wheel_row, WHEEL_ZOOM)
         v["controls"] = "on" if self.controls_row.get_active() else "off"

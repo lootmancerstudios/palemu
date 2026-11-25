@@ -23,12 +23,13 @@ from .controls import ControlsMixin
 from .pad import PadMixin
 from .sync import SyncMixin
 from .macros import MacroMixin
+from .fpscount import FpsMixin
 from .overlay import OverlayMixin
 from .windowstate import WindowStateMixin
 
 
 class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsMixin, WindowStateMixin,
-              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, PadMixin, SyncMixin, MacroMixin, OverlayMixin, ChromeMixin, ActionsMixin):
+              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, PadMixin, SyncMixin, MacroMixin, FpsMixin, OverlayMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
@@ -119,6 +120,7 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.overlay_init()
         self.sync_init()
         self.macro_init()
+        self.fps_init()
 
     # -- helpers ------------------------------------------------------------------
     def new_id(self, kind):
@@ -168,6 +170,9 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         if self.macro_due and now >= self.macro_due[0]:
             self.macro_due = None
             queued = self.macro_step(now) or queued
+        due = self.fps_due()
+        if due and now >= due[0]:
+            queued = self.fps_tick(now) or queued
         return queued
 
     def request_apply(self):

@@ -125,6 +125,7 @@ class MacroMixin:
             m.repeat = repeat
         now = time.monotonic()
         self.mac_play = {"id": mid, "macro": m, "start": now, "i": 0, "run": 1, "keys": set()}
+        self.emit("macro running 1")       # eco mode keeps the device at full speed meanwhile
         self.mac_msg = ""
         self.macro_due = (now,)
         self._macro_state()
@@ -135,6 +136,7 @@ class MacroMixin:
         play, self.mac_play, self.macro_due = self.mac_play, None, None
         if not play:
             return
+        self.emit("macro running 0")
         self._macro_let_go(play)
         self._macro_state()
         self.overlay_changed()
@@ -173,6 +175,7 @@ class MacroMixin:
             self.overlay_changed()
         else:
             self.mac_play = self.macro_due = None
+            self.emit("macro running 0")
             self._macro_let_go(play)
             self._macro_state()
             self.overlay_changed()

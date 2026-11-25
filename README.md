@@ -148,6 +148,16 @@ palemu sync off
 
 The window you're using leads; click another one and it leads instead.
 
+### Performance
+
+- **Eco mode** (on by default): a device whose window isn't the one in front gets a smaller share
+  of the CPU, so the one you're playing stays smooth; games in the background keep running. It's
+  back at full speed when you click it, and stays there while a macro plays or it's in an input
+  sync group. Turn it off per device: *Run slower in the background* in its settings.
+- **Presets**: *Low*, *Balanced* and *High* set a device's CPU cores and memory, sized to your PC
+  (`palemu config 2 set performance balanced`); changing a limit by hand makes it *Custom*.
+- **FPS counter**: *Show frames per second* in a device's settings puts a counter on its picture.
+
 ### Moving or backing up a device
 
 Save a device to one file, with its apps, their data and sign-ins, its settings, and your game

@@ -73,7 +73,9 @@ class SurfacesMixin:
         if s is None:
             return None
         if op == P.WL_SURFACE_ATTACH:
-            copy = self.copies.get(r.o())
+            buf = r.o()
+            s.fresh = bool(buf)
+            copy = self.copies.get(buf)
             if copy:
                 self.cfg.gpu.read(*copy)  # the frame Android drew, into the memory the compositor reads
         on_android = self.in_tree(sid)
@@ -100,6 +102,10 @@ class SurfacesMixin:
 
     def _commit(self, sid: int, s: Surf) -> list:
         s.dirty = False
+        if s.fresh:
+            s.fresh = False
+            if self.in_tree(sid):
+                self.fps_frame()
         w = self.window
         if w and sid == w.surface and not w.committed:
             w.committed = True

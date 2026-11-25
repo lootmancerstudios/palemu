@@ -73,6 +73,7 @@ class Config:
         self.ime = False              # Android's on-screen keyboard is up: someone is typing
         self.sync_members = []        # the input sync group's device ids (syncgroup.py)
         self.sync_send = None         # sends a line to the group's other windows (Proxy.sync_send)
+        self.fps_counter = False      # frames a second on the picture (fpscount.py)
         # Invisible resize edges of our own (the border round the window, the grips inside the
         # picture's edges), for desktops that leave resizing to windows with their own title bar,
         # as GNOME does. Hyprland resizes windows itself, and blurs what is behind transparent
@@ -196,6 +197,11 @@ class Proxy:
             self.cfg.ime = line == b"ime 1"
             self._each_session("ime_changed")
             self.write_window_state()
+            return True
+        if line in (b"fps 0", b"fps 1"):
+            # the device's fps_counter setting, from the session as it changes
+            self.cfg.fps_counter = line == b"fps 1"
+            self._each_session("overlay_changed")
             return True
         if cmd == b"agent" and user and len(words) >= 2:
             # an AI agent's touches and keys, from `palemu mcp` (mcp/device.py): replayed like
@@ -388,7 +394,7 @@ class Proxy:
         """Until the sessions' next delayed action (a tooltip, following the display, a pinch step)."""
         due = [d[0] for c in self.conns
                for d in (c.session.tip_due, c.session.follow_due, c.session.gesture_due,
-                         c.session.controls_due, c.session.macro_due) if d]
+                         c.session.controls_due, c.session.macro_due, c.session.fps_due()) if d]
         if self.pads.scan_due:
             due.append(self.pads.scan_due[0])
         return max(0.0, min(due) - time.monotonic()) if due else None

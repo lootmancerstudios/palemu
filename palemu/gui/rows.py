@@ -19,6 +19,7 @@ PHONE = [(540, 960, 240), (720, 1280, 320), (900, 1600, 320), (1080, 1920, 440),
 # Choices: [(value, label)]
 ACTIONS = [("stop", "Stop the instance"), ("freeze", "Freeze (pause)"), ("none", "Keep running")]
 WHEEL_ZOOM = [("ctrl", "Ctrl + wheel"), ("wheel", "Wheel alone"), ("off", "Off")]
+PRESETS = [("low", "Low"), ("balanced", "Balanced"), ("high", "High"), ("custom", "Custom")]
 IDLE = [("freeze", "Freeze (pause)"), ("none", "Keep running"), ("stop", "Stop the instance")]
 ARM = [("houdini", "Houdini"), ("libndk", "libndk"), ("none", "Off")]
 ANDROID = [(k, catalog.label(k)) for k in catalog.VERSIONS]

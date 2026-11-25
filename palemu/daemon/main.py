@@ -28,9 +28,10 @@ from gi.repository import GLib
 from .. import __version__, catalog, gpu, paths, stock
 from ..glibcompat import signal_add
 from ..instance import Instance
-from ..schema import ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, validate_adb_key, validate_prop
+from ..schema import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, preset_of, preset_values, validate_adb_key,
+                      validate_prop)
 from ..netconfig import describe_blockers
-from . import container, graphics, images, nvidia, rootfs, rotation, storage, streams, wallpaper
+from . import container, cpus, graphics, images, nvidia, rootfs, rotation, storage, streams, wallpaper
 from .core import ACTIVE, CoreMixin
 from .creating import MAX_PER_USER, CreateMixin
 from .errors import Error
@@ -75,6 +76,17 @@ def _pipe_for_writing(fd) -> int:
         os.close(raw)
         raise
     return raw
+
+
+def _with_preset(values: dict, cur) -> dict:
+    """A performance preset becomes its cpus and memory; limits set by hand make it custom."""
+    values = dict(values)
+    preset = values.get("performance")
+    if preset and preset != "custom":
+        values.update(preset_values(preset))
+    elif ("cpus" in values or "memory" in values) and "performance" not in values:
+        values["performance"] = preset_of(values.get("cpus", cur.get("cpus")), values.get("memory", cur.get("memory")))
+    return values
 
 
 def _s(d) -> dict:
@@ -232,6 +244,26 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         # imports are creates: serialised with them, as the lowest free number is taken
         self.run_async("__create__", work, reply, error)
 
+    @_async_method("sb", "")
+    def SetBackground(self, iid, background, sender, reply, error):
+        """Eco mode (cpus.set_background): the session says its window went to the background
+        or came back. Only for a running device with eco on."""
+        try:
+            inst, uid = self._owned(iid, sender)
+        except Error as e:
+            return error(e)
+
+        def work():
+            if lxc_state(inst.id) not in ("RUNNING", "FROZEN"):
+                return
+            fresh = Instance.load(inst.id)
+            on = bool(background) and fresh.get("eco") == "on"
+            try:
+                cpus.set_background(inst.id, fresh.get("cpus"), on)
+            except OSError as e:
+                raise Error("can't change #{}'s CPU share: {}".format(inst.id, e), "Failed")
+        self.run_async(inst.id, work, reply, error, lock=False, owner=uid)
+
     @_async_method("s", "")
     def Delete(self, iid, sender, reply, error):
         try:
@@ -272,6 +304,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
     def _save_config(self, iid: str, values: dict, uid: int) -> None:
         cur = Instance.load(iid)
         was_writable = cur.getbool("system_writable")
+        values = _with_preset(values, cur)
         try:
             for k, v in values.items():
                 if k.startswith("prop:"):
