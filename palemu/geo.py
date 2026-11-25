@@ -52,6 +52,11 @@ def bearing(north: float, east: float) -> float:
     return math.degrees(math.atan2(east, north)) % 360.0
 
 
+def path_length(points: list) -> float:
+    """Metres along the points, each to the next."""
+    return sum(distance(*a, *b) for a, b in zip(points, points[1:]))
+
+
 def turn(a: float, b: float) -> float:
     """The signed turn from heading a to b, -180 to 180 degrees."""
     return (b - a + 180.0) % 360.0 - 180.0
@@ -130,6 +135,14 @@ class Mover:
         if n > 1:
             east, north = east / n, north / n
         self.stick, self.run = (east, north), run
+
+    def remaining(self) -> float:
+        """Metres still to go along the route (to its end, or this pass's in loop and bounce)."""
+        total, at = 0.0, (self.lat, self.lon)
+        for p in self.route:
+            total += distance(*at, *p)
+            at = p
+        return total
 
     @property
     def moving(self) -> bool:

@@ -10,7 +10,7 @@ import time
 from typing import Callable
 
 from .. import controlmap as cm
-from .. import location
+from .. import geo, location
 from .. import macrostore as ms
 from .. import syncgroup
 from .device import KEYS, LOGCAT_MAX, LONG_PRESS_S, SCREEN_MAX, Devices, cli_errors
@@ -384,35 +384,60 @@ def build(devices: Devices, read_only: bool = False) -> dict:
     # -- the virtual location -----------------------------------------------------------------
 
     @tool("get_location", "A device's virtual location: on, lat, lon, accuracy (m), moving, speed (m/s), "
-          "preset, natural, and the route still to go.", {"device": DEVICE}, ("device",))
+          "preset, natural, the route still to go, and how far (left, metres) and long (eta, seconds) "
+          "that is.", {"device": DEVICE}, ("device",))
     def get_location(args):
         iid, _ = device_arg(args)
         return text(json.dumps(location.read_state(iid) or {"on": False}))
 
+    PLACE = {"type": "string", "description": "Instead of lat and lon: a saved place's name (list_places)"}
+
+    @tool("list_places", "The user's saved places: name, lat, lon.", {})
+    def list_places(_args):
+        return text(json.dumps(location.load_places()))
+
     @tool("set_location", "Put a device at a place at once (its virtual location; apps see a mock "
-          "location).", {"device": DEVICE, "lat": {"type": "number"}, "lon": {"type": "number"}},
-          ("device", "lat", "lon"), acts=True)
+          "location). Give lat and lon, or place.",
+          {"device": DEVICE, "lat": {"type": "number"}, "lon": {"type": "number"}, "place": PLACE},
+          ("device",), acts=True)
     def set_location(args):
         iid, _ = device_arg(args)
-        d.send(iid, "location set " + location.point_text(*place(args["lat"], args["lon"])))
+        d.send(iid, "location set " + location.point_text(*target(args)))
         return text("set")
 
     @tool("travel_to", "Move a device's virtual location to a place, or through several, the way a person or "
-          "car would (with turns and speed changes). speed: walk, jog, bike, drive or metres a second.",
-          {"device": DEVICE, "lat": {"type": "number"}, "lon": {"type": "number"},
+          "car would (with turns and speed changes). Give lat and lon, or place. speed: walk, jog, bike, "
+          "drive or metres a second. get_location then says how far and how long is left (left, eta).",
+          {"device": DEVICE, "lat": {"type": "number"}, "lon": {"type": "number"}, "place": PLACE,
            "via": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
                    "description": "[[lat, lon], ...] to pass through first"},
-           "speed": {"type": "string", "default": "walk"}}, ("device", "lat", "lon"), acts=True)
+           "speed": {"type": "string", "default": "walk"}}, ("device",), acts=True)
     def travel_to(args):
         iid, _ = device_arg(args)
-        points = [place(*p[:2]) for p in args.get("via", []) if len(p) >= 2] + [place(args["lat"], args["lon"])]
+        points = [place(*p[:2]) for p in args.get("via", []) if len(p) >= 2] + [target(args)]
         try:
             _preset, mps = location.parse_speed(str(args.get("speed", "walk")))
         except ValueError as e:
             raise ToolError(str(e)) from None
         d.send(iid, "location speed {:g}".format(mps))
         d.send(iid, "location go " + " ".join(location.point_text(*p) for p in points))
-        return text("on the way")
+        metres = _from_here(iid, points)
+        return text("on the way: " + location.estimate_text(metres, mps) if metres else "on the way")
+
+    def target(args: dict) -> tuple:
+        if "place" in args:
+            found = location.find_place(str(args["place"]))
+            if found is None:
+                raise ToolError("no saved place {!r} (list_places)".format(args["place"]))
+            return found["lat"], found["lon"]
+        if "lat" not in args or "lon" not in args:
+            raise ToolError("give lat and lon, or place")
+        return place(args["lat"], args["lon"])
+
+    def _from_here(iid: str, points: list) -> float:
+        """Metres from where the device is through the points; 0 if it is nowhere yet."""
+        s = location.read_state(iid) or {}
+        return geo.path_length([(s["lat"], s["lon"])] + points) if "lat" in s else 0.0
 
     @tool("stop_location", "Stop a device's virtual location moving (off: true turns it off).",
           {"device": DEVICE, "off": {"type": "boolean", "default": False}}, ("device",), acts=True)

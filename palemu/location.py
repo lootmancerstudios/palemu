@@ -15,6 +15,10 @@ The lines:
 
 What a device was set to (on, where, the speed, natural) is kept in
 ~/.config/palemu/location/<id>.json, and comes back when it starts again.
+
+Saved places (the window's stars) are the user's, for every device: ~/.config/palemu/places.json,
+a list of {"name", "lat", "lon"}. Where a place is asked for, a saved one's name does too
+(resolve); only numbers ever go to a session.
 """
 import json
 import math
@@ -25,6 +29,8 @@ from typing import Optional
 from . import geo, paths, windowcontrol
 
 STATE = "location-state"
+MAX_PLACES = 200
+PLACE_NAME_MAX = 60
 MODES = ("loop", "bounce")
 POINT_RE = re.compile(r"\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*")
 
@@ -52,6 +58,30 @@ def parse_speed(text: str) -> tuple:
     if not math.isfinite(mps) or not geo.MIN_SPEED <= mps <= geo.MAX_SPEED:
         raise ValueError("a speed is {:g} to {:g} m/s".format(geo.MIN_SPEED, geo.MAX_SPEED))
     return "custom", mps
+
+
+def distance_text(metres: float) -> str:
+    if metres < 1000:
+        return "{:.0f} m".format(metres)
+    return "{:.1f} km".format(metres / 1000) if metres < 100000 else "{:.0f} km".format(metres / 1000)
+
+
+def duration_text(seconds: float) -> str:
+    """"45 s", "3 min 20 s", "1 h 5 min": as much as matters."""
+    s = int(round(seconds))
+    if s < 60:
+        return "{} s".format(s)
+    if s < 600:
+        return "{} min {} s".format(s // 60, s % 60) if s % 60 else "{} min".format(s // 60)
+    m = int(round(s / 60))
+    if m < 60:
+        return "{} min".format(m)
+    return "{} h {} min".format(m // 60, m % 60) if m % 60 else "{} h".format(m // 60)
+
+
+def estimate_text(metres: float, mps: float) -> str:
+    """"1.2 km, about 14 min": how far, and how long at that speed."""
+    return "{}, about {}".format(distance_text(metres), duration_text(metres / max(mps, 0.01)))
 
 
 def point_text(lat: float, lon: float) -> str:
@@ -106,3 +136,82 @@ def write_json(path: str, d: dict) -> None:
     with os.fdopen(fd, "w") as f:
         json.dump(d, f)
     os.replace(path + ".tmp", path)
+
+
+# -- saved places -----------------------------------------------------------------------------
+
+def places_path() -> str:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "palemu", "places.json")
+
+
+def clean_name(name: str) -> str:
+    """A place's name as kept: one line, trimmed; ValueError if nothing is left or it is a place
+    itself (LAT,LON would hide it)."""
+    name = " ".join(str(name).split())[:PLACE_NAME_MAX].strip()
+    if not name:
+        raise ValueError("a place needs a name")
+    if POINT_RE.fullmatch(name):
+        raise ValueError("a name can't be a latitude and longitude")
+    return name
+
+
+def load_places() -> list:
+    """[{"name", "lat", "lon"}], in the order they were saved; what can't be read is left out."""
+    try:
+        with open(places_path()) as f:
+            items = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for it in items if isinstance(items, list) else []:
+        try:
+            lat, lon = parse_point("{},{}".format(float(it["lat"]), float(it["lon"])))
+            out.append({"name": clean_name(it["name"]), "lat": lat, "lon": lon})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out[:MAX_PLACES]
+
+
+def save_places(places: list) -> None:
+    path = places_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_json(path, places)
+
+
+def add_place(name: str, lat: float, lon: float) -> dict:
+    """Save a place; one of the same name (whatever its case) is replaced. ValueError for a bad
+    name or place, or when there are too many."""
+    name = clean_name(name)
+    lat, lon = parse_point("{},{}".format(float(lat), float(lon)))
+    places = [p for p in load_places() if p["name"].lower() != name.lower()]
+    if len(places) >= MAX_PLACES:
+        raise ValueError("that's as many places as can be saved ({})".format(MAX_PLACES))
+    place = {"name": name, "lat": round(lat, 7), "lon": round(lon, 7)}
+    save_places(places + [place])
+    return place
+
+
+def remove_place(name: str) -> bool:
+    places = load_places()
+    kept = [p for p in places if p["name"].lower() != " ".join(name.split()).lower()]
+    if len(kept) == len(places):
+        return False
+    save_places(kept)
+    return True
+
+
+def find_place(name: str) -> Optional[dict]:
+    want = " ".join(str(name).split()).lower()
+    return next((p for p in load_places() if p["name"].lower() == want), None)
+
+
+def resolve(text: str) -> tuple:
+    """(lat, lon) from LAT,LON or a saved place's name; ValueError if it is neither."""
+    try:
+        return parse_point(text)
+    except ValueError:
+        place = find_place(text)
+        if place is None:
+            raise ValueError("{!r} is neither LATITUDE,LONGITUDE nor a saved place".format(text)) from None
+        return place["lat"], place["lon"]

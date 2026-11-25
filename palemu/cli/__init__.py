@@ -250,13 +250,16 @@ def _record_command(sub) -> None:
 def _location_command(sub) -> None:
     c = sub.add_parser("location", help="a running device's virtual location: where it is, and moving it "
                                         "(apps see a mock location)",
-                       description="ACTION: show (the default), set LAT,LON, go LAT,LON [LAT,LON ...] "
+                       description="ACTION: show (the default), set PLACE, go PLACE [PLACE ...] "
                                    "[--speed walk|jog|bike|drive|M/S] [--loop|--bounce], speed S, "
-                                   "natural on|off, on, off, stop, pause, resume")
+                                   "natural on|off, on, off, stop, pause, resume; and the saved places: "
+                                   "places (list them), save NAME (where the device is), forget NAME")
     c.add_argument("id")
     c.add_argument("action", nargs="?", default="show",
-                   choices=("show", "set", "go", "speed", "natural", "on", "off", "stop", "pause", "resume"))
-    c.add_argument("args", nargs=argparse.REMAINDER, help="places are LAT,LON (e.g. 40.758,-73.9855)")
+                   choices=("show", "set", "go", "speed", "natural", "on", "off", "stop", "pause", "resume",
+                            "places", "save", "forget"))
+    c.add_argument("args", nargs=argparse.REMAINDER,
+                   help="a PLACE is LAT,LON (e.g. 40.758,-73.9855) or a saved place's name")
     c.set_defaults(fn=cmd_location)
 
 

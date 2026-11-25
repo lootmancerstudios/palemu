@@ -320,6 +320,8 @@ class SessionLocationTest(unittest.TestCase):
         s.location_command(["set", "40.758,-73.9855"])
         s.location_command(["go", loc.point_text(*geo.offset(*TIMES_SQUARE, 100.0, 0.0))])
         self.assertTrue(self.state()["moving"])
+        self.assertAlmostEqual(self.state()["left"], 100.0, delta=1.0)
+        self.assertAlmostEqual(self.state()["eta"], 100.0 / geo.SPEEDS["walk"], delta=1.5)
         n = len(s.sets)
         self.advance(s, 5.0)
         self.assertIn(len(s.sets) - n, (5, 6))
@@ -474,6 +476,94 @@ class WhereAmITest(unittest.TestCase):
         got = self.find(mock.Mock(side_effect=OSError("offline")))
         self.assertEqual(got[0][0], "failed")
         self.assertIn("search for your town", got[0][1])
+
+
+
+class PlacesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.tmp.name,
+                                           "XDG_RUNTIME_DIR": os.path.join(self.tmp.name, "run")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_save_find_replace_forget(self):
+        self.assertEqual(loc.load_places(), [])
+        self.assertEqual(loc.add_place("  Home   base ", 49.9, -97.1), {"name": "Home base", "lat": 49.9, "lon": -97.1})
+        loc.add_place("Gym", 49.8, -97.2)
+        loc.add_place("home BASE", 50.0, -97.0)                      # the same name: replaced
+        self.assertEqual([p["name"] for p in loc.load_places()], ["Gym", "home BASE"])
+        self.assertEqual(loc.resolve("HOME base"), (50.0, -97.0))
+        self.assertEqual(loc.resolve("49.5, -97.5"), (49.5, -97.5))
+        with self.assertRaises(ValueError):
+            loc.resolve("nowhere")
+        self.assertTrue(loc.remove_place("gym"))
+        self.assertFalse(loc.remove_place("gym"))
+        self.assertEqual(oct(os.stat(loc.places_path()).st_mode & 0o777), "0o600")
+
+    def test_bad_names_places_and_files(self):
+        for name, lat in (("", 1), ("   ", 1), ("40.7,-73.9", 1), ("Far", 95)):
+            with self.assertRaises(ValueError):
+                loc.add_place(name, lat, 0)
+        self.assertEqual(len(loc.add_place("x" * 200, 1, 2)["name"]), loc.PLACE_NAME_MAX)
+        with open(loc.places_path(), "w") as f:
+            json.dump([{"name": "Ok", "lat": 1, "lon": 2}, {"name": "Bad", "lat": 200, "lon": 2}, "junk", {}], f)
+        self.assertEqual(loc.load_places(), [{"name": "Ok", "lat": 1.0, "lon": 2.0}])
+        with open(loc.places_path(), "w") as f:
+            f.write("not json")
+        self.assertEqual(loc.load_places(), [])
+
+    def test_command_line_and_agents_take_names(self):
+        from palemu.cli import controls as cc
+        from palemu.mcp import tools as mt
+        from palemu.mcp.protocol import Server
+        from tests.unit.test_mcp import devices
+        loc.add_place("Home", 49.9, -97.1)
+        sent = []
+        with mock.patch.object(cc, "send_control", lambda iid, line: sent.append(line)):
+            cc.cmd_location(mock.Mock(id="2", action="go", args=["Home", "49.95,-97.1"]))
+            with self.assertRaises(SystemExit):
+                cc.cmd_location(mock.Mock(id="2", action="set", args=["Work"]))
+        self.assertEqual(sent, ["location go 49.9000000,-97.1000000 49.9500000,-97.1000000"])
+        d = devices()
+        server = Server(mt.build(d))
+        with mock.patch.object(d, "send", lambda iid, line: sent.append(line)):
+            self.assertFalse(server.call("set_location", {"device": "1", "place": "home"}).get("isError"))
+            self.assertTrue(server.call("set_location", {"device": "1", "place": "Work"}).get("isError"))
+            self.assertTrue(server.call("set_location", {"device": "1"}).get("isError"))
+        self.assertEqual(sent[-1], "location set 49.9000000,-97.1000000")
+        self.assertEqual(json.loads(server.call("list_places", {})["content"][0]["text"])[0]["name"], "Home")
+
+    def test_save_where_the_device_is(self):
+        from palemu.cli import controls as cc
+        loc.save("2", {"on": False, "lat": 49.9, "lon": -97.1})
+        cc.cmd_location(mock.Mock(id="2", action="save", args=["Home", "base"]))
+        self.assertEqual(loc.find_place("home base"), {"name": "Home base", "lat": 49.9, "lon": -97.1})
+        cc.cmd_location(mock.Mock(id="2", action="forget", args=["Home", "base"]))
+        self.assertEqual(loc.load_places(), [])
+        with self.assertRaises(SystemExit):
+            cc.cmd_location(mock.Mock(id="9", action="save", args=["Nowhere"]))
+
+
+class EstimateTest(unittest.TestCase):
+    def test_words(self):
+        self.assertEqual(loc.estimate_text(240, 1.4), "240 m, about 2 min 51 s")
+        self.assertEqual(loc.estimate_text(1200, 1.4), "1.2 km, about 14 min")
+        self.assertEqual(loc.estimate_text(85000, 13), "85.0 km, about 1 h 49 min")
+        self.assertEqual([loc.duration_text(s) for s in (5, 59.6, 600, 3600)], ["5 s", "1 min", "10 min", "1 h"])
+
+    def test_what_is_left_of_a_route(self):
+        m = geo.Mover(*TIMES_SQUARE, rng=random.Random(1))
+        m.natural = False
+        self.assertEqual(m.remaining(), 0.0)
+        a = geo.offset(*TIMES_SQUARE, 0.0, 100.0)
+        b = geo.offset(*a, 50.0, 0.0)
+        m.go([a, b])
+        self.assertAlmostEqual(m.remaining(), 150.0, delta=0.1)
+        self.assertAlmostEqual(geo.path_length([TIMES_SQUARE, a, b]), 150.0, delta=0.1)
+        run(m, 20)
+        self.assertAlmostEqual(m.remaining(), 150.0 - 20 * geo.SPEEDS["walk"], delta=2.0)
 
 
 if __name__ == "__main__":

@@ -246,6 +246,9 @@ class LocationMixin:
             d.update(lat=round(lat, 7), lon=round(lon, 7), accuracy=acc, moving=m.moving,
                      now=round(m.speed, 2), heading=round(m.heading, 1), paused=m.paused, mode=m.mode,
                      route=[[round(a, 7), round(b, 7)] for a, b in m.route])
+            if m.route:                 # how far is left, and how long at the speed set
+                left = m.remaining()
+                d.update(left=round(left, 1), eta=round(left / m.base, 1))
         elif "lat" in self.loc_saved:
             d.update(lat=self.loc_saved["lat"], lon=self.loc_saved["lon"])
         try:

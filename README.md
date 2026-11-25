@@ -174,10 +174,18 @@ movement* adds the small wander of speed, heading and GPS a real phone shows. St
 with the window's joystick, or put a **Walk** control in a game's controls (arrow keys, Shift to
 run, or a pad's stick).
 
+**Star** a place to keep it (the star by *Position*, in a search result, or *Save this place…*
+on the map's menu): saved places are listed in the window with **Jump** and **Go**, shown as stars
+on the map, shared by all your devices, and usable by name on the command line. While the device
+travels, the window shows how far and how long is left; a route shows its length and time before
+you start it, and the map's menu how far the place clicked is.
+
 ```bash
 palemu location 2 set 40.758,-73.9855
 palemu location 2 go 40.7614,-73.9776 --speed jog
-palemu location 2            # where it is and what it's doing
+palemu location 2            # where it is, what it's doing, how long is left
+palemu location 2 save Home  # keep where it is; then: palemu location 2 go Home
+palemu location 2 places     # the saved places (forget NAME removes one)
 palemu location 2 off
 ```
 

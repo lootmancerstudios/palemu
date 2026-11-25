@@ -170,10 +170,12 @@ def cmd_location(o) -> None:
     try:
         if a == "show":
             return _show_location(o.id, location)
+        if a in ("places", "save", "forget"):
+            return _places(o.id, a, args, location)
         if a == "set" and len(args) == 1:
-            line = "set " + location.point_text(*location.parse_point(args[0]))
+            line = "set " + location.point_text(*location.resolve(args[0]))
         elif a == "go" and args:
-            line = "go " + " ".join(location.point_text(*location.parse_point(p)) for p in args)
+            line = "go " + " ".join(location.point_text(*location.resolve(p)) for p in args)
             line += " " + mode if mode else ""
         elif a == "speed" and len(args) == 1:
             location.parse_speed(args[0])
@@ -183,8 +185,9 @@ def cmd_location(o) -> None:
         elif a in ("on", "off", "stop", "pause", "resume") and not args:
             line = a
         else:
-            die("usage: palemu location ID [set LAT,LON | go LAT,LON ... [--speed S] [--loop|--bounce] | "
-                "speed walk|jog|bike|drive|M/S | natural on|off | on | off | stop | pause | resume]")
+            die("usage: palemu location ID [set PLACE | go PLACE ... [--speed S] [--loop|--bounce] | "
+                "speed walk|jog|bike|drive|M/S | natural on|off | on | off | stop | pause | resume | "
+                "places | save NAME | forget NAME]; a PLACE is LAT,LON or a saved place's name")
     except ValueError as e:
         die(e)
     if speed is not None:
@@ -194,6 +197,30 @@ def cmd_location(o) -> None:
             die(e)
         send_control(o.id, "location speed " + speed.lower())
     send_control(o.id, "location " + line)
+
+
+def _places(iid: str, action: str, args: list, location) -> None:
+    """The saved places (every device's): list them, save where the device is, forget one."""
+    if action == "places" and not args:
+        places = location.load_places()
+        if not places:
+            print("No saved places yet: palemu location {} save NAME keeps where it is.".format(iid))
+        for p in places:
+            print("{:30.30} {:.6f},{:.6f}".format(p["name"], p["lat"], p["lon"]))
+        return
+    name = " ".join(args)
+    if not name:
+        die("{} which place? (a name)".format(action))
+    if action == "forget":
+        if not location.remove_place(name):
+            die("no saved place {!r} (palemu location {} places)".format(name, iid))
+        print("Forgot \u201c{}\u201d.".format(name))
+        return
+    s = location.read_state(iid) or location.load_saved(iid)
+    if "lat" not in s:
+        die("#{} isn't anywhere yet: set a place first".format(iid))
+    place = location.add_place(name, s["lat"], s["lon"])        # ValueError: cmd_location's
+    print("Saved \u201c{}\u201d at {:.6f},{:.6f}.".format(place["name"], place["lat"], place["lon"]))
 
 
 def _show_location(iid: str, location) -> None:
@@ -218,5 +245,9 @@ def _show_location(iid: str, location) -> None:
     print("{}{} · speed {} · natural movement {}".format(
         state, " (paused)" if s.get("paused") else "", speed, "on" if s.get("natural", True) else "off"))
     if s.get("route"):
-        print("{} point{} to go{}".format(len(s["route"]), "" if len(s["route"]) == 1 else "s",
-                                          "" if s.get("mode", "once") == "once" else ", then " + s["mode"]))
+        left = ""
+        if "left" in s:
+            left = " ({} left{})".format(location.estimate_text(float(s["left"]), float(s.get("speed", 1.4))),
+                                         "" if s.get("mode", "once") == "once" else " in this pass")
+        print("{} point{} to go{}{}".format(len(s["route"]), "" if len(s["route"]) == 1 else "s", left,
+                                            "" if s.get("mode", "once") == "once" else ", then " + s["mode"]))

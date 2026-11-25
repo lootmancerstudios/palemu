@@ -12,6 +12,7 @@ OpenStreetMap's Nominatim (when Enter is pressed, never as one types).
 """
 import json
 import math
+import os
 import threading
 import time
 import urllib.parse
@@ -41,6 +42,8 @@ END_MODES = [("once", "Stop"), ("loop", "Start again"), ("bounce", "Back and for
 STICK_SEND_S = 0.05
 STREET_ZOOM = 17
 TOWN_ZOOM = 12
+ROUTE_HINT = "Click the map and pick Add to route"
+CLICK_SLOP_PX = 6               # the pointer moved further between press and release: a drag
 
 
 def kmh(mps: float) -> str:
@@ -135,6 +138,7 @@ class LocationWindow(Adw.Window):
         self.last_stick = 0.0
         self.pending_stick = None
         self.monitor = None
+        self.places_monitor = None
 
         self.toasts = Adw.ToastOverlay()
         self.switch = Gtk.Switch(valign=Gtk.Align.CENTER, tooltip_text="Virtual location on or off")
@@ -143,7 +147,7 @@ class LocationWindow(Adw.Window):
         header.pack_start(self.switch)
         # the panel beside the map, over it in a narrow window (a tiled one, often)
         split = Adw.OverlaySplitView(sidebar_position=Gtk.PackType.END, content=self._map_area(),
-                                     sidebar=self._side_panel(), min_sidebar_width=300, max_sidebar_width=360)
+                                     sidebar=self._side_panel(), min_sidebar_width=320, max_sidebar_width=380)
         panel = Gtk.ToggleButton(icon_name="sidebar-show-right-symbolic", tooltip_text="Show the panel")
         panel.bind_property("active", split, "show-sidebar",
                             GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL)
@@ -157,6 +161,7 @@ class LocationWindow(Adw.Window):
         self.set_content(view)
         self.set_size_request(360, 360)
         self._watch()
+        self._places_rows()
         self.connect("close-request", lambda *_: self._unwatch() or False)
         self.refresh(center=True)
 
@@ -184,7 +189,10 @@ class LocationWindow(Adw.Window):
         self.marker.set_visible(False)
         self.markers.add_marker(self.marker)
         self.points = []                # the route's markers
+        self.place_markers = []         # the saved places' markers
+        self.pressed_at = None          # where the button went down: a drag is no click
         click = Gtk.GestureClick()
+        click.connect("pressed", lambda _g, _n, x, y: setattr(self, "pressed_at", (x, y)))
         click.connect("released", self.on_map_click)
         self.map.add_controller(click)
         self.follow_btn = follow = Gtk.ToggleButton(icon_name="mark-location-symbolic", active=True,
@@ -224,7 +232,9 @@ class LocationWindow(Adw.Window):
             self.refresh(center=True)
 
     def on_map_click(self, gesture, n: int, x: float, y: float) -> None:
-        if n != 1:
+        """The menu for the place clicked; dragging the map round opens nothing."""
+        down, self.pressed_at = self.pressed_at, None
+        if n != 1 or down is None or math.hypot(x - down[0], y - down[1]) > CLICK_SLOP_PX:
             return
         lat, lon = self.viewport.widget_coords_to_location(self.map, x, y)
         point = (max(-90.0, min(90.0, lat)), geo.wrap_lon(lon))
@@ -234,8 +244,16 @@ class LocationWindow(Adw.Window):
         rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         pop.set_pointing_to(rect)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        if "lat" in self.state:         # how far from the device, and how long at the speed set
+            away = Gtk.Label(label=loc.estimate_text(
+                geo.distance(self.state["lat"], self.state["lon"], *point),
+                float(self.state.get("speed", geo.SPEEDS["walk"]))), margin_bottom=4)
+            away.add_css_class("dim-label")
+            away.add_css_class("caption")
+            box.append(away)
         for text, cb in (("Jump here", lambda: self.jump(point)), ("Go here", lambda: self.go([point])),
-                         ("Add to route", lambda: self.add_point(point))):
+                         ("Add to route", lambda: self.add_point(point)),
+                         ("Save this place…", lambda: self.save_place(point))):
             b = Gtk.Button(label=text)
             b.add_css_class("flat")
             b.connect("clicked", lambda _b, cb=cb: (pop.popdown(), cb()))
@@ -270,6 +288,11 @@ class LocationWindow(Adw.Window):
         self.findme_btn.connect("clicked", self.on_findme)
         where.set_header_suffix(self.findme_btn)
         self.pos_row = Adw.ActionRow(title="Position", subtitle="Not set", subtitle_selectable=True)
+        self.star_btn = Gtk.Button(icon_name="non-starred-symbolic", valign=Gtk.Align.CENTER,
+                                   tooltip_text="Save this place")
+        self.star_btn.add_css_class("flat")
+        self.star_btn.connect("clicked", lambda *_: self.save_place((self.state["lat"], self.state["lon"])))
+        self.pos_row.add_suffix(self.star_btn)
         self.move_row = Adw.ActionRow(title="Moving", subtitle="Standing")
         self.stop_btn = Gtk.Button(icon_name="media-playback-stop-symbolic", valign=Gtk.Align.CENTER,
                                    tooltip_text="Stop here")
@@ -284,6 +307,18 @@ class LocationWindow(Adw.Window):
         how_found.add_css_class("caption")
         where.add(how_found)
         box.append(where)
+
+        saved = Adw.PreferencesGroup(title="Saved places")
+        self.places_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.places_list.add_css_class("boxed-list")
+        self.places_empty = Gtk.Label(label="Star a place to keep it: by Position, in a search result, or "
+                                            "from the map's menu", xalign=0, wrap=True)
+        self.places_empty.add_css_class("dim-label")
+        self.places_empty.add_css_class("caption")
+        pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for w in (saved, self.places_list, self.places_empty):
+            pbox.append(w)
+        box.append(pbox)
 
         how = Adw.PreferencesGroup(title="Movement")
         self.preset_row = Adw.ComboRow(title="Speed", model=Gtk.StringList.new([t for _k, t in PRESETS]))
@@ -300,7 +335,7 @@ class LocationWindow(Adw.Window):
             how.add(row)
         box.append(how)
 
-        route = Adw.PreferencesGroup(title="Route", description="Click the map and pick Add to route")
+        self.route_group = route = Adw.PreferencesGroup(title="Route", description=ROUTE_HINT)
         self.end_row = Adw.ComboRow(title="At the end", model=Gtk.StringList.new([t for _k, t in END_MODES]))
         route.add(self.end_row)
         self.route_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
@@ -335,11 +370,19 @@ class LocationWindow(Adw.Window):
         except GLib.Error:
             return
         self.monitor.connect("changed", lambda *_: self.on_changed())
+        try:                            # places saved from the command line or another device's window
+            os.makedirs(os.path.dirname(loc.places_path()), exist_ok=True)
+            self.places_monitor = Gio.File.new_for_path(loc.places_path()).monitor_file(
+                Gio.FileMonitorFlags.WATCH_MOVES, None)
+            self.places_monitor.connect("changed", lambda *_: self._places_rows())
+        except (GLib.Error, OSError):
+            pass
 
     def _unwatch(self) -> None:
-        if self.monitor:
-            self.monitor.cancel()
-            self.monitor = None
+        for mon in (self.monitor, self.places_monitor):
+            if mon:
+                mon.cancel()
+        self.monitor = self.places_monitor = None
 
     def on_changed(self) -> None:
         state = loc.read_state(self.iid)
@@ -368,11 +411,18 @@ class LocationWindow(Adw.Window):
         if not on:
             self.move_row.set_subtitle("Off")
         elif moving:
-            self.move_row.set_subtitle("{} · heading {:.0f}°{}".format(
-                kmh(float(s.get("now", 0))), float(s.get("heading", 0)), " · paused" if s.get("paused") else ""))
+            text = "{} · heading {:.0f}°".format(kmh(float(s.get("now", 0))), float(s.get("heading", 0)))
+            if s.get("paused"):
+                text += " · paused"
+            if "left" in s:             # the route's end, or this pass's when it goes round
+                text += "\n{} left{}".format(loc.estimate_text(float(s["left"]), float(s.get("speed", 1.4))),
+                                             "" if s.get("mode", "once") == "once" else " in this pass")
+            self.move_row.set_subtitle(text)
         else:
             self.move_row.set_subtitle("Standing · ±{:g} m".format(s.get("accuracy", 0)))
         self.stop_btn.set_sensitive(bool(moving))
+        self._route_summary()
+        self.star_btn.set_sensitive("lat" in s)
         going = on and bool(s.get("route"))
         self.pause_btn.set_label("Resume" if s.get("paused") else "Pause")
         self.pause_btn.set_sensitive(going)
@@ -515,6 +565,20 @@ class LocationWindow(Adw.Window):
             row.add_suffix(rm)
             self.route_list.append(row)
         self.route_list.set_visible(bool(self.route))
+        self._route_summary()
+
+    def _route_summary(self) -> None:
+        """Under "Route": how long the points picked are from where the device is, and how long
+        that takes at the speed set."""
+        if not self.route:
+            self.route_group.set_description(ROUTE_HINT)
+            return
+        s = self.state
+        start = [(s["lat"], s["lon"])] if "lat" in s else []
+        metres = geo.path_length(start + list(self.route))
+        speed = float(s.get("speed", geo.SPEEDS["walk"]))
+        self.route_group.set_description("{} point{} · {}".format(
+            len(self.route), "" if len(self.route) == 1 else "s", loc.estimate_text(metres, speed)))
 
     def on_start(self, *_a) -> None:
         if not self.route:
@@ -524,6 +588,72 @@ class LocationWindow(Adw.Window):
 
     def on_pause(self, *_a) -> None:
         self.send("resume" if self.state.get("paused") else "pause")
+
+    # -- saved places -------------------------------------------------------------------------
+
+    def _place_buttons(self, row: Adw.ActionRow, point: tuple) -> None:
+        for text, tip, cb in (("Jump", "Put the device there now", lambda: self.jump(point)),
+                              ("Go", "Travel there at the speed set", lambda: self.go([point]))):
+            b = Gtk.Button(label=text, valign=Gtk.Align.CENTER, tooltip_text=tip)
+            b.add_css_class("flat")
+            b.connect("clicked", lambda _b, cb=cb: cb())
+            row.add_suffix(b)
+
+    def save_place(self, point: tuple, suggested: str = "") -> None:
+        """Ask for the place's name, and keep it (location.add_place)."""
+        entry = Gtk.Entry(text=suggested[:loc.PLACE_NAME_MAX], activates_default=True,
+                          placeholder_text="Home, the gym, a raid spot…")
+        dlg = Adw.AlertDialog(heading="Save this place", body="{:.6f}, {:.6f}".format(*point),
+                              extra_child=entry, default_response="save", close_response="cancel")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("save", "Save")
+        dlg.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+
+        def answered(_d, response):
+            if response != "save":
+                return
+            try:
+                place = loc.add_place(entry.get_text(), *point)
+            except (ValueError, OSError) as e:
+                self.toasts.add_toast(Adw.Toast(title="Not saved: {}".format(e)))
+                return
+            self.toasts.add_toast(Adw.Toast(title="Saved \u201c{}\u201d".format(place["name"])))
+            self._places_rows()
+        dlg.connect("response", answered)
+        dlg.present(self)
+        entry.grab_focus()
+
+    def _places_rows(self) -> None:
+        places = loc.load_places()
+        self.places_list.remove_all()
+        for p in places:
+            point = (p["lat"], p["lon"])
+            row = Adw.ActionRow(title=GLib.markup_escape_text(p["name"]), title_lines=1,
+                                tooltip_text="{}\n{:.6f}, {:.6f}".format(p["name"], *point))
+            self._place_buttons(row, point)
+            rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                            tooltip_text="Forget this place")
+            rm.add_css_class("flat")
+            rm.connect("clicked", lambda _b, name=p["name"]: (loc.remove_place(name), self._places_rows()))
+            row.add_suffix(rm)
+            if Shumate is not None:
+                row.set_activatable(True)
+                row.connect("activated", lambda _r, pt=point: self._look_at(pt))
+            self.places_list.append(row)
+        self.places_list.set_visible(bool(places))
+        self.places_empty.set_visible(not places)
+        if Shumate is None:
+            return
+        for m in self.place_markers:
+            self.markers.remove_marker(m)
+        self.place_markers = []
+        for p in places:
+            m = Shumate.Marker()
+            m.set_child(Gtk.Image(icon_name="starred-symbolic", pixel_size=18, tooltip_text=p["name"],
+                                  css_classes=["warning"]))
+            m.set_location(p["lat"], p["lon"])
+            self.markers.add_marker(m)
+            self.place_markers.append(m)
 
     # -- searching ----------------------------------------------------------------------------
 
@@ -557,12 +687,12 @@ class LocationWindow(Adw.Window):
             self.toasts.add_toast(Adw.Toast(title="Nothing found"))
         for name, lat, lon in found:
             row = Adw.ActionRow(title=GLib.markup_escape_text(name), title_lines=2)
-            for text, cb in (("Jump", lambda p=(lat, lon): self.jump(p)),
-                             ("Go", lambda p=(lat, lon): self.go([p]))):
-                b = Gtk.Button(label=text, valign=Gtk.Align.CENTER)
-                b.add_css_class("flat")
-                b.connect("clicked", lambda _b, cb=cb: cb())
-                row.add_suffix(b)
+            self._place_buttons(row, (lat, lon))
+            star = Gtk.Button(icon_name="non-starred-symbolic", valign=Gtk.Align.CENTER,
+                              tooltip_text="Save this place")
+            star.add_css_class("flat")
+            star.connect("clicked", lambda _b, p=(lat, lon), n=name: self.save_place(p, n.split(",")[0]))
+            row.add_suffix(star)
             if Shumate is not None:
                 row.set_activatable(True)
                 row.connect("activated", lambda _r, p=(lat, lon): self._look_at(p))
