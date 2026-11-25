@@ -182,6 +182,8 @@ SETTINGS = {
                    "(Ctrl+wheel)|wheel (the wheel alone)|off (restart)"),
     "controls": (_choice(CONTROLS), "on", "game controls: keys and mouse buttons that touch Android, set up "
                  "from the window's toolbar (F12 switches them off while playing) (restart)"),
+    "agent": (_choice(("on", "off")), "off", "AI agent access: `palemu mcp` may see and use this device "
+              "(its screen, taps and keys, apps, macros and controls) while its window is open"),
     "android": (_choice(tuple(catalog.VERSIONS)), catalog.DEFAULT,
                 "Android version: " + "|".join(catalog.VERSIONS) + " (chosen at creation)"),
     "gpu": (_gpu, "auto", "graphics: auto (the GPU that shows the desktop, if usable; NVIDIA if none does) | "

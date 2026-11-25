@@ -111,6 +111,30 @@ palemu macros play "Daily rewards" 3 --loop    # on device 3, until stopped
 palemu macros edit "Daily rewards"             # in $EDITOR
 ```
 
+### AI agents (MCP)
+
+`palemu mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server: an AI agent
+with an MCP client can look at a device's screen, tap, swipe, type and open apps, and use Palemu's
+own features: record a macro of what it did (so the task repeats without it), write macros, set
+up game controls and sync groups. Add it to your MCP client as a local (stdio) server running:
+
+```bash
+palemu mcp                     # every device that allows it
+palemu mcp --devices 2,3       # only these
+palemu mcp --read-only         # screenshots and reading, no taps or changes
+```
+
+Nothing is open to agents until you allow it, per device: **Let AI agents use this device** in its
+settings, or `palemu config 2 set agent on`. Agents never get a shell, can't delete devices,
+remove apps or change root settings, and act only while the device's window is open, through the
+same touches and keys you'd use. Android never sees the channel they use.
+
+Tools: `list_devices`, `start_device`, `stop_device`, `get_settings`, `set_setting`, `screenshot`,
+`ui_tree`, `current_app`, `wait_for`, `tap`, `long_press`, `double_tap`, `swipe`, `pinch`,
+`type_text`, `press_key`, `list_apps`, `launch_app`, `install_apk`, `logcat`, `list_macros`,
+`get_macro`, `save_macro`, `play_macro`, `stop_macro`, `record_macro_start`, `record_macro_stop`,
+`get_controls`, `set_controls`, `get_sync`, `set_sync`.
+
 ### Input sync
 
 Play one device and the others copy it: taps, drags, keys, game controls and zoom land on the same

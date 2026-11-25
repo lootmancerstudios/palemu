@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**AI agents**
+- `palemu mcp`: a Model Context Protocol server, so an AI agent can see a device's screen and its
+  elements, tap, swipe, type, press keys, open and install apps, read logs, and use macros,
+  game controls and input sync, including recording a macro of what it did to replay without it.
+- Off for every device until allowed in its settings ("Let AI agents use this device"). Agents act
+  through the window like the user's own touches, get no shell, and can't delete devices or
+  remove apps; `--devices` and `--read-only` narrow a server further.
+
 ## 0.2.0
 
 **Game controls**

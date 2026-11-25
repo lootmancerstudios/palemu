@@ -11,6 +11,7 @@ from .. import __version__, catalog
 from ..client import DaemonError
 from .common import daemon, die
 from .controls import cmd_controls, cmd_macros, cmd_sync
+from .mcp import cmd_mcp
 from .doctor import cmd_doctor
 from .inside import cmd_adb, cmd_app, cmd_log, cmd_prop, cmd_shell
 from .instances import (cmd_clone, cmd_config, cmd_create, cmd_delete, cmd_devices, cmd_gsf, cmd_images, cmd_list,
@@ -225,6 +226,11 @@ def _macros_command(sub) -> None:
 
 
 def _host_commands(sub) -> None:
+    c = sub.add_parser("mcp", help="a Model Context Protocol server on stdin/stdout, for AI agents: only "
+                                   "devices with agent access set on")
+    c.add_argument("--devices", help="only these devices (ids or names, comma-separated)")
+    c.add_argument("--read-only", action="store_true", help="only tools that look, none that act")
+    c.set_defaults(fn=cmd_mcp)
     _controls_command(sub)
     _macros_command(sub)
     c = sub.add_parser("sync", help="input sync: devices that do what the window in front does")

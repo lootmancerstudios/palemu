@@ -11,6 +11,7 @@ which only the user can write to and Android never sees (only the HWC's socket i
 """
 import argparse
 import collections
+import json
 import re
 import gc
 import os
@@ -34,6 +35,7 @@ CONTROL_READ = 4096
 MAX_SIDE = 16384            # px: a "size" line past this is a mistake, not a display
 ROTATIONS = (b"0", b"1", b"2", b"3")     # Surface.ROTATION_*
 CONTROL_SOCKET = "control"  # beside the HWC's socket (ControlSocket)
+WINDOW_STATE = "window-state"   # the app in front and the keyboard (Proxy.write_window_state)
 DATAGRAM_MAX = 65536
 PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 
@@ -188,10 +190,17 @@ class Proxy:
             if valid_package(app) and app != self.cfg.app:
                 self.cfg.app = app
                 self._each_session("app_changed")
+                self.write_window_state()
             return True
         if line in (b"ime 0", b"ime 1"):
             self.cfg.ime = line == b"ime 1"
             self._each_session("ime_changed")
+            self.write_window_state()
+            return True
+        if cmd == b"agent" and user and len(words) >= 2:
+            # an AI agent's touches and keys, from `palemu mcp` (mcp/device.py): replayed like
+            # the leader's in input sync
+            self._each_session("agent_input", [w.decode("ascii", "replace") for w in words[1:]])
             return True
         if cmd == b"controls" and len(words) == 2 and user:
             self._each_session("controls_command", words[1].decode("ascii", "replace"))
@@ -202,7 +211,22 @@ class Proxy:
         if cmd == b"sync" and user:
             self._sync_line([w.decode("ascii", "replace") for w in words[1:]])
             return True
-        return cmd in (b"app", b"controls", b"sync", b"macro")
+        return cmd in (b"app", b"controls", b"sync", b"macro", b"agent")
+
+    def write_window_state(self) -> None:
+        """The app in front and Android's keyboard, for `palemu mcp`: window-state beside the
+        control socket, written atomically and only into a live proxy's own directory."""
+        folder = os.path.dirname(self.listen_path)
+        if not folder or not os.path.isdir(folder):
+            return
+        path = os.path.join(folder, WINDOW_STATE)
+        try:
+            fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"app": self.cfg.app or None, "ime": self.cfg.ime}, f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
 
     # -- input sync (sync.py) -----------------------------------------------------------------
 
@@ -324,6 +348,7 @@ class Proxy:
     def run(self) -> None:
         if self.server is None:
             self.bind()
+        self.write_window_state()
         self.emit("ready")
         while True:
             for key, mask in self.sel.select(self._timeout()):

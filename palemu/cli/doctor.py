@@ -112,6 +112,12 @@ def _daemon(r: Report) -> None:
         return r.check(False, "", "daemon not reachable: {}".format(e))
     r.check(True, "daemon {} running".format(info["version"]), "")
     r.check(not info["warnings"], "no warnings", info["warnings"])
+    try:
+        open_to = ["#" + i["id"] for i in Daemon().list() if i.get("agent") == "on"]
+    except DaemonError:
+        open_to = []
+    if open_to:
+        print("  [--]   AI agents may use (palemu mcp): " + " ".join(open_to))
     r.check(info["image"], "image store: " + (info["image"] or ""), "no image set yet: run 'palemu images update'")
     from ..netconfig import NetConfig
     cfg = NetConfig.load()

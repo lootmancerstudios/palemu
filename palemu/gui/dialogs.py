@@ -137,6 +137,11 @@ class InstanceDialog(_Dialog):
                                    "the window's toolbar; F12 switches them off while playing",
                                    self.info.get("controls", "on") == "on")
         g.add(self.controls_row)
+        self.agent_row = switch("Let AI agents use this device",
+                                "Through palemu mcp: its screen, taps and keys, apps, macros and controls, "
+                                "while its window is open",
+                                self.info.get("agent", "off") == "on")
+        g.add(self.agent_row)
         self.idle_row = combo("When Android goes idle", IDLE, value=self.info.get("idle_action", "freeze"))
         g.add(self.idle_row)
 
@@ -297,6 +302,7 @@ class InstanceDialog(_Dialog):
         v["close_action"] = chosen(self.close_row, ACTIONS)
         v["wheel_zoom"] = chosen(self.wheel_row, WHEEL_ZOOM)
         v["controls"] = "on" if self.controls_row.get_active() else "off"
+        v["agent"] = "on" if self.agent_row.get_active() else "off"
         v["idle_action"] = chosen(self.idle_row, IDLE)
         v["system_writable"] = "true" if self.writable_row.get_active() else "false"
         v["root"] = "true" if self.root_row.get_active() else "false"

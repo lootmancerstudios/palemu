@@ -73,6 +73,11 @@ class SyncMixin:
             return                   # the window in front is the leader, not a follower
         self.replay("sync", words)
 
+    def agent_input(self, words: list) -> None:
+        """A touch or key from an AI agent (`palemu mcp`), in capture_* words."""
+        if self.window and self.res:
+            self.replay("agent", words)
+
     def replay(self, owner: str, words: list) -> None:
         """One captured change (capture_touch, capture_key) done again: its fingers are owner's."""
         if not words:
@@ -92,8 +97,9 @@ class SyncMixin:
                 code = int(words[1])
                 if 0 < code < 0x300:
                     self._sync_key(code, words[2] == "1")
-                    if owner == "macro":
-                        self._captured(" ".join(words))   # a macro's keys reach the followers too
+                    if owner in ("macro", "agent"):
+                        # a macro's and an agent's keys reach the followers, and a recording
+                        self._captured(" ".join(words))
         except ValueError:
             return
         self.fingers_frame()
