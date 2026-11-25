@@ -30,8 +30,8 @@ class ActionsMixin:
             self.toggle_fullscreen()
         elif action == "controls":
             self.overlay_edit(not self.ctl_editing)
-        elif action == "macro":
-            self.macro_toggle_record()
+        elif action == "macros":
+            self.emit("action macros")          # the device's Macros window (gui/macros.py)
         elif action == "sync":
             self.sync_toggle()
         elif action in ("zoom_in", "zoom_out"):

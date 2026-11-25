@@ -48,7 +48,8 @@ class SyncMixin:
 
     def _captured(self, line: str) -> None:
         self.macro_record(line)
-        if self.sync_leading():
+        # a macro plays on its device's whole group, whichever window has the focus
+        if self.sync_leading() or (self.mac_play and self.sync_member() and len(self.cfg.sync_members) > 1):
             self._sync_send(line)
 
     def _sync_send(self, line: str) -> None:

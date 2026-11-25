@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`palemu controls`: game controls profiles, and the controls of a running device's window."""
 import os
-import socket
 import sys
 
 from .. import controlmap as cm
-from .. import paths
+from .. import windowcontrol
 from .common import die
 
 LIVE = ("on", "off", "toggle", "edit", "reload", "hints")
@@ -13,16 +12,8 @@ LIVE = ("on", "off", "toggle", "edit", "reload", "hints")
 
 def send_control(iid: str, line: str) -> None:
     """One line to a running device's window (its proxy's control socket)."""
-    path = os.path.join(paths.user_runtime_dir(iid), "control")
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    try:
-        s.sendto(line.encode() + b"\n", path)
-    except (FileNotFoundError, ConnectionRefusedError):
+    if not windowcontrol.send(iid, line):
         die("#{}'s window isn't open (start it first)".format(iid))
-    except OSError as e:
-        die(e)
-    finally:
-        s.close()
 
 
 def cmd_controls(o) -> None:
@@ -90,44 +81,49 @@ def cmd_sync(o) -> None:
 
 
 def cmd_macros(o) -> None:
-    """`palemu macros`: the apps' macros, and recording and playing them in a running window."""
+    """`palemu macros`: the macros, and recording and playing them in a running window."""
     from .. import macrostore as ms
     a = o.action
     if a in ("record", "stop"):
         send_control(o.id, "macro " + a)
         return
-    if a == "play":
-        send_control(o.id, "macro play {}{}".format(o.slot, " loop" if o.loop else ""))
-        return
     if a == "list":
-        names = ms.names()
-        if not names:
-            print("No macros yet: the record button on a device's toolbar makes one.")
-        for name in names:
-            for slot, m in sorted(ms.load(name).items()):
-                print("{:40} F{:<3} {:>5} events  {:.1f} s".format(name, slot, len(m.events), m.length_ms() / 1000))
+        macros = ms.list_all()
+        if not macros:
+            print("No macros yet: the macros button on a device's toolbar records one.")
+        for m in macros:
+            print("{}  {:30.30} {:28.28} {:>7.1f} s  {}".format(
+                m.id, m.name, m.app or "any app", m.length_ms() / 1000, cm.label(m.shortcut) if m.shortcut else ""))
         return
-    if not cm.valid_name(o.name):
-        die("not a package name: " + o.name)
-    macros = ms.load(o.name)
-    if a == "delete":
-        if o.slot not in macros:
-            die("{} has no macro on F{}".format(o.name, o.slot))
-        del macros[o.slot]
-        ms.save(o.name, macros)
-        print("Deleted F{} of {}".format(o.slot, o.name))
+    if a == "import":
+        try:
+            with open(o.file, encoding="utf-8") as f:
+                m = ms.parse(f.read(ms.READ_MAX))
+            m.id, m.shortcut = "", None          # a new macro here; shortcuts are set in the window
+            ms.save(m)
+        except (OSError, ms.MacroError) as e:
+            die(e)
+        print("Imported \u201c{}\u201d as {}".format(m.name, m.id))
+        return
+    m = ms.find(o.macro)
+    if m is None:
+        die("no macro {!r} (palemu macros list; names shared by two need the id)".format(o.macro))
+    if a == "play":
+        send_control(o.id, "macro play {}{}".format(m.id, " loop" if o.loop else ""))
+    elif a == "rename":
+        try:
+            ms.update(m.id, name=o.name)
+        except ms.MacroError as e:
+            die(e)
+        print("Renamed to \u201c{}\u201d".format(o.name))
+    elif a == "delete":
+        ms.delete(m.id)
+        print("Deleted \u201c{}\u201d".format(m.name))
     elif a == "export":
-        text = ms.dumps(macros)
+        text = ms.dumps(m)
         if o.file:
             with open(o.file, "w", encoding="utf-8") as f:
                 f.write(text)
             print("Saved to " + o.file)
         else:
             sys.stdout.write(text)
-    elif a == "import":
-        try:
-            with open(o.file, encoding="utf-8") as f:
-                macros.update(ms.parse(f.read(8 << 20)))
-            print("Saved to " + ms.save(o.name, macros))
-        except (OSError, ms.MacroError) as e:
-            die(e)

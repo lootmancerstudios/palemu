@@ -11,7 +11,7 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
   portrait phone screens, pinch zoom with Ctrl+scroll or the toolbar, a portrait/landscape button
 - **Clone** a device for another account: the copy starts signed out, as a new phone
 - **Input sync**: play one device and the others copy it, for the same game on several accounts
-- **Macros**: record taps and keys once, play them back with F1-F10, once or on a loop
+- **Macros**: record taps and keys once, then play them back, once, several times or on a loop
 - **Safe by design**: Android can't reach your files, your disks, your home network or the
   programs on your PC
 
@@ -83,14 +83,15 @@ palemu controls import game.json com.some.game
 
 ### Macros
 
-Press the **record button** on the toolbar, play, and press it again: what you did is saved as a
-macro for that game. **F1** plays the first, F2 the second and so on up to F10; **Shift+F1** plays
-it over and over, and Esc (or the same key) stops it. Played on the window leading an input sync
-group, a macro plays on every device in it.
+The **record button** on the toolbar opens the device's **Macros** window. Press **Record**, play,
+then **Stop**: the new macro is listed, named after the date and time, ready to be renamed. Each
+macro has **play/stop**, **edit** and **delete**; edit sets its name, a shortcut (F1–F10 in the
+game window), whether it plays once, several times or until stopped, the pause between runs and
+its speed. Played on a device in an input sync group, a macro plays on every device in it.
 
 ```bash
 palemu macros list
-palemu macros play 1 3 --loop      # F1's macro on device 3, over and over
+palemu macros play "Daily rewards" 3 --loop    # on device 3, until stopped
 palemu macros stop 3
 ```
 

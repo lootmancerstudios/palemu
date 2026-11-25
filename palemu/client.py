@@ -250,20 +250,26 @@ SETTINGS_NAME = "com.palemu.Palemu.Settings"     # gui/settings.py's application
 
 
 def open_settings(iid: str, restart: bool = False) -> None:
-    """Handle the instance window's Settings or Restart button in gui/settings.py.
+    """Handle the instance window's Settings or Restart button in gui/settings.py."""
+    open_tool(iid, "restart" if restart else "open")
+
+
+def open_tool(iid: str, action: str) -> None:
+    """The device toolbar's windows, all in gui/settings.py's process: its settings ("open"), a
+    full restart ("restart"), its macros ("macros").
 
     It runs in its own unit: restarting stops the session's unit and everything in it.
     """
     def start(*_):
         run_unit("settings-" + iid, "palemu settings for " + iid,
                  paths.python_module("palemu.gui.settings")
-                 + (["--restart"] if restart else []) + [iid])
+                 + (["--" + action] if action != "open" else []) + [iid])
     try:
         bus = dbus.SessionBus()
         if bus.name_has_owner(SETTINGS_NAME):
             # it may be quitting just now: then start it again
             bus.call_async(SETTINGS_NAME, "/" + SETTINGS_NAME.replace(".", "/"), "org.freedesktop.Application",
-                           "ActivateAction", "sava{sv}", ("restart" if restart else "open", [iid], {}),
+                           "ActivateAction", "sava{sv}", (action, [iid], {}),
                            lambda: None, start, timeout=5)
             return
     except dbus.DBusException:

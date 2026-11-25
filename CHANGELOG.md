@@ -13,9 +13,11 @@
   `palemu doctor` says when a pad can't be read.
 
 **Macros**
-- The toolbar's record button records what is done on a game: touches, clicks, keys and game
-  controls, with their timing. F1 to F10 play an app's macros, Shift loops one, Esc stops it; on
-  the leader of a sync group it plays on every device. `palemu macros` lists, plays, exports and
+- The toolbar's record button opens a device's Macros window: record what is done on a game
+  (touches, clicks, keys and game controls, with their timing), name it, and play, stop, edit or
+  delete each macro. A macro plays once, several times or until stopped, with a pause between
+  runs and at a chosen speed, and can have F1-F10 as a shortcut in the game window. On a device in
+  a sync group it plays on every device. `palemu macros` lists, plays, renames, exports and
   imports them.
 
 **Input sync**

@@ -205,6 +205,7 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.controls_release()
         self.mac_rec = None
         self.macro_stop()
+        self._macro_state()
         self.ctl_editing = False
         self.ovl_size, self.ovl_shown, self.ovl_input = None, False, None
 

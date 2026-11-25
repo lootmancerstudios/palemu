@@ -11,6 +11,7 @@ import socket
 from typing import Iterable
 
 from . import paths
+from .windowcontrol import control_path
 
 GROUP_FILE = "sync"
 MAX_MEMBERS = 32
@@ -18,11 +19,6 @@ MAX_MEMBERS = 32
 
 def group_path() -> str:
     return os.path.join(os.path.dirname(paths.user_runtime_dir("x")), GROUP_FILE)
-
-
-def control_path(iid: str) -> str:
-    """A running device window's control socket (session/proxy/server.py)."""
-    return os.path.join(paths.user_runtime_dir(iid), "control")
 
 
 def valid_id(iid: str) -> bool:

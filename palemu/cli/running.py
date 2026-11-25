@@ -50,15 +50,19 @@ def cmd_stop(o) -> None:
             die("give an instance id or --all")
         return
     for iid in ids:
+        try:
+            was_running = d.get(iid)["state"] != "STOPPED"
+        except DaemonError as e:
+            die(e)
         if iid == "0":
             stop_stock()
-        stop_session(iid)
+        had_session = stop_session(iid)
         try:
-            if d.get(iid)["state"] != "STOPPED":
+            if was_running:
                 d.stop(iid)
         except DaemonError as e:
             die(e)
-        print("Stopped #{}.".format(iid))
+        print("Stopped #{}.".format(iid) if was_running or had_session else "#{} wasn't running.".format(iid))
 
 
 def cmd_wait(o) -> None:

@@ -15,7 +15,7 @@ import dbus
 from gi.repository import GLib
 
 from .. import gpu, paths
-from ..client import open_settings
+from ..client import open_settings, open_tool
 from ..instance import Instance
 from .notices import notify
 
@@ -32,6 +32,7 @@ ACTIONS = {
     "action install": "pick_apk",
     "action settings": "open_settings_app",
     "action restart": "restart_from_settings",
+    "action macros": "open_macros_app",
     "action rotate": "rotate",
     "fullscreen": "toggle_x11_fullscreen",
 }
@@ -190,6 +191,9 @@ class WindowMixin:
 
     def open_settings_app(self) -> None:
         open_settings(self.iid)
+
+    def open_macros_app(self) -> None:
+        open_tool(self.iid, "macros")
 
     def restart_from_settings(self) -> None:
         open_settings(self.iid, restart=True)
