@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 **Performance**
 - Eco mode, on by default: a device whose window isn't the one in front gets a fifth of the CPU
