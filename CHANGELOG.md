@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 **Moving and backing up devices**
 - `palemu export` saves a device to one file: its apps, their data and sign-ins, its settings,
