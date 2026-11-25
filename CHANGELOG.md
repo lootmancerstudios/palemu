@@ -17,6 +17,8 @@
   the position no longer shakes while it moves.
 - How far and how long is left while travelling, a route's length and time before it starts, and
   the distance to a place clicked on the map.
+- An input sync group of one device ends when that device starts or stops, rather than waiting
+  for a second device at every start until logout.
 - A Walk control in a game's controls moves the location with keys (arrow keys, Shift to run) or
   a pad's stick.
 - `palemu location <id>` shows and sets it; agents get get_location, set_location, travel_to and

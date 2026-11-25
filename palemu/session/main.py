@@ -20,7 +20,7 @@ import dbus
 import dbus.mainloop.glib
 from gi.repository import GLib
 
-from .. import paths
+from .. import paths, syncgroup
 from ..client import Daemon, DaemonError
 from ..glibcompat import signal_add
 from ..instance import Instance
@@ -123,6 +123,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         render = self.daemon.prepare_gpu(self.iid)
         self.warn_software(render["mode"])
         self.copied = self.cpu_buffers(render)
+        syncgroup.drop_alone(self.iid)      # a group of this device alone, left from before
         wl = self.start_proxy(upstream, cpu_buffers=self.copied)
         self.window_settings()
         self._loc_write_state()            # the Location window shows where it was
@@ -253,6 +254,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         if self.rec:
             self.stop_recording()       # the file is finished, not cut off
         self.location_cleanup()
+        syncgroup.drop_alone(self.iid)
         self.stop_renderer()
         if getattr(self, "rotation_w", None) is not None:
             os.close(self.rotation_w)

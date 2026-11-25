@@ -62,6 +62,19 @@ def write(ids: Iterable[str]) -> list:
     return ids
 
 
+def drop_alone(iid: str) -> bool:
+    """End a group that is this device alone: True if it was. A session does this as it starts
+    and as it ends, so a group one stray click on the toolbar made isn't waiting for a second
+    device at every start until logout. A group of several keeps a member that restarts."""
+    if read() != [iid]:
+        return False
+    try:
+        write([])
+    except OSError:
+        return False
+    return True
+
+
 def notify(ids: Iterable[str], data: bytes) -> None:
     """A datagram to each running window among ids; windows that aren't open are skipped."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)

@@ -128,7 +128,7 @@ class SyncMixin:
         if not self.sync_member():
             return ""
         if len(m) < 2:
-            return "Sync: waiting for another device"
+            return "Sync on: click sync on a second device"
         return "Sync with " + " ".join("#" + i for i in m if i != self.cfg.id)
 
     def sync_toggle(self) -> None:

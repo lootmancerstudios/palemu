@@ -126,6 +126,16 @@ class GroupFileTest(unittest.TestCase):
         self.assertEqual(syncgroup.read(), [])
         self.assertEqual(sock.recv(100), b"sync reload\n")                 # old members hear it too
 
+    def test_a_group_of_one_ends_with_its_session(self):
+        syncgroup.write(["2", "5"])
+        self.assertFalse(syncgroup.drop_alone("2"))                        # others are in it: kept
+        self.assertEqual(syncgroup.read(), ["2", "5"])
+        syncgroup.write(["2"])
+        self.assertFalse(syncgroup.drop_alone("5"))                        # not this device's
+        self.assertTrue(syncgroup.drop_alone("2"))
+        self.assertEqual(syncgroup.read(), [])
+        self.assertFalse(syncgroup.drop_alone("2"))                        # no group: nothing to do
+
 
 if __name__ == "__main__":
     unittest.main()
