@@ -226,7 +226,8 @@ yours to open. Because every device sees the same folder, it also carries files 
 another. Files put in show up in Android's galleries and file pickers a moment later.
 
 A device's settings (*General → Shared folder*) switch it off for that device, or point it at
-another folder; the change applies while the device runs.
+another folder; the change applies while the device runs. After Android's storage restarts (it
+does now and then) the folder is back within a minute.
 
 ```bash
 palemu config 2 set shared_folder off
@@ -238,8 +239,10 @@ palemu config 2 set shared_folder on                     # ~/Palemu again
   folders and Palemu's own can't be shared.
 - The folder has to be on an ordinary disk (ext4, btrfs, XFS and the like): network and encrypted
   folders can't be shared this way. `palemu config ID` then says so, as the settings do.
-- A file changed on the PC while Android has it open may still show its old content there: copy
-  the new version in under another name, or open it again later.
+- Android remembers a file's size once it has seen it. So a file changed or replaced on the PC
+  under the same name shows up in Android with its old size, old or cut short, until the device is
+  restarted. New files, and files Android itself changes, are always right: give a new version a
+  new name.
 
 ### Moving or backing up a device
 

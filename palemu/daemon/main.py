@@ -12,6 +12,7 @@ import fcntl
 import logging
 import logging.handlers
 import os
+import pwd
 import signal
 import stat
 import sys
@@ -25,7 +26,7 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
-from .. import __version__, catalog, gpu, paths, stock
+from .. import __version__, catalog, gpu, paths, sharedfolder, stock
 from ..glibcompat import signal_add
 from ..instance import Instance
 from ..schema import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, preset_of, preset_values, validate_adb_key,
@@ -386,6 +387,10 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
             if len(cur.cfg["properties"]) > MAX_PROPS:
                 raise ValueError("at most {} properties per instance".format(MAX_PROPS))
             self.check_android(rootfs.android_of(cur), {k: cur.get(k) for k in SETTINGS})
+            if "shared_folder" in values and sharing.Shares.wanted(cur):
+                why = sharedfolder.refused(sharing.Shares.wanted(cur), pwd.getpwuid(cur.owner_uid).pw_dir)
+                if why:
+                    raise ValueError(why)
         except ValueError as e:
             raise Error(e, "InvalidArgs")
         cur.save()

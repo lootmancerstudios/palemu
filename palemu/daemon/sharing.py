@@ -11,6 +11,13 @@ a few seconds, with no restart.
 Files put in the folder on the PC are on Android's storage at once, but its apps list files from
 an index, so the folder is scanned into it after mounting, and when the session asks (it watches
 the folder).
+
+One thing stays wrong: Android's storage keeps a file's size itself once it has seen the file (the
+kernel's FUSE writeback cache: the size the media provider reports afterwards is ignored), so a
+file changed on the PC under the same name is read with its old size until the device restarts.
+Nothing from outside refreshes one file's size short of truncating it through Android, which
+could cut a file being written. From Android 13 the media provider can be told not to cache a
+folder (its config_supported_uncached_relative_paths), which would take a resource overlay.
 """
 import os
 import pwd
@@ -76,7 +83,7 @@ class Shares:
     def __init__(self):
         self.pids = {}          # id -> its container's init
         self.done = {}          # id -> (init pid, folder or None): what was last put in, or taken out
-        self.retry = {}         # id -> monotonic time before which a failure isn't tried again
+        self.retry = {}         # id -> (folder that failed, monotonic time before which it isn't tried again)
         self.why = {}           # id -> why its folder isn't shared
         self.scanned = {}       # id -> monotonic time of its last scan
         self.busy = set()       # ids a worker is on
@@ -112,7 +119,8 @@ class Shares:
             return mounted or self.done.get(inst.id) != (pid, None)
         if self.done.get(inst.id) == (pid, want) and mounted:
             return False
-        return time.monotonic() >= self.retry.get(inst.id, 0.0)
+        failed, until = self.retry.get(inst.id, (None, 0.0))
+        return failed != want or time.monotonic() >= until      # another folder is tried at once
 
     def status(self, iid: str) -> str:
         """Why the device's folder isn't shared ("" when it is, or isn't meant to be)."""
@@ -145,21 +153,26 @@ class Shares:
             return
         android_id = provider_uid(inst.data_dir)
         if android_id is None:
-            return self._failed(iid, "Android's storage isn't ready yet")
+            return self._failed(iid, pid, want, "Android's storage isn't ready yet")
         create = sharedfolder.is_default(inst.get("shared_folder"))
         error = _helper("add", pid, inst.owner_uid, android_id, want, *(["create"] if create else []))
         if error:
-            return self._failed(iid, error)
+            return self._failed(iid, pid, want, error)
         self.done[iid], self.why[iid] = (pid, want), ""
         self.retry.pop(iid, None)
         log.info("%s: sharing %s", iid, want)
         self.scan(iid, force=True)
 
-    def _failed(self, iid: str, why: str) -> None:
+    def _failed(self, iid: str, pid: int, want: str, why: str) -> None:
+        """The folder couldn't be put in: none is, then (not the one before it either), and it is
+        tried again in a while."""
         if self.why.get(iid) != why:
             log.warning("%s: shared folder: %s", iid, why)
+        if (self.done.get(iid) or (None, None))[1]:
+            _helper("remove", pid)
+        self.done[iid] = (pid, None)
         self.why[iid] = why
-        self.retry[iid] = time.monotonic() + RETRY_S
+        self.retry[iid] = (want, time.monotonic() + RETRY_S)
 
     def scan(self, iid: str, force: bool = False) -> bool:
         """Have Android index what is in the folder now (new files reach galleries and pickers).

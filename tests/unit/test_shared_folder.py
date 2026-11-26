@@ -192,6 +192,20 @@ class SharesTest(unittest.TestCase):
         self.s.apply(inst)
         self.assertEqual(self.s.status("1"), "")
 
+    def test_a_folder_that_fails_takes_the_one_before_it_out(self):
+        self.s.apply(Inst())
+        self.mounts = SHARED
+        self.helper.reset_mock()
+        self.helper.side_effect = lambda *a: "a hidden folder can't be shared" if a[0] == "add" else ""
+        bad = Inst("/home/ana/.config")
+        with self.assertLogs(sharing.log, "WARNING"):
+            self.s.apply(bad)
+        self.assertEqual([c.args[0] for c in self.helper.call_args_list], ["add", "remove"])
+        self.assertFalse(self.s.scan("1"))             # nothing is shared now
+        self.mounts = STORAGE_UP
+        self.assertFalse(self.s.due(bad))              # the same folder waits
+        self.assertTrue(self.s.due(Inst()))            # another one doesn't
+
     def test_scans_are_not_run_back_to_back(self):
         self.s.apply(Inst())
         sharing.attach.reset_mock()
@@ -207,6 +221,37 @@ class SharesTest(unittest.TestCase):
 
     def test_a_device_whose_owner_is_gone_shares_nothing(self):
         self.assertIsNone(sharing.Shares.wanted(Inst(uid=2 ** 31 - 7)))
+
+
+class SetConfigTest(unittest.TestCase):
+    """A folder that may never be shared is refused when it is set, not when the device runs."""
+
+    def save(self, value):
+        from palemu.daemon import main
+        from tests.unit.test_daemon import manager
+        m = manager()
+        m.check_android = mock.Mock()
+        kept = {"shared_folder": "on"}
+        cur = mock.Mock(cfg={"properties": {}, "instance": {}}, owner_uid=os.getuid())
+        cur.get.side_effect = lambda k: kept.get(k, "")
+        cur.getbool.return_value = False
+        cur.set.side_effect = lambda k, v, trusted=True: kept.__setitem__(k, schema.validate_setting(k, v))
+        with mock.patch.object(main.Instance, "load", return_value=cur), \
+                mock.patch.object(main.rootfs, "android_of", return_value="13"):
+            m._save_config("1", {"shared_folder": value}, os.getuid())
+        return cur
+
+    def test_refused_folders_are_not_saved(self):
+        from palemu.daemon.errors import Error
+        home = os.path.expanduser("~")
+        for bad in (home, os.path.join(home, ".config"), "/", "/var/lib/palemu/instances"):
+            with self.subTest(bad=bad), self.assertRaises(Error):
+                self.save(bad)
+
+    def test_the_rest_are(self):
+        for good in ("on", "off", os.path.join(os.path.expanduser("~"), "Documents", "Android"), "/mnt/disk/share"):
+            with self.subTest(good=good):
+                self.save(good).save.assert_called_once()
 
 
 class HelperTest(unittest.TestCase):
