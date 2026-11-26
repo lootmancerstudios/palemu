@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Shared folder**
+- *Palemu* in the home folder appears in every device's storage as *PC*: files go in and out
+  without adb, and from one device to another. What Android saves there is yours on the PC; what
+  is put in on the PC shows in Android's galleries and pickers a moment later.
+- On by default. A device's settings switch it off or pick another folder, with no restart
+  (`shared_folder`: on, off or a folder).
+
 **Devices**
 - Several devices in one step: *How many* in the New device and Clone dialogs, and `--count` on
   `palemu create` and `palemu clone`. They are named after the name given (*Farm 1*, *Farm 2*, …),

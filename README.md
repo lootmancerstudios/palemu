@@ -13,8 +13,10 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
   several devices or clones in one step
 - **Input sync**: play one device and the others copy it, for the same game on several accounts
 - **Macros**: record taps and keys once, then play them back, once, several times or on a loop
-- **Safe by design**: Android can't reach your files, your disks, your home network or the
-  programs on your PC
+- **Shared folder**: one folder on the PC that every device shows in its storage, to move files
+  in and out
+- **Safe by design**: Android can't reach your files (but the one folder you share with it), your
+  disks, your home network or the programs on your PC
 
 ## Install
 
@@ -215,6 +217,29 @@ starting point (it asks ipinfo.io, only when you press it; behind a VPN that is 
 It uses Android's own test location provider, so apps see a **mock location**: Palemu doesn't
 hide that, and games that refuse mock locations will refuse it. The map is OpenStreetMap's (it
 needs `libshumate`, which setup installs); searches go to OpenStreetMap too.
+
+### Shared folder
+
+**Palemu** in your home folder shows up in every device, in Android's storage, as the folder **PC**:
+put a file in on the PC and it is there in Android, save one there from Android and it is on the PC,
+yours to open. Because every device sees the same folder, it also carries files from one device to
+another. Files put in show up in Android's galleries and file pickers a moment later.
+
+A device's settings (*General → Shared folder*) switch it off for that device, or point it at
+another folder; the change applies while the device runs.
+
+```bash
+palemu config 2 set shared_folder off
+palemu config 2 set shared_folder ~/Documents/Android    # another folder, for this device
+palemu config 2 set shared_folder on                     # ~/Palemu again
+```
+
+- Android's apps can read and change everything in the folder, so the home folder itself, hidden
+  folders and Palemu's own can't be shared.
+- The folder has to be on an ordinary disk (ext4, btrfs, XFS and the like): network and encrypted
+  folders can't be shared this way. `palemu config ID` then says so, as the settings do.
+- A file changed on the PC while Android has it open may still show its old content there: copy
+  the new version in under another name, or open it again later.
 
 ### Moving or backing up a device
 

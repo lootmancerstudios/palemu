@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`palemu doctor`: check what devices need of the host, and say what's missing."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -118,6 +119,15 @@ def _kernel(r: Report) -> None:
     for mod, needs in MODULES:
         r.check(subprocess.run(["modinfo", mod], capture_output=True).returncode == 0,
                 "{} module ({})".format(mod, needs), "no {} module: {} can't run".format(mod, needs))
+    release = os.uname().release
+    r.check(kernel_shares(release), "Linux {} (the shared folder)".format(release),
+            "Linux {}: the shared folder needs 5.19 or newer".format(release))
+
+
+def kernel_shares(release: str) -> bool:
+    """Whether this kernel can mount the shared folder: id-mapped mounts on ext4, XFS and btrfs."""
+    m = re.match(r"(\d+)\.(\d+)", release)
+    return bool(m) and (int(m.group(1)), int(m.group(2))) >= (5, 19)
 
 
 def _daemon(r: Report) -> None:

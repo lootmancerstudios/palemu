@@ -7,9 +7,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from .. import catalog, devices  # noqa: E402
+from .. import catalog, devices, sharedfolder  # noqa: E402
 from ..schema import MAX_PER_USER, RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
 from ..session import desktop  # noqa: E402
 from .rows import (ACTIONS, ANDROID, ARM, IDLE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
@@ -155,6 +155,61 @@ class InstanceDialog(_Dialog):
         g.add(self.fps_row)
         self.idle_row = combo("When Android goes idle", IDLE, value=self.info.get("idle_action", "freeze"))
         g.add(self.idle_row)
+        self._shared_group(page)
+
+    def _shared_group(self, page: Adw.PreferencesPage) -> None:
+        """The shared folder (sharedfolder.py): on or off, and which folder."""
+        setting = self.info.get("shared_folder", "on")
+        home = os.path.expanduser("~")
+        self.shared_default = sharedfolder.folder("on", home)
+        self.shared_path = sharedfolder.folder(setting, home) or self.shared_default
+        g = self._group(page, title="Shared folder",
+                        description="A folder on this PC that Android shows in its storage as “{}”, to move "
+                                    "files in and out. Applies while the device runs.".format(sharedfolder.NAME))
+        self.shared_row = switch("Share a folder with this device",
+                                 self.info.get("shared_status") or "Android's apps can read and change what is in it",
+                                 setting != "off")
+        g.add(self.shared_row)
+        self.shared_dir_row = Adw.ActionRow(title="Folder", subtitle=self.shared_path, subtitle_selectable=True)
+        for icon, tip, handler in (("folder-open-symbolic", "Open the folder", self._shared_open),
+                                   ("document-open-symbolic", "Choose another folder…", self._shared_choose),
+                                   ("edit-undo-symbolic", "Back to the usual folder", self._shared_reset)):
+            b = Gtk.Button(icon_name=icon, tooltip_text=tip, valign=Gtk.Align.CENTER, css_classes=["flat"])
+            self._on(b, "clicked", handler)
+            self.shared_dir_row.add_suffix(b)
+        g.add(self.shared_dir_row)
+        self.shared_row.bind_property("active", self.shared_dir_row, "sensitive", GObject.BindingFlags.SYNC_CREATE)
+
+    def _shared_set(self, path: str) -> None:
+        why = sharedfolder.refused(path, os.path.expanduser("~"))
+        if why:
+            self.shared_dir_row.set_subtitle("{}: {}".format(self.shared_path, why))
+            return
+        self.shared_path = path
+        self.shared_dir_row.set_subtitle(path)
+
+    def _shared_choose(self, *_) -> None:
+        def picked(dialog, res):
+            try:
+                self._shared_set(dialog.select_folder_finish(res).get_path())
+            except GLib.Error:
+                pass
+        Gtk.FileDialog(title="Folder to share with Android").select_folder(self.get_root(), None, picked)
+
+    def _shared_reset(self, *_) -> None:
+        self._shared_set(self.shared_default)
+
+    def _shared_open(self, *_) -> None:
+        try:
+            os.makedirs(self.shared_path, exist_ok=True)
+            Gtk.FileLauncher.new(Gio.File.new_for_path(self.shared_path)).launch(self.get_root(), None, None)
+        except (OSError, GLib.Error):
+            pass
+
+    def _shared_value(self) -> str:
+        if not self.shared_row.get_active():
+            return "off"
+        return "on" if self.shared_path == self.shared_default else self.shared_path
 
     def _display_page(self) -> None:
         page = self._page("display", "Display", "preferences-desktop-display-symbolic")
@@ -345,6 +400,7 @@ class InstanceDialog(_Dialog):
         v["controls"] = "on" if self.controls_row.get_active() else "off"
         v["agent"] = "on" if self.agent_row.get_active() else "off"
         v["idle_action"] = chosen(self.idle_row, IDLE)
+        v["shared_folder"] = self._shared_value()
         v["system_writable"] = "true" if self.writable_row.get_active() else "false"
         v["root"] = "true" if self.root_row.get_active() else "false"
         v["arm_translation"] = chosen(self.arm_row, ARM)

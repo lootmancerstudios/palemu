@@ -38,7 +38,7 @@ def settings_from_args(o) -> dict:
     """The device settings given as options, and --prop KEY=VALUE as "prop:KEY"."""
     s = {}
     for key in ("name", "width", "height", "dpi", "cpus", "cpuset", "memory", "close_action", "idle_action",
-                "device_model", "zoom", "android"):
+                "device_model", "zoom", "android", "shared_folder"):
         v = getattr(o, key, None)
         if v is not None:
             s[key] = str(v)

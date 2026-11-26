@@ -34,6 +34,7 @@ from .nested import NestedMixin
 from .notices import notify
 from .prompts import PromptsMixin
 from .renderer import RendererMixin
+from .shared import SharedMixin
 from .window import WindowMixin
 
 log = logging.getLogger("palemu.session")
@@ -65,7 +66,7 @@ def pulse_socket() -> str:
 
 
 class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesMixin, AdbMixin, EcoMixin,
-              RecordingMixin, LocationMixin):
+              RecordingMixin, LocationMixin, SharedMixin):
     """One device's session, from its start to its stop."""
 
     def __init__(self, iid: str, background: bool = False):
@@ -75,6 +76,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.eco_init()
         self.recording_init()
         self.location_init()
+        self.shared_init()
         self.inst = Instance.load(iid)
         self.loop = GLib.MainLoop()
         self.proxy = None
@@ -155,6 +157,8 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
             receive(self.adb_sync, name)
         receive(self.on_config, "ConfigChanged")
         receive(lambda iid: str(iid) == self.iid and self.window_settings(), "ConfigChanged")
+        receive(lambda iid: str(iid) == self.iid and getattr(self, "unlocked", False) and self.shared_watch(),
+                "ConfigChanged")
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal_add(sig, self.on_signal)
 
@@ -181,6 +185,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
             threading.Thread(target=self.adb_prepare, daemon=True, name="adb").start()
         self.unlocked = True
         self.location_resume()
+        GLib.idle_add(lambda: (self.shared_watch(), False)[1])
         GLib.idle_add(self.queue_app_sync)      # also removes entries left from when the setting was on
 
     # -- the daemon's news --------------------------------------------------------------------
@@ -254,6 +259,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         if self.rec:
             self.stop_recording()       # the file is finished, not cut off
         self.location_cleanup()
+        self.shared_cleanup()
         syncgroup.drop_alone(self.iid)
         self.stop_renderer()
         if getattr(self, "rotation_w", None) is not None:

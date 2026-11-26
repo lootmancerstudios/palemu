@@ -181,6 +181,16 @@ def _name(v) -> str:
     return s
 
 
+def _shared_folder(v) -> str:
+    """on, off, or a folder's full path (sharedfolder.py says which may be shared, when it is)."""
+    s = str(v).strip()
+    if s.lower() in ("on", "off"):
+        return s.lower()
+    if not s.startswith("/") or len(s) > 1024 or any(ord(c) < 32 for c in s):
+        raise ValueError("shared_folder is on, off or a folder's full path")
+    return os.path.normpath(s)
+
+
 def numbered_names(base: Optional[str], count: int, taken=()) -> list:
     """The names of count devices made in one go. One keeps the name given. Several are "base 1",
     "base 2" and so on, passing over names already in use (devices of one name can't be told
@@ -234,6 +244,8 @@ SETTINGS = {
             "gets a smaller share of the CPU (at most half its cores); full speed again when clicked, and "
             "while a macro or input sync drives it"),
     "fps_counter": (_choice(("on", "off")), "off", "show frames per second on the picture"),
+    "shared_folder": (_shared_folder, "on", "a PC folder shown in Android's storage as PC, to move files in and "
+                      "out: on (Palemu in your home folder, the same for every device) | off | a folder's full path"),
     "performance": (_choice(PERFORMANCE), "custom", "a preset for cpus and memory, sized to this PC: "
                     "low|balanced|high, or custom (restart)"),
 }

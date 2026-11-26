@@ -28,6 +28,7 @@ class StatusMixin:
         d["disk_used"] = self.disk_used(inst)
         d["adb_host"] = self.names.get(inst.id, "")
         d["mem_used"] = ""
+        d["shared_status"] = self.shares.status(inst.id) if d["state"] in ACTIVE else ""
         d["pinned"] = ""  # CPUs in use: the cpuset setting, or the ones picked at start
         if d["state"] in ACTIVE:
             for key, name in (("mem_used", "memory.current"), ("pinned", "cpuset.cpus")):

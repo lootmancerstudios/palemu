@@ -159,6 +159,8 @@ def _show_config(info: dict) -> None:
     props = {k[len(PROP_PREFIX):]: v for k, v in info.items() if k.startswith(PROP_PREFIX)}
     for k, v in sorted(props.items()):
         print("prop {} = {}".format(k, v))
+    if info.get("shared_status"):
+        print("shared folder: not shared now: {}".format(info["shared_status"]))
 
 
 def _config_values(o) -> dict:

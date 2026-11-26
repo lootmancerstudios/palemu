@@ -37,6 +37,8 @@ def add_settings(p: argparse.ArgumentParser, create: bool = True) -> None:
     p.add_argument("--zoom", help="window zoom in %% or 'auto'")
     p.add_argument("--close-action", dest="close_action", choices=("stop", "freeze", "none"))
     p.add_argument("--idle-action", dest="idle_action", choices=("stop", "freeze", "none"))
+    p.add_argument("--shared-folder", dest="shared_folder", metavar="on|off|FOLDER",
+                   help="the PC folder Android shows in its storage as PC (default on: ~/Palemu)")
     p.add_argument("--prop", action="append", metavar="KEY=VALUE", help="Android property override")
     p.add_argument("--no-launcher", action="store_true", help="don't create a desktop launcher")
     p.add_argument("--count", type=int, default=1, metavar="N",

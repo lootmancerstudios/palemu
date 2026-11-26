@@ -4,7 +4,7 @@
 Every few seconds the watcher looks for containers that stopped on their own (Android powered off,
 crashed, or rebooted: a reboot is started again in the same session) and for new stock Waydroid
 images to sync. At its start the daemon adopts the containers still running and cleans up after the
-rest (reconcile).
+rest (reconcile). It also keeps each running device's shared folder in place (sharing.py).
 """
 import os
 import re
@@ -60,8 +60,22 @@ class WatcherMixin:
                     continue
                 if self.known.get(iid) != st:
                     GLib.idle_add(self._on_observed, iid, st)
+                if st == "RUNNING":
+                    self._share_tick(iid)
+                elif st == "STOPPED":
+                    self.shares.forget(iid)
         except Exception:  # noqa: BLE001 - a failed lxc-info (fork under memory pressure) must not end the watcher
             log.exception("state watcher")
+
+    def _share_tick(self, iid: str) -> None:
+        """Put the device's shared folder where its setting says, if it isn't (sharing.py): after
+        boot, after Android set its storage up again, after the setting changed."""
+        try:
+            inst = Instance.load(iid)
+        except (FileNotFoundError, ValueError):
+            return
+        if self.shares.due(inst):
+            threading.Thread(target=self.shares.apply, args=(inst,), daemon=True, name="share-" + iid).start()
 
     def _on_observed(self, iid: str, st: str) -> bool:
         """A state the watcher saw change, on the main loop."""

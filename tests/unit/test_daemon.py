@@ -23,6 +23,7 @@ def manager():
     m.sync_failed = None
     m.syncing, m.reboots = threading.Event(), {}
     m.StateChanged, m.ConfigChanged = mock.Mock(), mock.Mock()
+    m.shares = main.sharing.Shares()
     return m
 
 

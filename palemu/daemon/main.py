@@ -31,7 +31,8 @@ from ..instance import Instance
 from ..schema import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, preset_of, preset_values, validate_adb_key,
                       validate_prop)
 from ..netconfig import describe_blockers
-from . import container, cpus, graphics, images, location, nvidia, rootfs, rotation, storage, streams, wallpaper
+from . import (container, cpus, graphics, images, location, nvidia, rootfs, rotation, sharing, storage, streams,
+               wallpaper)
 from .core import ACTIVE, CoreMixin
 from .creating import MAX_PER_USER, CreateMixin
 from .errors import Error
@@ -115,6 +116,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         self.transient = {}      # id -> STARTING/STOPPING/CLONING/DELETING
         self.recordings = {}     # id -> the stop event of its screen recording (RecordScreen)
         self.location_shells = location.Shells()   # SetLocation's shells into Android
+        self.shares = sharing.Shares()      # the shared folder in each running device
         self.picked = set()      # ids starting whose CPUs are picked (see cpus_busy)
         self.known = {}          # id -> last observed state
         self.reboots = {}        # id -> monotonic times of its recent Android reboots
@@ -316,6 +318,13 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
             running = lxc_state(inst.id) in ("RUNNING", "FROZEN")
             self.location_shells.clear(inst.id, inst.container if running else None)
         self._owned_async(iid, sender, reply, error, work, lock=False)
+
+    @_async_method("s", "b")
+    def ScanShared(self, iid, sender, reply, error):
+        """Have Android index the device's shared folder as it is now (sharing.py): files put in
+        it on the PC then show in galleries and file pickers. False if the folder isn't shared, or
+        was scanned a moment ago."""
+        self._owned_async(iid, sender, reply, error, lambda inst: bool(self.shares.scan(inst.id)), lock=False)
 
     @_async_method("s", "")
     def Delete(self, iid, sender, reply, error):
