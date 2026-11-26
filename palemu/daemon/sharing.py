@@ -14,21 +14,22 @@ the folder).
 
 A file changed on the PC under a name Android has already looked at is the hard part. Android's
 storage is the media provider's FUSE filesystem, which lets the kernel cache what files hold and
-own their sizes (FUSE's writeback cache): the kernel goes on using the size it first saw, whatever
-the media provider reports later, so the file reads as its old self, or cut short. From Android 13
-two things put that right:
+own their sizes and times (FUSE's writeback cache): the kernel goes on using the size it first saw,
+whatever the media provider reports later, so the file reads as its old self, or cut short. Two
+things put that right:
 
-- A resource overlay in the device's vendor (overlay_sync; its sources are scripts/overlay) names
-  the folder in the media provider's config_supported_uncached_relative_paths. Files in it are
-  then read without the kernel's cache, so what is read is what the file holds now, at once.
-- Its size is still the kernel's. The media provider tells the kernel to forget a file when the
-  file is opened for writing through it, so after each scan the files whose size in Android's
-  storage isn't their real one are opened that way and closed again, with nothing written
-  (refresh). The kernel can't forget a file an app has open, so after a refresh the folder is
-  looked at again, at growing intervals, until every size is right.
+- The media provider tells the kernel to forget a file when the file is opened for writing through
+  it. So after each scan the files that aren't in Android's storage as they are on the PC are
+  opened that way and closed again, with nothing written (refresh): they are then read anew, size
+  and all. The kernel can't forget a file an app has open, so after a refresh the folder is looked
+  at again, at growing intervals, until all is right.
+- From Android 13, a resource overlay in the device's vendor (overlay_sync; its sources are
+  scripts/overlay) names the folder in the media provider's
+  config_supported_uncached_relative_paths. Files in it are then read without the kernel's cache,
+  so what is read is what the file holds now, at once: only its size waits for the refresh.
 
-Android 11's media provider has no such setting: there a changed file keeps its old size until the
-device restarts.
+Android 11's media provider has no such setting: there a changed file is its old self until the
+refresh, a few seconds later.
 """
 import contextlib
 import os
@@ -58,7 +59,7 @@ OVERLAY = "vendor/overlay/" + os.path.basename(paths.SHARED_OVERLAY)    # in a d
 FILES = "content://media/external/file"
 REFRESH_MAX = 200                   # files opened in one go; the rest wait for the next scan
 REFRESH_FILE_S = 5                  # at most, for one of them
-AGAIN_S = (15, 30, 60, 120, 300)    # after a refresh, the next looks; then every 300 s while a size is wrong
+AGAIN_S = (15, 30, 60, 120, 300)    # after a refresh, the next looks; then every 300 s while a file isn't right
 # Open each file (its id, then its path, as arguments) for writing through the media provider,
 # with nothing to write: a few at a time, since each is a program of Android's to start. One that
 # is gone by now is left alone: the open would make it again, empty.
@@ -72,12 +73,13 @@ while [ $# -ge 2 ]; do
 done
 wait
 """.format(files=FILES)
-# Each file's size in the folder, as it is and then as Android's storage has it: "SIZE ./PATH"
-# lines, the two lists parted by a "//" line. Nothing where the overlay isn't.
-SIZES = """[ -e /{overlay} ] || exit 0
-cd {lower} && find . -type f -exec stat -c '%s %n' {{}} + 2>/dev/null
+# Each file in the folder, as it is and then as Android's storage has it: "SIZE TIME ./PATH" lines
+# (the time it last changed), the two lists parted by a "//" line. Before them, "uncached" where
+# the overlay is.
+STATE = """[ -e /{overlay} ] && echo uncached
+cd {lower} && find . -type f -exec stat -c '%s %Y %n' {{}} + 2>/dev/null
 echo //
-cd {view} && find . -type f -exec stat -c '%s %n' {{}} + 2>/dev/null
+cd {view} && find . -type f -exec stat -c '%s %Y %n' {{}} + 2>/dev/null
 """.format(overlay=OVERLAY, lower=LOWER, view=FUSE + "/0/" + sharedfolder.NAME)
 ROW = re.compile(r"^Row: \d+ _id=(\d+), _data=(.*)$")
 
@@ -110,19 +112,23 @@ def overlay_sync(inst_dir: str, sdk: int) -> bool:
         return False
 
 
-def stale(sizes: str) -> list:
-    """The files whose size in Android's storage isn't their real one (their paths in the folder),
-    from what SIZES printed."""
+def stale(state: str) -> list:
+    """The files that aren't in Android's storage as they are on the PC (their paths in the
+    folder), from what STATE printed: those whose size differs or, where files are cached, whose
+    time does. Not the time where they are uncached: what is read is right there anyway, and
+    Android's storage has its own idea of the time of a file an app has written to."""
     real, seen = {}, {}
     into = real
-    for line in sizes.splitlines():
+    lines = state.splitlines()
+    uncached = lines[:1] == ["uncached"]
+    for line in lines:
         if line == "//":
             into = seen
             continue
-        size, _, name = line.partition(" ")
-        if size.isdigit() and name.startswith("./"):
-            into[name[2:]] = int(size)
-    return sorted(name for name, size in seen.items() if real.get(name, size) != size)
+        size, changed, name = (line.split(" ", 2) + ["", ""])[:3]
+        if size.isdigit() and changed.isdigit() and name.startswith("./"):
+            into[name[2:]] = (int(size), 0 if uncached else int(changed))
+    return sorted(name for name, as_seen in seen.items() if real.get(name, as_seen) != as_seen)
 
 
 def row_ids(rows: str) -> dict:
@@ -276,7 +282,7 @@ class Shares:
 
     def scan(self, iid: str, force: bool = False) -> bool:
         """Have Android index what is in the folder now (new files reach galleries and pickers),
-        and see the size of files that changed (refresh). Scans of a device are SCAN_EVERY_S
+        and see the files that changed as they are (refresh). Scans of a device are SCAN_EVERY_S
         apart: one asked for sooner waits its turn, so the last change is always scanned. False
         if the folder isn't shared, or a scan that will see this change is already waiting."""
         if not self._shared(iid):
@@ -306,12 +312,12 @@ class Shares:
         return r.returncode == 0
 
     def refresh(self, iid: str, look: int = 0) -> None:
-        """Have Android's storage see the size of the files in the folder that it has wrong:
-        those changed on the PC since Android first looked at them. One at a time for a device;
-        asked for while one runs, it goes round once more.
+        """Have Android's storage see the files in the folder as they are now: those changed on
+        the PC since Android first looked at them. One at a time for a device; asked for while
+        one runs, it goes round once more.
 
-        A file an app has open keeps its old size, also once the app has closed it. So as long
-        as a refresh finds something to do, another look follows (the look-th in a row, after
+        A file an app has open stays as it was, also once the app has closed it. So as long as
+        a refresh finds something to do, another look follows (the look-th in a row, after
         AGAIN_S); a change in the folder starts from the first again."""
         with self.lock:
             if iid in self.refreshing:
@@ -344,16 +350,16 @@ class Shares:
     def _refresh(self, iid: str) -> int:
         """Open each such file for writing through the media provider, and close it. Nothing is
         written (content write copies its input, which is empty, and its "w" doesn't truncate),
-        but the media provider has the kernel forget the file, so its size is read anew. It opens
-        a file by its entry in the index, hence the ids. Returns how many files had a wrong size
-        (one not in the index yet isn't opened: the next look finds it there).
+        but the media provider has the kernel forget the file, so it is read anew, size and
+        all. It opens a file by its entry in the index, hence the ids. Returns how many files
+        weren't as they are (one not in the index yet isn't opened: the next look finds it there).
 
         The open would make a file that isn't there. So one deleted on the PC in the moment
         between the look (OPENS) and the open comes back, empty: a fraction of a second, for a
         file that had just changed."""
         if not self._shared(iid):
             return 0
-        names = stale(attach(iid, ["/system/bin/sh", "-c", SIZES], check=False, timeout=SCAN_TIMEOUT_S).stdout or "")
+        names = stale(attach(iid, ["/system/bin/sh", "-c", STATE], check=False, timeout=SCAN_TIMEOUT_S).stdout or "")
         if not names:
             return 0
         rows = attach(iid, ["/system/bin/content", "query", "--uri", FILES, "--projection", "_id:_data", "--where",

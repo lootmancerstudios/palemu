@@ -9,8 +9,7 @@
 - On by default. A device's settings switch it off or pick another folder, with no restart
   (`shared_folder`: on, off or a folder).
 - A file changed or replaced on the PC under the same name is read in Android as it is now, and
-  shows its new size a few seconds later (Android 13 and later; on Android 11 it keeps its old
-  size until the device restarts).
+  shows its new size a few seconds later (on Android 11 it is its old self for those seconds).
 - Changes in the folders inside it are noticed like those at its top.
 
 **Devices**

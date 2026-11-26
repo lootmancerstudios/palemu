@@ -123,7 +123,7 @@ class SharesTest(unittest.TestCase):
         self.mounts = STORAGE_UP
         self.helper = mock.Mock(return_value="")
         self.clock = [1000.0]
-        self.sizes, self.rows = "", ""                 # what the device answers: see answer
+        self.state, self.rows = "", ""                 # what the device answers: see answer
         self.timer = mock.Mock()                       # the next look after a refresh
         patches = [mock.patch.object(sharing, "_mounts", lambda pid: self.mounts),
                    mock.patch.object(sharing, "_helper", self.helper),
@@ -139,7 +139,7 @@ class SharesTest(unittest.TestCase):
 
     def answer(self, iid, argv, **kw):
         """The device's answer to a command: the folder's sizes, the index's rows, or nothing."""
-        out = self.sizes if argv[-1] == sharing.SIZES else self.rows if "query" in argv else ""
+        out = self.state if argv[-1] == sharing.STATE else self.rows if "query" in argv else ""
         return mock.Mock(returncode=0, stdout=out, stderr="")
 
     def ran(self, word):
@@ -248,8 +248,8 @@ class SharesTest(unittest.TestCase):
     def test_a_file_changed_on_the_pc_is_opened_so_its_size_is_seen_anew(self):
         self.s.apply(Inst())
         sharing.attach.reset_mock()
-        self.sizes = "20 ./notes.txt\n7 ./sub/it's.txt\n5 ./same.txt\n9 ./new.txt\n//\n" \
-                     "10 ./notes.txt\n30 ./sub/it's.txt\n5 ./same.txt\n3 ./gone.txt\n"
+        self.state = "uncached\n20 100 ./notes.txt\n7 100 ./sub/it's.txt\n5 100 ./same.txt\n9 100 ./new.txt\n//\n" \
+                     "10 100 ./notes.txt\n30 100 ./sub/it's.txt\n5 100 ./same.txt\n3 100 ./gone.txt\n"
         self.rows = "Row: 0 _id=55, _data=/storage/emulated/0/PC/notes.txt\n" \
                     "Row: 1 _id=56, _data=/storage/emulated/0/PC/same.txt\n" \
                     "Row: 2 _id=57, _data=/storage/emulated/0/PC/sub/it's.txt\n"
@@ -262,13 +262,21 @@ class SharesTest(unittest.TestCase):
         self.assertIn("_data LIKE '/storage/emulated/0/PC/%'", self.ran("query")[0])
         self.assertEqual(self.s.refreshing, {})
 
+    def test_without_the_overlay_a_file_saved_again_at_the_same_size_is_opened_too(self):
+        self.s.apply(Inst())
+        self.state = "5 200 ./a.txt\n5 100 ./b.txt\n//\n5 100 ./a.txt\n5 100 ./b.txt\n"       # Android 11
+        self.rows = ("Row: 0 _id=7, _data=/storage/emulated/0/PC/a.txt\n"
+                     "Row: 1 _id=8, _data=/storage/emulated/0/PC/b.txt\n")
+        self.s.refresh("1")
+        self.assertEqual(self.ran("content write")[0][3:], ["sh", "7", "/mnt/pass_through/0/emulated/0/PC/a.txt"])
+
     def test_nothing_is_opened_when_every_size_is_right_or_the_file_is_not_indexed(self):
         self.s.apply(Inst())
-        self.sizes = "5 ./same.txt\n//\n5 ./same.txt\n"
+        self.state = "5 100 ./same.txt\n//\n5 100 ./same.txt\n"
         self.s.refresh("1")
         self.assertEqual(self.ran("query"), [])
         self.timer.assert_not_called()                 # and there is nothing to look at again
-        self.sizes = "5 ./unknown.bin\n//\n4 ./unknown.bin\n"
+        self.state = "5 100 ./unknown.bin\n//\n4 100 ./unknown.bin\n"
         self.s.refresh("1")
         self.assertEqual(len(self.ran("query")), 1)
         self.assertEqual(self.ran("content write"), [])
@@ -277,7 +285,7 @@ class SharesTest(unittest.TestCase):
     def test_only_so_many_files_are_opened_in_one_go(self):
         self.s.apply(Inst())
         many = range(sharing.REFRESH_MAX + 50)
-        self.sizes = "".join("2 ./{}\n".format(i) for i in many) + "//\n" + "".join("1 ./{}\n".format(i) for i in many)
+        self.state = "//\n".join("".join("{} 9 ./{}\n".format(size, i) for i in many) for size in (2, 1))
         self.rows = "".join("Row: {0} _id={0}, _data=/storage/emulated/0/PC/{0}\n".format(i) for i in many)
         self.assertEqual(self.s._refresh("1"), len(many))
         self.assertEqual(len(self.ran("content write")[0]), 4 + 2 * sharing.REFRESH_MAX)      # an id and a path each
@@ -296,7 +304,7 @@ class SharesTest(unittest.TestCase):
 
     def test_after_a_refresh_the_folder_is_looked_at_again_until_every_size_is_right(self):
         self.s.apply(Inst())
-        self.sizes = "20 ./held open.txt\n//\n10 ./held open.txt\n"
+        self.state = "20 100 ./held open.txt\n//\n10 100 ./held open.txt\n"
         self.rows = "Row: 0 _id=55, _data=/storage/emulated/0/PC/held open.txt\n"
         self.s.refresh("1")
         self.timer.assert_called_once_with(sharing.AGAIN_S[0], self.s.refresh, ("1", 1))
@@ -308,7 +316,7 @@ class SharesTest(unittest.TestCase):
         self.s.refresh("1")                            # a change in the folder: from the first again
         self.assertEqual(self.timer.call_args.args[0], sharing.AGAIN_S[0])
         self.assertEqual(self.timer.return_value.cancel.call_count, 3)       # each time, the look before is called off
-        self.sizes = "20 ./held open.txt\n//\n20 ./held open.txt\n"
+        self.state = "20 100 ./held open.txt\n//\n20 100 ./held open.txt\n"
         self.timer.reset_mock()
         self.s.refresh("1", 1)                         # the app closed it and the last refresh took
         self.timer.assert_not_called()
@@ -316,7 +324,7 @@ class SharesTest(unittest.TestCase):
 
     def test_a_stopped_device_is_not_looked_at_again(self):
         self.s.apply(Inst())
-        self.sizes = "20 ./a\n//\n10 ./a\n"
+        self.state = "20 100 ./a\n//\n10 100 ./a\n"
         self.s.refresh("1")
         self.s.forget("1")
         self.timer.return_value.cancel.assert_called_once_with()
@@ -349,15 +357,22 @@ class ChangedFilesTest(unittest.TestCase):
     def test_the_files_whose_size_android_has_wrong(self):
         self.assertEqual(sharing.stale(""), [])
         self.assertEqual(sharing.stale("//\n"), [])
-        self.assertEqual(sharing.stale("3 ./a\n//\n3 ./a\n"), [])
-        self.assertEqual(sharing.stale("3 ./b c\n4 ./a/d\n//\n30 ./b c\n40 ./a/d\n"), ["a/d", "b c"])
-        self.assertEqual(sharing.stale("//\n3 ./only android sees it\n"), [])          # deleted meanwhile
-        self.assertEqual(sharing.stale("3 ./a\nnoise\n x\n//\nstat: no\n4 ./a\n"), ["a"])
+        self.assertEqual(sharing.stale("3 100 ./a\n//\n3 100 ./a\n"), [])
+        self.assertEqual(sharing.stale("3 100 ./b c\n4 100 ./a/d\n//\n30 100 ./b c\n40 100 ./a/d\n"), ["a/d", "b c"])
+        self.assertEqual(sharing.stale("//\n3 100 ./only android sees it\n"), [])      # deleted meanwhile
+        self.assertEqual(sharing.stale("3 100 ./a\nnoise\n x\n3 ./old style\n//\nstat: no\n4 100 ./a\n"), ["a"])
 
-    def test_the_sizes_are_asked_of_both_sides_of_the_folder_and_only_with_the_overlay(self):
-        lines = sharing.SIZES.splitlines()
-        self.assertEqual(lines[0], "[ -e /vendor/overlay/PalemuSharedFolder.apk ] || exit 0")
+    def test_where_files_are_cached_one_changed_at_the_same_size_counts_too(self):
+        same_size = "5 200 ./a\n7 100 ./b\n//\n5 100 ./a\n7 100 ./b\n"         # a was saved again, as long as before
+        self.assertEqual(sharing.stale(same_size), ["a"])                 # Android 11: its old content is cached
+        self.assertEqual(sharing.stale("uncached\n" + same_size), [])     # 13 and later: what is read is right
+        self.assertEqual(sharing.stale("uncached\n6 200 ./a\n//\n5 100 ./a\n"), ["a"])
+
+    def test_both_sides_of_the_folder_are_asked_and_the_overlay_only_says_how_to_compare(self):
+        lines = sharing.STATE.splitlines()
+        self.assertEqual(lines[0], "[ -e /vendor/overlay/PalemuSharedFolder.apk ] && echo uncached")
         self.assertIn("cd /mnt/pass_through/0/emulated/0/PC ", lines[1])
+        self.assertIn("'%s %Y %n'", lines[1])
         self.assertEqual(lines[2], "echo //")
         self.assertIn("cd /mnt/user/0/emulated/0/PC ", lines[3])
 
