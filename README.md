@@ -9,7 +9,8 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
 - **Fast graphics** on AMD, Intel and NVIDIA (proprietary driver)
 - **Made for games**: keys and mouse mapped onto the touchscreen (WASD sticks, mouse aiming),
   portrait phone screens, pinch zoom with Ctrl+scroll or the toolbar, a portrait/landscape button
-- **Clone** a device for another account: the copy starts signed out, as a new phone
+- **Clone** a device for another account: the copy starts signed out, as a new phone. Make
+  several devices or clones in one step
 - **Input sync**: play one device and the others copy it, for the same game on several accounts
 - **Macros**: record taps and keys once, then play them back, once, several times or on a loop
 - **Safe by design**: Android can't reach your files, your disks, your home network or the
@@ -54,6 +55,15 @@ the bottom. **Ctrl + mouse wheel** pinches to zoom in games.
 Sign in to Google on one device, then create the next one from the app (*New device*), or clone
 a device from its menu. A clone starts signed out with a new device identity: sign in to it with
 the other account. Never sign the same account in on two devices.
+
+Both dialogs have **How many**, to make several in one go: they are named after the name given,
+*Farm 1*, *Farm 2* and so on, and made one after another. A clone is quick where the disk can share
+the copy's data with the original (btrfs, XFS); elsewhere each one is a full copy.
+
+```bash
+palemu create --name Farm --count 4           # Farm 1 to Farm 4
+palemu clone 1 --name Alt --count 3           # three copies of device 1, each signed out
+```
 
 ### Game controls
 

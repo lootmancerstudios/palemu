@@ -10,13 +10,14 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from .. import catalog, devices  # noqa: E402
-from ..schema import RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
+from ..schema import MAX_PER_USER, RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
 from ..session import desktop  # noqa: E402
 from .rows import (ACTIONS, ANDROID, ARM, IDLE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
                    gpu_options, memory_options, resolution_presets, select, spin, switch, toggles, with_current,
                    wrapping)
 
 DEVICE_PROP = "prop:ro.product.waydroid."   # a custom device model's fields
+COUNT = "count"             # in a create or clone dialog's values: how many to make (not a setting)
 DEFAULT_PRESET = 1          # 1280x720 tablet / 720x1280 phone
 
 
@@ -122,6 +123,8 @@ class InstanceDialog(_Dialog):
             self.android_row = combo("Android version", ANDROID, value=catalog.DEFAULT)
             self._on(self.android_row, "notify::selected", lambda *_: self._android_changed())
             g.add(self.android_row)
+            self.count_row = count_row()
+            g.add(self.count_row)
         else:
             g.add(Adw.ActionRow(title="Android version", subtitle=catalog.label(self.info["android"])
                                 if self.info.get("android") in catalog.VERSIONS else "Stock Waydroid's own"))
@@ -325,6 +328,7 @@ class InstanceDialog(_Dialog):
             v["name"] = name
         if not self.editing:
             v["android"] = self.android()
+            v[COUNT] = str(int(self.count_row.get_value()))
         v["width"], v["height"], v["dpi"] = (str(x) for x in self._size())
         key = self.dev_keys[self.device_row.get_selected()]
         v["device_model"] = key
@@ -381,6 +385,11 @@ class InstanceDialog(_Dialog):
         self.close()
 
 
+def count_row() -> Adw.SpinRow:
+    """How many devices to make in one go."""
+    return spin("How many", 1, MAX_PER_USER, 1, 1, subtitle="Several are named after the name: Name 1, Name 2, …")
+
+
 class CloneDialog(_Dialog):
     """Copy an instance (or stock Waydroid) with its apps, data and settings."""
 
@@ -403,6 +412,8 @@ class CloneDialog(_Dialog):
                                 "copy with another one. Off copies the sign-in, which Google may treat as a "
                                 "stolen session", True)
         g.add(self.reset_row)
+        self.count_row = count_row()
+        g.add(self.count_row)
         if source.get("state") in ("RUNNING", "FROZEN"):
             note = Adw.PreferencesGroup()
             row = Adw.ActionRow(title="“{}” is running".format(source["name"]),
@@ -412,7 +423,7 @@ class CloneDialog(_Dialog):
             page.add(note)
 
     def _on_submit(self, *_) -> None:
-        values = {"clone_from": self.source["id"],
+        values = {"clone_from": self.source["id"], COUNT: str(int(self.count_row.get_value())),
                   "reset_ids": "true" if self.reset_row.get_active() else "false"}
         name = self.name_row.get_text().strip()
         if name:

@@ -39,6 +39,8 @@ def add_settings(p: argparse.ArgumentParser, create: bool = True) -> None:
     p.add_argument("--idle-action", dest="idle_action", choices=("stop", "freeze", "none"))
     p.add_argument("--prop", action="append", metavar="KEY=VALUE", help="Android property override")
     p.add_argument("--no-launcher", action="store_true", help="don't create a desktop launcher")
+    p.add_argument("--count", type=int, default=1, metavar="N",
+                   help="make N instances in one go; with --name they are NAME 1, NAME 2, ...")
 
 
 def parser() -> argparse.ArgumentParser:

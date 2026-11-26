@@ -17,14 +17,13 @@ from gi.repository import GLib
 
 from .. import catalog, paths, stock, stockctl
 from ..instance import Instance, validate_id
-from ..schema import ADMIN_SETTINGS, MAX_PROPS, SETTINGS, validate_prop, validate_setting
+from ..schema import ADMIN_SETTINGS, MAX_PER_USER, MAX_PROPS, SETTINGS, validate_prop, validate_setting
 from ..registry import allocate_index
 from . import images, rootfs, storage, transfer
 from .wallpaper import wallpaper_path
 from .errors import Error
 from .util import log, lxc_state
 
-MAX_PER_USER = 64           # instances a user may own, #0 not counted
 PROP_PREFIX = "prop:"       # an option or setting that is an Android property
 
 

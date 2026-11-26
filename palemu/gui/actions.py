@@ -4,8 +4,9 @@ import os
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from ..schema import numbered_names
 from ..session import desktop
-from .dialogs import CloneDialog, InstanceDialog, restart_dialog, save_settings
+from .dialogs import COUNT, CloneDialog, InstanceDialog, restart_dialog, save_settings
 from .listrows import ACTIVE
 from .pickapk import apk_dialog
 from .rootcmd import confirm
@@ -60,15 +61,50 @@ class ActionsMixin:
 
     def _create(self, values: dict) -> None:
         name = values.get("name") or "new instance"
-        self.toast("Creating “{}”… (the first device of an Android version downloads it)".format(name),
-                   timeout=LONG_TOAST_S)
 
-        def ok(iid):
-            info_name = values.get("name") or "Instance {}".format(iid)
-            desktop.write_launcher(iid, info_name)
-            self.toast("Created #{} “{}”".format(iid, info_name))
+        def started(n, count):
+            self.toast("Creating {}… (the first device of an Android version downloads it)".format(
+                "“{}”".format(name) if count == 1 else "{} of {}".format(n, count)), timeout=LONG_TOAST_S)
+
+        def made(ids, count, last_name):
+            self.toast("Created #{} “{}”".format(ids[0], last_name) if count == 1
+                       else "Created {} devices".format(len(ids)))
+        self._create_each(values, started, made)
+
+    def _create_each(self, values: dict, started, made) -> None:
+        """Create (or clone) as many devices as the dialog asked for, one after another: the
+        daemon makes one at a time. started(n, count) before each, made(ids, count, the last one's
+        name) at the end; a failure ends it, saying how many there are."""
+        values = dict(values)
+        count = int(values.pop(COUNT, 1))
+        try:
+            names = numbered_names(values.get("name"), count, [i["name"] for i in self.instances])
+        except ValueError as e:
+            self.toast(str(e))
+            return
+        ids = []
+
+        def failed(message):
+            self.toast("{} ({} of {} made)".format(message, len(ids), count) if count > 1 else message)
             self.refresh()
-        self.backend.call("Create", values, ok=ok, fail=self.toast)
+
+        def step(last_name=None):
+            if len(ids) == count:
+                made(ids, count, last_name)
+                self.refresh()
+                return
+            one = dict(values)
+            if names[len(ids)] is not None:
+                one["name"] = names[len(ids)]
+            started(len(ids) + 1, count)
+
+            def ok(iid):
+                name = one.get("name") or "Instance {}".format(iid)
+                desktop.write_launcher(iid, name)
+                ids.append(str(iid))
+                step(name)
+            self.backend.call("Create", one, ok=ok, fail=failed)
+        step()
 
     def clone(self, info: dict) -> None:
         CloneDialog(info, self._clone).present(self)
@@ -77,17 +113,17 @@ class ActionsMixin:
         def do_clone(ok=True):
             if not ok:
                 return
-            self.toast("Copying “{}”…".format(source["name"]), timeout=10)
+            def started(n, count):
+                self.toast("Copying “{}”…{}".format(source["name"], "" if count == 1 else " {} of {}".format(n, count)),
+                           timeout=10)
 
-            def done(iid):
-                name = values.get("name") or "Instance {}".format(iid)
-                desktop.write_launcher(iid, name)
-                msg = "Cloned into #{} “{}”".format(iid, name)
+            def made(ids, count, last_name):
+                msg = ("Cloned into #{} “{}”".format(ids[0], last_name) if count == 1
+                       else "Cloned into {} devices".format(len(ids)))
                 if values.get("reset_ids") == "true":
                     msg += " — new device identity on first start"
                 self.toast(msg, timeout=6)
-                self.refresh()
-            self.backend.call("Create", values, ok=done, fail=self.toast)
+            self._create_each(values, started, made)
 
         if source["state"] in ACTIVE or source["id"] == "0":  # 'stop 0' also stops stock Waydroid itself
             self._cli(source["id"], ["stop", source["id"]], "Could not stop " + source["name"], then=do_clone)

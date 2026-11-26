@@ -10,7 +10,7 @@ on the host.
 import math
 import os
 import re
-from typing import Callable
+from typing import Callable, Optional
 
 from . import catalog, devices, gpu
 
@@ -20,6 +20,7 @@ Validator = Callable[[object], str]
 PROP_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,96}$")
 PROP_VALUE_MAX = 512
 MAX_PROPS = 256         # per instance: each one is re-parsed on every List and start
+MAX_PER_USER = 64       # instances a user may own, #0 not counted (the daemon holds to it)
 # Android properties only root may set. They would give the instance owner root inside
 # Android (adb root, a debuggable build), and Android runs in a privileged container
 # (as with stock Waydroid), so root there is close to root on the host.
@@ -178,6 +179,23 @@ def _name(v) -> str:
     if not s or len(s) > 64 or any(c in s for c in "\n\r\t"):
         raise ValueError("display name must be 1-64 printable characters")
     return s
+
+
+def numbered_names(base: Optional[str], count: int, taken=()) -> list:
+    """The names of count devices made in one go. One keeps the name given. Several are "base 1",
+    "base 2" and so on, passing over names already in use (devices of one name can't be told
+    apart by it). Without a name each is None: named after its number, as ever. ValueError if a
+    name would be too long."""
+    if not base or count < 2:
+        return [base or None] * max(count, 1)
+    used = {str(t).strip().lower() for t in taken}
+    names, n = [], 1
+    while len(names) < count:
+        name = "{} {}".format(base.strip(), n)
+        if name.lower() not in used:
+            names.append(_name(name))
+        n += 1
+    return names
 
 
 # User-editable settings: key -> (validator, default, description).

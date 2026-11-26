@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Devices**
+- Several devices in one step: *How many* in the New device and Clone dialogs, and `--count` on
+  `palemu create` and `palemu clone`. They are named after the name given (*Farm 1*, *Farm 2*, …),
+  passing over names already in use.
+
 **Macros**
 - A Macro control in a game's controls plays a macro from any key, mouse button or pad button:
   press to start and again to stop, or over and over while it is held. The wheel picks the macro in

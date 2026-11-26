@@ -5,7 +5,7 @@ import sys
 
 from .. import devices
 from ..client import DaemonError, stop_session
-from ..schema import RESTART_SETTINGS, SETTINGS
+from ..schema import MAX_PER_USER, RESTART_SETTINGS, SETTINGS, numbered_names
 from ..session import desktop
 from .common import ACTIVE, daemon, die, print_table, settings_from_args, stop_stock
 
@@ -40,11 +40,9 @@ def cmd_devices(o) -> None:
 
 def cmd_create(o) -> None:
     d = daemon()
-    try:
-        iid = d.create(settings_from_args(o))
-    except DaemonError as e:
-        die(e)
-    _finish_create(d, iid, o)
+    opts = settings_from_args(o)
+    names = _names(d, opts, o.count)
+    _create_each(d, o, opts, names)
 
 
 def cmd_clone(o) -> None:
@@ -53,6 +51,7 @@ def cmd_clone(o) -> None:
     opts = settings_from_args(o)
     opts["clone_from"] = src
     opts["reset_ids"] = "false" if o.keep_ids else "true"
+    names = _names(d, opts, o.count)
     if src in ("0", "default"):
         stop_stock()
     if src == "default":
@@ -66,22 +65,49 @@ def cmd_clone(o) -> None:
             if d.get(src)["state"] != "STOPPED":
                 d.stop(src)
     print("Cloning {}...".format(label))
+    _create_each(d, o, opts, names, cloned=True)
+
+
+def _names(d, opts: dict, count: int) -> list:
+    """The names of the count instances to make (schema.numbered_names), checked before any is."""
+    if count < 1:
+        die("--count is 1 or more")
+    items, me = d.list(), str(os.getuid())
+    room = MAX_PER_USER - sum(1 for i in items if i["id"] != "0" and i.get("owner_uid", me) == me)
+    if count > 1 and count > room and me != "0":
+        die("--count {}: there is room for {} more (a user has {} at most)".format(count, max(room, 0), MAX_PER_USER))
     try:
-        iid = d.create(opts)
-    except DaemonError as e:
+        return numbered_names(opts.get("name"), count, [i["name"] for i in items])
+    except ValueError as e:
         die(e)
-    _finish_create(d, iid, o, cloned=True)
 
 
-def _finish_create(d, iid: str, o, cloned: bool = False) -> None:
-    info = d.get(iid)
-    if not o.no_launcher:
-        desktop.write_launcher(iid, info["name"])
-    print("Created instance #{} “{}” (IP {}).".format(iid, info["name"], info["ip"]))
+def _create_each(d, o, opts: dict, names: list, cloned: bool = False) -> None:
+    """Make an instance for each name, one after another (the daemon makes one at a time anyway),
+    saying how far it is; the first that fails ends it, with what was made."""
+    made = []
+    for n, name in enumerate(names, 1):
+        if name is not None:
+            opts["name"] = name
+        if len(names) > 1:
+            print("{} of {}...".format(n, len(names)))
+        try:
+            iid = d.create(opts)
+        except DaemonError as e:
+            if made:
+                print("Made {} of {} before that: {}".format(
+                    len(made), len(names), ", ".join("#" + i for i in made)), file=sys.stderr)
+            die(e)
+        made.append(iid)
+        info = d.get(iid)
+        if not o.no_launcher:
+            desktop.write_launcher(iid, info["name"])
+        print("Created instance #{} “{}” (IP {}).".format(iid, info["name"], info["ip"]))
+    one = made[0] if len(made) == 1 else "ID"
     if cloned and not o.keep_ids:
         print("Device identity will be reset on first start. If this is a GAPPS image, register the new\n"
-              "GSF ID afterwards: palemu gsf-id {}  ->  {}".format(iid, UNCERTIFIED_URL))
-    print("Start it with: palemu start {}".format(iid))
+              "GSF ID afterwards: palemu gsf-id {}  ->  {}".format(one, UNCERTIFIED_URL))
+    print("Start {} with: palemu start {}".format("it" if len(made) == 1 else "one", one))
 
 
 def cmd_delete(o) -> None:
