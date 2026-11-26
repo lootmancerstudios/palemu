@@ -12,15 +12,28 @@ Files put in the folder on the PC are on Android's storage at once, but its apps
 an index, so the folder is scanned into it after mounting, and when the session asks (it watches
 the folder).
 
-One thing stays wrong: Android's storage keeps a file's size itself once it has seen the file (the
-kernel's FUSE writeback cache: the size the media provider reports afterwards is ignored), so a
-file changed on the PC under the same name is read with its old size until the device restarts.
-Nothing from outside refreshes one file's size short of truncating it through Android, which
-could cut a file being written. From Android 13 the media provider can be told not to cache a
-folder (its config_supported_uncached_relative_paths), which would take a resource overlay.
+A file changed on the PC under a name Android has already looked at is the hard part. Android's
+storage is the media provider's FUSE filesystem, which lets the kernel cache what files hold and
+own their sizes (FUSE's writeback cache): the kernel goes on using the size it first saw, whatever
+the media provider reports later, so the file reads as its old self, or cut short. From Android 13
+two things put that right:
+
+- A resource overlay in the device's vendor (overlay_sync; its sources are scripts/overlay) names
+  the folder in the media provider's config_supported_uncached_relative_paths. Files in it are
+  then read without the kernel's cache, so what is read is what the file holds now, at once.
+- Its size is still the kernel's. The media provider tells the kernel to forget a file when the
+  file is opened for writing through it, so after each scan the files whose size in Android's
+  storage isn't their real one are opened that way and closed again, with nothing written
+  (refresh). The kernel can't forget a file an app has open, so after a refresh the folder is
+  looked at again, at growing intervals, until every size is right.
+
+Android 11's media provider has no such setting: there a changed file keeps its old size until the
+device restarts.
 """
+import contextlib
 import os
 import pwd
+import re
 import subprocess
 import threading
 import time
@@ -29,7 +42,7 @@ from typing import Optional
 from .. import paths, sharedfolder
 from ..instance import Instance
 from .sharemount import LOWER
-from .util import attach, container_pid, log, open_beneath
+from .util import CommandError, attach, container_pid, log, open_beneath, write_atomic
 
 PROVIDERS = ("com.android.providers.media.module", "com.google.android.providers.media.module")
 APP_IDS = range(10000, 20000)       # Android's apps
@@ -40,6 +53,82 @@ RETRY_S = 30                        # after a failure
 SCAN_EVERY_S = 5
 HELPER_TIMEOUT_S = 30
 SCAN_TIMEOUT_S = 300
+UNCACHED_SDK = 33                   # Android 13: the first whose media provider can leave a folder uncached
+OVERLAY = "vendor/overlay/" + os.path.basename(paths.SHARED_OVERLAY)    # in a device's root
+FILES = "content://media/external/file"
+REFRESH_MAX = 200                   # files opened in one go; the rest wait for the next scan
+REFRESH_FILE_S = 5                  # at most, for one of them
+AGAIN_S = (15, 30, 60, 120, 300)    # after a refresh, the next looks; then every 300 s while a size is wrong
+# Open each file (its id, then its path, as arguments) for writing through the media provider,
+# with nothing to write: a few at a time, since each is a program of Android's to start. One that
+# is gone by now is left alone: the open would make it again, empty.
+OPENS = """n=0
+while [ $# -ge 2 ]; do
+    if [ -f "$2" ]; then
+        /system/bin/content write --uri {files}/$1 < /dev/null &
+        n=$((n + 1)); [ $((n % 4)) -eq 0 ] && wait
+    fi
+    shift 2
+done
+wait
+""".format(files=FILES)
+# Each file's size in the folder, as it is and then as Android's storage has it: "SIZE ./PATH"
+# lines, the two lists parted by a "//" line. Nothing where the overlay isn't.
+SIZES = """[ -e /{overlay} ] || exit 0
+cd {lower} && find . -type f -exec stat -c '%s %n' {{}} + 2>/dev/null
+echo //
+cd {view} && find . -type f -exec stat -c '%s %n' {{}} + 2>/dev/null
+""".format(overlay=OVERLAY, lower=LOWER, view=FUSE + "/0/" + sharedfolder.NAME)
+ROW = re.compile(r"^Row: \d+ _id=(\d+), _data=(.*)$")
+
+
+def overlay_sync(inst_dir: str, sdk: int) -> bool:
+    """Have the device's own vendor layer hold the overlay that leaves the shared folder uncached
+    (from Android 13), or not hold it (before); True if it does. For a start, before the device's
+    root is mounted. Whatever the device's shared_folder says: that can change while it runs, and
+    the media provider reads the overlay once, at boot."""
+    path = os.path.join(inst_dir, "overlay", OVERLAY)
+    try:
+        if sdk < UNCACHED_SDK:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+            return False
+        with open(paths.SHARED_OVERLAY, "rb") as f:
+            apk = f.read()
+        try:
+            with open(path, "rb") as f:
+                if f.read() == apk:
+                    return True
+        except FileNotFoundError:
+            pass
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.chmod(os.path.dirname(path), 0o755)
+        write_atomic(path, apk, 0o644)
+        return True
+    except OSError as e:
+        log.warning("%s: the shared folder's overlay: %s", os.path.basename(inst_dir), e)
+        return False
+
+
+def stale(sizes: str) -> list:
+    """The files whose size in Android's storage isn't their real one (their paths in the folder),
+    from what SIZES printed."""
+    real, seen = {}, {}
+    into = real
+    for line in sizes.splitlines():
+        if line == "//":
+            into = seen
+            continue
+        size, _, name = line.partition(" ")
+        if size.isdigit() and name.startswith("./"):
+            into[name[2:]] = int(size)
+    return sorted(name for name, size in seen.items() if real.get(name, size) != size)
+
+
+def row_ids(rows: str) -> dict:
+    """Each indexed file's id by its path, from `content query --projection _id:_data`."""
+    found = (ROW.match(line) for line in rows.splitlines())
+    return {m.group(2): m.group(1) for m in found if m}
 
 
 def provider_uid(data_dir: str) -> Optional[int]:
@@ -86,6 +175,9 @@ class Shares:
         self.retry = {}         # id -> (folder that failed, monotonic time before which it isn't tried again)
         self.why = {}           # id -> why its folder isn't shared
         self.scanned = {}       # id -> monotonic time of its last scan
+        self.waiting = set()    # ids whose next scan is waiting for its turn
+        self.refreshing = {}    # id being refreshed -> whether to go round once more
+        self.again = {}         # id -> the timer of its next look after a refresh
         self.busy = set()       # ids a worker is on
         self.lock = threading.Lock()
 
@@ -130,6 +222,11 @@ class Shares:
         """The device stopped."""
         for d in (self.pids, self.done, self.retry, self.why, self.scanned):
             d.pop(iid, None)
+        self.waiting.discard(iid)
+        with self.lock:
+            timer = self.again.pop(iid, None)
+        if timer:
+            timer.cancel()
 
     def apply(self, inst: Instance) -> None:
         """Put the device's folder where its setting says. One at a time for a device."""
@@ -174,20 +271,101 @@ class Shares:
         self.why[iid] = why
         self.retry[iid] = (want, time.monotonic() + RETRY_S)
 
+    def _shared(self, iid: str) -> bool:
+        return bool((self.done.get(iid) or (None, None))[1])
+
     def scan(self, iid: str, force: bool = False) -> bool:
-        """Have Android index what is in the folder now (new files reach galleries and pickers).
-        False if it isn't shared, or was scanned a moment ago."""
-        now = time.monotonic()
-        if not (self.done.get(iid) or (None, None))[1]:
+        """Have Android index what is in the folder now (new files reach galleries and pickers),
+        and see the size of files that changed (refresh). Scans of a device are SCAN_EVERY_S
+        apart: one asked for sooner waits its turn, so the last change is always scanned. False
+        if the folder isn't shared, or a scan that will see this change is already waiting."""
+        if not self._shared(iid):
             return False
-        if not force and now - self.scanned.get(iid, -SCAN_EVERY_S) < SCAN_EVERY_S:
+        if not force:
+            with self.lock:
+                if iid in self.waiting:
+                    return False
+                wait = self.scanned.get(iid, -SCAN_EVERY_S) + SCAN_EVERY_S - time.monotonic()
+                if wait > 0:
+                    self.waiting.add(iid)
+            if wait > 0:
+                time.sleep(wait)
+                self.waiting.discard(iid)
+                if not self._shared(iid):
+                    return False
+        self.scanned[iid] = time.monotonic()
+        try:
+            r = attach(iid, ["/system/bin/content", "call", "--uri", "content://media", "--method", "scan_file",
+                             "--arg", sharedfolder.VIEW], check=False, timeout=SCAN_TIMEOUT_S)
+        except CommandError as e:
+            log.warning("%s: scanning the shared folder: %s", iid, e)
             return False
-        self.scanned[iid] = now
-        r = attach(iid, ["/system/bin/content", "call", "--uri", "content://media", "--method", "scan_file",
-                         "--arg", sharedfolder.VIEW], check=False, timeout=SCAN_TIMEOUT_S)
         if r.returncode != 0:
             log.warning("%s: scanning the shared folder: %s", iid, (r.stderr or r.stdout).strip()[-200:])
+        self.refresh(iid)
         return r.returncode == 0
+
+    def refresh(self, iid: str, look: int = 0) -> None:
+        """Have Android's storage see the size of the files in the folder that it has wrong:
+        those changed on the PC since Android first looked at them. One at a time for a device;
+        asked for while one runs, it goes round once more.
+
+        A file an app has open keeps its old size, also once the app has closed it. So as long
+        as a refresh finds something to do, another look follows (the look-th in a row, after
+        AGAIN_S); a change in the folder starts from the first again."""
+        with self.lock:
+            if iid in self.refreshing:
+                self.refreshing[iid] = True
+                return
+            self.refreshing[iid] = False
+            timer = self.again.pop(iid, None)
+        if timer:
+            timer.cancel()
+        found = 0
+        try:
+            again = True
+            while again:
+                try:
+                    found = self._refresh(iid)
+                except CommandError as e:
+                    found = 0
+                    log.warning("%s: the shared folder's changed files: %s", iid, e)
+                with self.lock:
+                    again, self.refreshing[iid] = self.refreshing[iid], False
+        finally:
+            with self.lock:
+                self.refreshing.pop(iid, None)
+                if found and self._shared(iid):
+                    timer = threading.Timer(AGAIN_S[min(look, len(AGAIN_S) - 1)], self.refresh, (iid, look + 1))
+                    timer.daemon = True
+                    self.again[iid] = timer
+                    timer.start()
+
+    def _refresh(self, iid: str) -> int:
+        """Open each such file for writing through the media provider, and close it. Nothing is
+        written (content write copies its input, which is empty, and its "w" doesn't truncate),
+        but the media provider has the kernel forget the file, so its size is read anew. It opens
+        a file by its entry in the index, hence the ids. Returns how many files had a wrong size
+        (one not in the index yet isn't opened: the next look finds it there).
+
+        The open would make a file that isn't there. So one deleted on the PC in the moment
+        between the look (OPENS) and the open comes back, empty: a fraction of a second, for a
+        file that had just changed."""
+        if not self._shared(iid):
+            return 0
+        names = stale(attach(iid, ["/system/bin/sh", "-c", SIZES], check=False, timeout=SCAN_TIMEOUT_S).stdout or "")
+        if not names:
+            return 0
+        rows = attach(iid, ["/system/bin/content", "query", "--uri", FILES, "--projection", "_id:_data", "--where",
+                            "_data LIKE '{}/%'".format(sharedfolder.VIEW)], check=False, timeout=SCAN_TIMEOUT_S)
+        known = row_ids(rows.stdout or "")
+        found = [(known[sharedfolder.VIEW + "/" + name], LOWER + "/" + name) for name in names
+                 if sharedfolder.VIEW + "/" + name in known][:REFRESH_MAX]
+        if found:
+            attach(iid, ["/system/bin/sh", "-c", OPENS, "sh"] + [arg for pair in found for arg in pair], check=False,
+                   timeout=30 + REFRESH_FILE_S * len(found))
+            log.debug("%s: %d changed file(s) in the shared folder opened", iid, len(found))
+        return len(names)
 
 
 def _helper(*args) -> str:

@@ -239,10 +239,15 @@ palemu config 2 set shared_folder on                     # ~/Palemu again
   folders and Palemu's own can't be shared.
 - The folder has to be on an ordinary disk (ext4, btrfs, XFS and the like): network and encrypted
   folders can't be shared this way. `palemu config ID` then says so, as the settings do.
-- Android remembers a file's size once it has seen it. So a file changed or replaced on the PC
-  under the same name shows up in Android with its old size, old or cut short, until the device is
-  restarted. New files, and files Android itself changes, are always right: give a new version a
-  new name.
+- A file changed or replaced on the PC under the same name is read in Android as it is now, and
+  shows its new size a few seconds later (if an Android app has it open just then, some time after
+  that app closes it: up to a few minutes). For this Android reads the folder's files from the
+  disk each time instead of keeping them in memory, so reading one over and over is slower than
+  elsewhere in its storage.
+- That is Android 13 and later. Android 11 remembers a file's size once it has seen it: there a
+  file changed on the PC shows up with its old size, old or cut short, until the device is
+  restarted, so give a new version a new name. New files, and files Android itself changes, are
+  always right.
 
 ### Moving or backing up a device
 

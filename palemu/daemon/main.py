@@ -323,8 +323,8 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
     @_async_method("s", "b")
     def ScanShared(self, iid, sender, reply, error):
         """Have Android index the device's shared folder as it is now (sharing.py): files put in
-        it on the PC then show in galleries and file pickers. False if the folder isn't shared, or
-        was scanned a moment ago."""
+        it on the PC then show in galleries and file pickers, and files changed there are read
+        whole. False if the folder isn't shared, or a scan that will see this change is waiting."""
         self._owned_async(iid, sender, reply, error, lambda inst: bool(self.shares.scan(inst.id)), lock=False)
 
     @_async_method("s", "")

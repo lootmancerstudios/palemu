@@ -12,7 +12,7 @@ from typing import Optional
 
 from .. import catalog, paths, stock
 from ..instance import Instance
-from . import armtrans, images, magisk, webview
+from . import armtrans, images, magisk, sharing, webview
 from .fixes import (fix_angle, fix_cpuinfo, fix_heap, fix_hwc, fix_init, fix_ndk_translation, fix_property_contexts,
                     write_zygote_restart_rc)
 from .util import beneath, bind, chown_tree_top, guard_mount, is_mount, log, mount_image, mount_overlay, umount_tree
@@ -118,6 +118,7 @@ def mount_rootfs(inst: Instance, images_dir: str, gpu_layers=()) -> Optional[str
     umount_tree(rootfs)
     mount_image(os.path.join(images_dir, "system.img"), rootfs)
     sdk = stock.read_prop_file(rootfs + "/system/build.prop", "ro.build.version.sdk")
+    sharing.overlay_sync(inst.dir, int(sdk) if sdk.isdigit() else 0)
     arm = armtrans.layer(inst.get("arm_translation"), sdk)
     wv = (webview.layer(rootfs, os.path.join(images_dir, webview.LAYER))
           if catalog.get(android_of(inst), "webview64") else None)

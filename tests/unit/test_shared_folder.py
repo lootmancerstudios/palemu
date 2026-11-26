@@ -1,14 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The shared folder: which folders may be shared, where the daemon thinks one is, and the helper
-that mounts it (its checks; the mount itself needs root and a running device)."""
+"""The shared folder: which folders may be shared, where the daemon thinks one is, the helper
+that mounts it (its checks; the mount itself needs root and a running device), and what has
+Android read a file changed on the PC as it is now."""
 import os
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
-from palemu import schema, sharedfolder
+from palemu import paths, schema, sharedfolder
 from palemu.cli import doctor
 from palemu.daemon import sharemount, sharing, transfer
+
+try:
+    from gi.repository import Gio
+    from palemu.session import shared
+except (ImportError, ValueError):     # no GLib typelibs
+    shared = None
 
 try:
     from palemu.gui import dialogs
@@ -115,15 +123,28 @@ class SharesTest(unittest.TestCase):
         self.mounts = STORAGE_UP
         self.helper = mock.Mock(return_value="")
         self.clock = [1000.0]
+        self.sizes, self.rows = "", ""                 # what the device answers: see answer
+        self.timer = mock.Mock()                       # the next look after a refresh
         patches = [mock.patch.object(sharing, "_mounts", lambda pid: self.mounts),
                    mock.patch.object(sharing, "_helper", self.helper),
                    mock.patch.object(sharing, "provider_uid", lambda d: 10141),
-                   mock.patch.object(sharing, "attach", mock.Mock(return_value=mock.Mock(returncode=0))),
-                   mock.patch.object(sharing.time, "monotonic", lambda: self.clock[0])]
+                   mock.patch.object(sharing, "attach", mock.Mock(side_effect=self.answer)),
+                   mock.patch.object(sharing.time, "monotonic", lambda: self.clock[0]),
+                   mock.patch.object(sharing.time, "sleep", lambda s: self.clock.__setitem__(0, self.clock[0] + s)),
+                   mock.patch.object(sharing.threading, "Timer", self.timer)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
         self.home = os.path.expanduser("~")
+
+    def answer(self, iid, argv, **kw):
+        """The device's answer to a command: the folder's sizes, the index's rows, or nothing."""
+        out = self.sizes if argv[-1] == sharing.SIZES else self.rows if "query" in argv else ""
+        return mock.Mock(returncode=0, stdout=out, stderr="")
+
+    def ran(self, word):
+        """The commands run in the device that have this word in them."""
+        return [c.args[1] for c in sharing.attach.call_args_list if any(word in a for a in c.args[1])]
 
     def test_where_things_are_from_the_device_s_mounts(self):
         self.assertEqual(sharing.storage_state(""), (False, False))
@@ -142,7 +163,7 @@ class SharesTest(unittest.TestCase):
         self.s.apply(inst)
         want = os.path.join(self.home, "Palemu")
         self.helper.assert_called_once_with("add", os.getpid(), inst.owner_uid, 10141, want, "create")
-        self.assertEqual(sharing.attach.call_args.args[1][-1], "/storage/emulated/0/PC")
+        self.assertEqual(self.ran("scan_file")[0][-1], "/storage/emulated/0/PC")
         self.mounts = SHARED
         self.assertFalse(self.s.due(inst))
         self.assertEqual(self.s.status("1"), "")
@@ -206,13 +227,112 @@ class SharesTest(unittest.TestCase):
         self.assertFalse(self.s.due(bad))              # the same folder waits
         self.assertTrue(self.s.due(Inst()))            # another one doesn't
 
-    def test_scans_are_not_run_back_to_back(self):
+    def test_scans_are_not_run_back_to_back_but_the_last_change_is_scanned(self):
         self.s.apply(Inst())
         sharing.attach.reset_mock()
-        self.assertFalse(self.s.scan("1"))             # it was scanned when it was put in
+        start = self.clock[0]
+        self.assertTrue(self.s.scan("1"))              # it was scanned when it was put in: this one waits its turn
+        self.assertEqual(self.clock[0] - start, sharing.SCAN_EVERY_S)
+        self.assertEqual(len(self.ran("scan_file")), 1)
+        self.s.waiting.add("1")                        # while one waits, another has nothing to add
+        self.assertFalse(self.s.scan("1"))
+        self.assertEqual(len(self.ran("scan_file")), 1)
+
+    def test_a_scan_that_waited_for_a_folder_since_taken_out_does_nothing(self):
+        self.s.apply(Inst())
+        sharing.attach.reset_mock()
+        with mock.patch.object(sharing.time, "sleep", lambda s: self.s.done.update({"1": (os.getpid(), None)})):
+            self.assertFalse(self.s.scan("1"))
+        sharing.attach.assert_not_called()
+
+    def test_a_file_changed_on_the_pc_is_opened_so_its_size_is_seen_anew(self):
+        self.s.apply(Inst())
+        sharing.attach.reset_mock()
+        self.sizes = "20 ./notes.txt\n7 ./sub/it's.txt\n5 ./same.txt\n9 ./new.txt\n//\n" \
+                     "10 ./notes.txt\n30 ./sub/it's.txt\n5 ./same.txt\n3 ./gone.txt\n"
+        self.rows = "Row: 0 _id=55, _data=/storage/emulated/0/PC/notes.txt\n" \
+                    "Row: 1 _id=56, _data=/storage/emulated/0/PC/same.txt\n" \
+                    "Row: 2 _id=57, _data=/storage/emulated/0/PC/sub/it's.txt\n"
         self.clock[0] += sharing.SCAN_EVERY_S + 1
         self.assertTrue(self.s.scan("1"))
-        self.assertEqual(sharing.attach.call_count, 1)
+        (opened,) = self.ran("content write")
+        self.assertEqual(opened[:3], ["/system/bin/sh", "-c", sharing.OPENS])
+        self.assertEqual(opened[3:], ["sh", "55", "/mnt/pass_through/0/emulated/0/PC/notes.txt",
+                                      "57", "/mnt/pass_through/0/emulated/0/PC/sub/it's.txt"])
+        self.assertIn("_data LIKE '/storage/emulated/0/PC/%'", self.ran("query")[0])
+        self.assertEqual(self.s.refreshing, {})
+
+    def test_nothing_is_opened_when_every_size_is_right_or_the_file_is_not_indexed(self):
+        self.s.apply(Inst())
+        self.sizes = "5 ./same.txt\n//\n5 ./same.txt\n"
+        self.s.refresh("1")
+        self.assertEqual(self.ran("query"), [])
+        self.timer.assert_not_called()                 # and there is nothing to look at again
+        self.sizes = "5 ./unknown.bin\n//\n4 ./unknown.bin\n"
+        self.s.refresh("1")
+        self.assertEqual(len(self.ran("query")), 1)
+        self.assertEqual(self.ran("content write"), [])
+        self.timer.assert_called_once()                # it may be in the index by the next look
+
+    def test_only_so_many_files_are_opened_in_one_go(self):
+        self.s.apply(Inst())
+        many = range(sharing.REFRESH_MAX + 50)
+        self.sizes = "".join("2 ./{}\n".format(i) for i in many) + "//\n" + "".join("1 ./{}\n".format(i) for i in many)
+        self.rows = "".join("Row: {0} _id={0}, _data=/storage/emulated/0/PC/{0}\n".format(i) for i in many)
+        self.assertEqual(self.s._refresh("1"), len(many))
+        self.assertEqual(len(self.ran("content write")[0]), 4 + 2 * sharing.REFRESH_MAX)      # an id and a path each
+
+    def test_a_change_during_a_refresh_has_it_go_round_once_more(self):
+        self.s.apply(Inst())
+        rounds = []
+
+        def one(iid):
+            rounds.append(iid)
+            if len(rounds) == 1:
+                self.s.refresh("1")                    # asked again while it runs: it doesn't run twice at once
+        with mock.patch.object(self.s, "_refresh", one):
+            self.s.refresh("1")
+        self.assertEqual(rounds, ["1", "1"])
+
+    def test_after_a_refresh_the_folder_is_looked_at_again_until_every_size_is_right(self):
+        self.s.apply(Inst())
+        self.sizes = "20 ./held open.txt\n//\n10 ./held open.txt\n"
+        self.rows = "Row: 0 _id=55, _data=/storage/emulated/0/PC/held open.txt\n"
+        self.s.refresh("1")
+        self.timer.assert_called_once_with(sharing.AGAIN_S[0], self.s.refresh, ("1", 1))
+        self.assertIs(self.s.again["1"], self.timer.return_value)
+        self.s.refresh("1", 1)                         # the app still has it open: later, and later still
+        self.assertEqual(self.timer.call_args.args, (sharing.AGAIN_S[1], self.s.refresh, ("1", 2)))
+        self.s.refresh("1", 99)
+        self.assertEqual(self.timer.call_args.args, (sharing.AGAIN_S[-1], self.s.refresh, ("1", 100)))
+        self.s.refresh("1")                            # a change in the folder: from the first again
+        self.assertEqual(self.timer.call_args.args[0], sharing.AGAIN_S[0])
+        self.assertEqual(self.timer.return_value.cancel.call_count, 3)       # each time, the look before is called off
+        self.sizes = "20 ./held open.txt\n//\n20 ./held open.txt\n"
+        self.timer.reset_mock()
+        self.s.refresh("1", 1)                         # the app closed it and the last refresh took
+        self.timer.assert_not_called()
+        self.assertEqual(self.s.again, {})
+
+    def test_a_stopped_device_is_not_looked_at_again(self):
+        self.s.apply(Inst())
+        self.sizes = "20 ./a\n//\n10 ./a\n"
+        self.s.refresh("1")
+        self.s.forget("1")
+        self.timer.return_value.cancel.assert_called_once_with()
+        sharing.attach.reset_mock()
+        self.s.refresh("1", 1)                         # a look that was already on its way
+        sharing.attach.assert_not_called()
+        self.assertEqual(self.s.again, {})
+
+    def test_a_device_that_does_not_answer_is_only_logged(self):
+        self.s.apply(Inst())
+        self.clock[0] += sharing.SCAN_EVERY_S + 1
+        sharing.attach.side_effect = sharing.CommandError("lxc-attach timed out")
+        with self.assertLogs(sharing.log, "WARNING"):
+            self.assertFalse(self.s.scan("1"))
+            self.s.refresh("1")
+        self.assertEqual(self.s.refreshing, {})
 
     def test_a_stopped_device_is_forgotten(self):
         self.s.apply(Inst())
@@ -221,6 +341,156 @@ class SharesTest(unittest.TestCase):
 
     def test_a_device_whose_owner_is_gone_shares_nothing(self):
         self.assertIsNone(sharing.Shares.wanted(Inst(uid=2 ** 31 - 7)))
+
+
+class ChangedFilesTest(unittest.TestCase):
+    """What the device's answers say: which files have a wrong size, and their ids in the index."""
+
+    def test_the_files_whose_size_android_has_wrong(self):
+        self.assertEqual(sharing.stale(""), [])
+        self.assertEqual(sharing.stale("//\n"), [])
+        self.assertEqual(sharing.stale("3 ./a\n//\n3 ./a\n"), [])
+        self.assertEqual(sharing.stale("3 ./b c\n4 ./a/d\n//\n30 ./b c\n40 ./a/d\n"), ["a/d", "b c"])
+        self.assertEqual(sharing.stale("//\n3 ./only android sees it\n"), [])          # deleted meanwhile
+        self.assertEqual(sharing.stale("3 ./a\nnoise\n x\n//\nstat: no\n4 ./a\n"), ["a"])
+
+    def test_the_sizes_are_asked_of_both_sides_of_the_folder_and_only_with_the_overlay(self):
+        lines = sharing.SIZES.splitlines()
+        self.assertEqual(lines[0], "[ -e /vendor/overlay/PalemuSharedFolder.apk ] || exit 0")
+        self.assertIn("cd /mnt/pass_through/0/emulated/0/PC ", lines[1])
+        self.assertEqual(lines[2], "echo //")
+        self.assertIn("cd /mnt/user/0/emulated/0/PC ", lines[3])
+
+    def test_a_file_is_opened_with_nothing_to_write_and_only_if_it_is_still_there(self):
+        self.assertIn('if [ -f "$2" ]; then', sharing.OPENS)
+        self.assertIn("/system/bin/content write --uri content://media/external/file/$1 < /dev/null &", sharing.OPENS)
+        self.assertNotIn("{", sharing.OPENS)
+
+    def test_ids_from_the_index(self):
+        rows = ("Row: 0 _id=1000000055, _data=/storage/emulated/0/PC/a, b=c.txt\n"
+                "No result found.\nRow: 1 _id=x, _data=/storage/emulated/0/PC/bad\n"
+                "Row: 2 _id=7, _data=/storage/emulated/0/PC/sub/d\n")
+        self.assertEqual(sharing.row_ids(rows), {"/storage/emulated/0/PC/a, b=c.txt": "1000000055",
+                                                 "/storage/emulated/0/PC/sub/d": "7"})
+
+
+class OverlayTest(unittest.TestCase):
+    """The overlay that has Android 13 and later serve the folder uncached."""
+    SOURCES = os.path.join(os.path.dirname(paths.PKG_DIR), "scripts", "overlay")
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.inst = os.path.join(d.name, "7")
+        os.makedirs(os.path.join(self.inst, "overlay", "vendor"))
+        self.apk = os.path.join(self.inst, "overlay", "vendor", "overlay", "PalemuSharedFolder.apk")
+
+    def test_the_built_one_names_the_folder_and_the_media_provider(self):
+        with zipfile.ZipFile(paths.SHARED_OVERLAY) as apk:
+            manifest, resources = apk.read("AndroidManifest.xml"), apk.read("resources.arsc")
+        self.assertIn((sharedfolder.NAME + "/").encode(), resources)
+        self.assertIn(b"config_supported_uncached_relative_paths", resources)
+        self.assertIn("com.android.providers.media.module".encode("utf-16-le"), manifest)
+        self.assertIn("MediaProviderConfig".encode("utf-16-le"), manifest)
+        self.assertIn("com.android.providers.media.module", sharing.PROVIDERS)
+
+    def test_its_sources_say_the_same(self):
+        with open(os.path.join(self.SOURCES, "res", "values", "config.xml")) as f:
+            self.assertIn("<item>{}/</item>".format(sharedfolder.NAME), f.read())
+        with open(os.path.join(self.SOURCES, "AndroidManifest.xml")) as f:
+            manifest = f.read()
+        self.assertIn('android:targetPackage="com.android.providers.media.module"', manifest)
+        self.assertIn('android:isStatic="true"', manifest)
+
+    def test_it_goes_into_a_device_s_vendor_from_android_13(self):
+        for sdk in (33, 34, 37):
+            with self.subTest(sdk=sdk):
+                self.assertTrue(sharing.overlay_sync(self.inst, sdk))
+                with open(self.apk, "rb") as f, open(paths.SHARED_OVERLAY, "rb") as built:
+                    self.assertEqual(f.read(), built.read())
+        self.assertEqual(os.stat(self.apk).st_mode & 0o777, 0o644)
+        self.assertEqual(os.stat(os.path.dirname(self.apk)).st_mode & 0o777, 0o755)
+        with mock.patch.object(sharing, "write_atomic") as write:         # the same one isn't written again
+            self.assertTrue(sharing.overlay_sync(self.inst, 33))
+        write.assert_not_called()
+
+    def test_an_older_build_of_it_is_replaced(self):
+        os.mkdir(os.path.dirname(self.apk))
+        with open(self.apk, "wb") as f:
+            f.write(b"an earlier build")
+        self.assertTrue(sharing.overlay_sync(self.inst, 33))
+        self.assertGreater(os.path.getsize(self.apk), 1000)
+
+    def test_not_before_android_13_and_one_left_there_goes(self):
+        self.assertFalse(sharing.overlay_sync(self.inst, 30))
+        self.assertFalse(os.path.exists(self.apk))
+        sharing.overlay_sync(self.inst, 33)
+        for sdk in (30, 0):                            # 0: the image's version couldn't be read
+            sharing.overlay_sync(self.inst, 33)
+            self.assertFalse(sharing.overlay_sync(self.inst, sdk))
+            self.assertFalse(os.path.exists(self.apk))
+
+    def test_a_missing_one_is_logged_and_the_start_goes_on(self):
+        with mock.patch.object(sharing.paths, "SHARED_OVERLAY", "/nonexistent/overlay.apk"), \
+                self.assertLogs(sharing.log, "WARNING"):
+            self.assertFalse(sharing.overlay_sync(self.inst, 33))
+
+
+@unittest.skipUnless(shared, "needs GLib's typelibs")
+class WatchTest(unittest.TestCase):
+    """The session's watch on the folder and the folders in it."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.top = os.path.realpath(d.name)
+        for sub in ("a/b", "c"):
+            os.makedirs(os.path.join(self.top, sub))
+        os.symlink(self.top, os.path.join(self.top, "link"))
+        self.w = shared.SharedMixin()
+        self.w.shared_init()
+        self.w.shared_dir = self.top
+        self.addCleanup(self.w.shared_cleanup)
+
+    def path(self, *parts):
+        return os.path.join(self.top, *parts)
+
+    def event(self, path, kind):
+        self.w._shared_changed(None, Gio.File.new_for_path(path), None, kind)
+
+    def test_the_folders_in_it_are_watched_too_and_links_are_not_followed(self):
+        self.w._shared_add(self.top)
+        self.assertEqual(sorted(self.w.shared_monitors), [self.top, self.path("a"), self.path("a/b"), self.path("c")])
+
+    def test_a_folder_made_or_moved_in_is_watched_with_what_it_holds(self):
+        self.w._shared_add(self.top)
+        os.makedirs(self.path("new/deep"))
+        self.event(self.path("new"), Gio.FileMonitorEvent.CREATED)
+        self.assertIn(self.path("new/deep"), self.w.shared_monitors)
+        self.assertTrue(self.w.shared_timer)           # and a scan is on its way
+        with open(self.path("file.txt"), "w"):
+            pass
+        before = len(self.w.shared_monitors)
+        self.event(self.path("file.txt"), Gio.FileMonitorEvent.CREATED)
+        self.assertEqual(len(self.w.shared_monitors), before)
+
+    def test_a_folder_that_went_is_let_go_of_with_those_in_it(self):
+        self.w._shared_add(self.top)
+        self.event(self.path("a"), Gio.FileMonitorEvent.DELETED)
+        self.assertEqual(sorted(self.w.shared_monitors), [self.top, self.path("c")])
+        self.event(self.top, Gio.FileMonitorEvent.DELETED)
+        self.assertIn(self.top, self.w.shared_monitors)
+
+    def test_no_more_than_so_many(self):
+        with mock.patch.object(shared, "WATCH_MAX", 2), self.assertLogs(shared.log, "WARNING"):
+            self.w._shared_add(self.top)
+        self.assertEqual(len(self.w.shared_monitors), 2)
+
+    def test_stopping_lets_go_of_all(self):
+        self.w._shared_add(self.top)
+        self.w._shared_changed()
+        self.w.shared_cleanup()
+        self.assertEqual((self.w.shared_monitors, self.w.shared_timer, self.w.shared_dir), ({}, None, None))
 
 
 class SetConfigTest(unittest.TestCase):

@@ -32,6 +32,8 @@ NET_SCRIPT = os.path.join(DATA_DIR, "palemu-net.sh")
 POSTSTOP_SCRIPT = os.path.join(DATA_DIR, "palemu-poststop.sh")
 NET_UP_SCRIPT = os.path.join(DATA_DIR, "palemu-netup.sh")
 PIDLIMIT_SCRIPT = os.path.join(DATA_DIR, "palemu-pidlimit.sh")
+# Leaves the shared folder uncached in Android 13 and later (daemon/sharing.py; built by scripts/overlay)
+SHARED_OVERLAY = os.path.join(DATA_DIR, "overlay", "PalemuSharedFolder.apk")
 
 
 DBUS_NAME = "com.palemu.Manager"

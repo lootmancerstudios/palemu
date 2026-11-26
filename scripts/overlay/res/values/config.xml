@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Folders of the internal storage whose files the media provider serves without the kernel's
+     cache: every read goes to the file as it is now. For folders something outside Android
+     changes, which the shared folder is (its name: palemu/sharedfolder.py NAME). Each ends
+     in a slash. -->
+<resources>
+    <string-array name="config_supported_uncached_relative_paths" translatable="false">
+        <item>PC/</item>
+    </string-array>
+</resources>
