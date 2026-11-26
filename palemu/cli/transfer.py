@@ -38,40 +38,51 @@ def build_extras(path: str) -> int:
 
 def merge_extras(path: str) -> tuple:
     """The controls and macros an imported device brought, added to the user's: a profile only
-    for an app without one here, a macro unless an identical one exists. Returns (profiles,
-    macros) added."""
-    profiles = macros = 0
+    for an app without one here, a macro unless an identical one exists. A macro gets a new id
+    here, so the profiles' macro controls are pointed at it. Returns (profiles, macros) added."""
+    found = {"controls": [], "macros": []}
     try:
-        tf = tarfile.open(path, "r:")
+        with tarfile.open(path, "r:") as tf:
+            for member in tf:
+                parts = member.name.split("/")
+                if member.isreg() and member.size <= 4 << 20 and len(parts) == 3 and parts[0] == "user" \
+                        and parts[1] in found:
+                    found[parts[1]].append((parts[2], tf.extractfile(member).read().decode("utf-8", "replace")))
     except (tarfile.TarError, OSError):
         return 0, 0
-    existing = {(m.name, tuple(map(tuple, ((t, tuple(w)) for t, w in m.events))))
-                for m in (ms.load(x.id) for x in ms.list_all() if not x.error) if m}
-    with tf:
-        for member in tf:
-            if not member.isreg() or member.size > 4 << 20:
-                continue
-            parts = member.name.split("/")
-            if len(parts) != 3 or parts[0] != "user":
-                continue
-            text = tf.extractfile(member).read().decode("utf-8", "replace")
-            try:
-                if parts[1] == "controls" and parts[2].endswith(".json"):
-                    pkg = parts[2][:-5]
-                    if cm.valid_name(pkg) and cm.load(pkg) is None:
-                        cm.save(pkg, cm.parse(text))
-                        profiles += 1
-                elif parts[1] == "macros" and parts[2].endswith(ms.EXT):
-                    m = ms.parse(text)
-                    key = (m.name, tuple((t, tuple(w)) for t, w in m.events))
-                    if key not in existing:
-                        m.id, m.shortcut = "", None      # a new macro here; its key stays free
-                        ms.save(m)
-                        existing.add(key)
-                        macros += 1
-            except (cm.ProfileError, ms.MacroError, OSError):
-                continue
+    existing = {_same(m): m.id for m in (ms.load(x.id) for x in ms.list_all() if not x.error) if m}
+    here, macros = {}, 0             # a macro's id in the file -> its id here
+    for name, text in found["macros"]:
+        if not name.endswith(ms.EXT):
+            continue
+        try:
+            m = ms.parse(text)
+            if _same(m) not in existing:
+                m.id, m.shortcut = "", None      # a new macro here; its key stays free
+                ms.save(m)
+                existing[_same(m)] = m.id
+                macros += 1
+            here[name[:-len(ms.EXT)]] = existing[_same(m)]
+        except (ms.MacroError, OSError):
+            continue
+    profiles = 0
+    for name, text in found["controls"]:
+        pkg = name[:-5]
+        try:
+            if name.endswith(".json") and cm.valid_name(pkg) and cm.load(pkg) is None:
+                controls = cm.parse(text)
+                for c in controls:
+                    c.macro = here.get(c.macro, c.macro)
+                cm.save(pkg, controls)
+                profiles += 1
+        except (cm.ProfileError, OSError):
+            continue
     return profiles, macros
+
+
+def _same(m) -> tuple:
+    """What makes two macros the same one: the name and every step."""
+    return m.name, tuple((t, tuple(w)) for t, w in m.events)
 
 
 def cmd_export(o) -> None:

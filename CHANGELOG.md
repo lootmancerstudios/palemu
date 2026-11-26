@@ -3,6 +3,9 @@
 ## Unreleased
 
 **Macros**
+- A Macro control in a game's controls plays a macro from any key, mouse button or pad button:
+  press to start and again to stop, or over and over while it is held. The wheel picks the macro in
+  the editor. An exported device's macro controls still play their macros after it is imported.
 - A macro plays at up to eight times its recorded speed (it was three). Played fast, a tap still
   stays down for a frame, so games don't miss it.
 

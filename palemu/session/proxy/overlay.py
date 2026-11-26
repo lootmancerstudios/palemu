@@ -5,13 +5,14 @@ While playing it shows where the controls are and takes no input, so clicks go t
 The toolbar's controls button (or `palemu controls <id> edit`) turns it into an editor on the live
 game: it dims the picture, takes the pointer and the keyboard, and a palette adds controls; they
 are dragged into place, resized with the wheel and bound by pressing a key or a mouse button.
-Save writes the app's profile.
+A macro control's wheel picks which of the app's macros it plays. Save writes the app's profile.
 """
 import copy
 import math
 from typing import Optional
 
 from ... import controlmap as cm
+from ... import macrostore as ms
 from .. import controls_draw as cd
 from .. import wlproto as P
 from ..wlproto import msg
@@ -26,6 +27,7 @@ NEW = {
     "repeat": dict(x=0.5, y=0.5),
     "walk": dict(x=0.88, y=0.16, r=0.06, keys=[cm.CODES[k] for k in ("KEY_UP", "KEY_LEFT", "KEY_DOWN", "KEY_RIGHT")],
                  key=cm.CODES["KEY_LEFTSHIFT"]),
+    "macro": dict(x=0.5, y=0.3, mode="toggle"),
 }
 STICK_DIRS = ("up", "left", "down", "right")
 WALK_SLOTS = STICK_DIRS + ("run",)
@@ -151,6 +153,10 @@ class OverlayMixin:
         c = cm.Control(kind, **{k: copy.copy(v) for k, v in NEW[kind].items()})
         if kind == "stick" and any(x.type == "stick" for x in self.ovl_edit):
             c.keys = [cm.CODES[k] for k in ("KEY_UP", "KEY_LEFT", "KEY_DOWN", "KEY_RIGHT")]
+        if kind == "macro":         # the first of the app's macros no other control plays yet
+            used = {x.macro for x in self.ovl_edit}
+            macros = self._overlay_macros()
+            c.macro = next((m.id for m in macros if m.id not in used), macros[0].id if macros else "")
         self.ovl_edit.append(c)
         self._overlay_select(len(self.ovl_edit) - 1)
 
@@ -165,6 +171,8 @@ class OverlayMixin:
         elif c.type == "walk":
             self.ovl_msg = ("Walk moves the location: press keys for up, left, down, right, then run "
                             "· lean a pad stick to follow it")
+        elif c.type == "macro":
+            self.ovl_msg = self._overlay_macro_message(c)
         elif c.key is None:
             self.ovl_msg = "Press a key or mouse button for this {}".format(c.type)
         elif c.type == "aim":
@@ -172,6 +180,31 @@ class OverlayMixin:
                 cm.label(c.key), c.mode)
         else:
             self.ovl_msg = "{} on {}: press another key or button to change".format(c.type.capitalize(), cm.label(c.key))
+
+    def _overlay_macros(self) -> list:
+        """The macros a macro control here can play: this app's and those for any app, by name."""
+        app = self.cfg.app or None
+        return sorted((m for m in ms.list_all() if not m.error and m.events and m.app in (None, app)),
+                      key=lambda m: (m.name.lower(), m.id))
+
+    def _overlay_macro_message(self, c) -> str:
+        macros = self._overlay_macros()
+        if not macros:
+            return "Macro: record a macro for this game first (the toolbar's record button)"
+        name = next((m.name for m in macros if m.id == c.macro), None)
+        what = "plays “{}”".format(name) if name else "has no macro yet"
+        if c.key is None:
+            return "Macro {}: press a key or mouse button for it · wheel picks the macro".format(what)
+        how = "while held" if c.mode == "hold" else "press to start and stop"
+        return "Macro on {} {} ({}) · wheel picks the macro · T: hold/toggle".format(cm.label(c.key), what, how)
+
+    def _overlay_macro_next(self, c, step: int) -> None:
+        """The wheel on a macro control: the next (or the one before) of the app's macros."""
+        ids = [m.id for m in self._overlay_macros()]
+        if ids:
+            at = ids.index(c.macro) if c.macro in ids else (-1 if step > 0 else 0)
+            c.macro = ids[(at + step) % len(ids)]
+        self.ovl_msg = self._overlay_macro_message(c)
 
     def _overlay_bind(self, code: int) -> None:
         c = self.ovl_edit[self.ovl_sel]
@@ -213,7 +246,7 @@ class OverlayMixin:
         elif code in (KEY_DELETE, KEY_BACKSPACE) and sel is not None:
             del self.ovl_edit[sel]
             self._overlay_select(None)
-        elif sel is not None and code == cm.CODES["KEY_T"] and self.ovl_edit[sel].type == "aim" \
+        elif sel is not None and code == cm.CODES["KEY_T"] and self.ovl_edit[sel].type in ("aim", "macro") \
                 and self.ovl_edit[sel].key is not None and code != self.ovl_edit[sel].key:
             c = self.ovl_edit[sel]
             c.mode = "toggle" if c.mode == "hold" else "hold"
@@ -264,6 +297,8 @@ class OverlayMixin:
                 elif c.type == "repeat":
                     c.rate = min(30.0, max(1.0, c.rate - math.copysign(1, v)))
                     self.ovl_msg = "Repeat: {:g} taps a second".format(c.rate)
+                elif c.type == "macro":
+                    self._overlay_macro_next(c, 1 if v > 0 else -1)
                 self.overlay_changed()
         return True
 

@@ -15,7 +15,8 @@ picture's shorter side.
         {"type": "swipe", "key": "KEY_E", "x": 0.5, "y": 0.8, "x2": 0.5, "y2": 0.4, "ms": 120},
         {"type": "repeat", "key": "KEY_F", "x": 0.7, "y": 0.8, "rate": 10},
         {"type": "walk", "keys": ["KEY_UP", "KEY_LEFT", "KEY_DOWN", "KEY_RIGHT"], "run": "KEY_LEFTSHIFT",
-         "x": 0.9, "y": 0.15, "r": 0.06}]}
+         "x": 0.9, "y": 0.15, "r": 0.06},
+        {"type": "macro", "key": "KEY_G", "macro": "3f9a1c07be42", "mode": "toggle", "x": 0.5, "y": 0.3}]}
 
 A stick or an aim area also follows a gamepad's stick: "axis": "ABS_LEFT_STICK" or
 "ABS_RIGHT_STICK". Without one, a profile's first stick follows the left stick and its aim area the
@@ -28,6 +29,8 @@ the key is held ("hold") or from one press to the next ("toggle"). Fire: a tap w
 one drag from (x, y) to (x2, y2). Repeat: taps over and over while the key is held. Walk: four
 keys (and a pad stick, by "axis") move the device's virtual location (location.py), north up, at
 twice the speed while the "run" key is held; it touches nothing, and is drawn where it is placed.
+Macro: the key plays a recorded macro (macrostore.py, by its id): from one press to the next
+("toggle"), or over and over while it is held ("hold"). It touches nothing itself either.
 """
 import json
 import os
@@ -37,9 +40,10 @@ from typing import Optional
 
 PROFILE_VERSION = 1
 DEFAULT_PROFILE = "default"
-TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk")
+TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk", "macro")
 KEYED = ("stick", "walk")              # four keys: up, left, down, right
 AIM_MODES = ("hold", "toggle")
+MACRO_ID_RE = re.compile(r"[0-9a-f]{12}")   # macrostore's ids (it imports this module)
 MAX_CONTROLS = 64
 PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 
@@ -104,16 +108,17 @@ class Control:
     type: str
     x: float
     y: float
-    key: Optional[int] = None           # tap, aim, fire, swipe, repeat; walk: its run key
+    key: Optional[int] = None           # tap, aim, fire, swipe, repeat, macro; walk: its run key
     keys: list = field(default_factory=list)    # stick, walk: up, left, down, right (None for unbound)
     r: float = 0.1                      # stick, aim, walk: radius, as a share of the shorter side
-    mode: str = "hold"                  # aim
+    mode: str = "hold"                  # aim, macro: hold | toggle
     sens: float = 1.0                   # aim: mouse sensitivity
     x2: float = 0.5                     # swipe: where it ends
     y2: float = 0.5
     ms: int = 120                       # swipe: how long it takes
     rate: float = 10.0                  # repeat: taps a second
     axis: Optional[int] = None          # stick, aim, walk: the pad stick it follows (AXES); None: the usual one
+    macro: str = ""                     # macro: the id of the macro it plays ("" until one is picked)
 
     def bound(self) -> list:
         """Every input code the control answers to."""
@@ -136,6 +141,8 @@ class Control:
             d.update(x2=round(self.x2, 4), y2=round(self.y2, 4), ms=self.ms)
         elif self.type == "repeat":
             d["rate"] = self.rate
+        elif self.type == "macro":
+            d.update(macro=self.macro or None, mode=self.mode)
         return d
 
 
@@ -196,6 +203,14 @@ def control_from_json(d: dict) -> Control:
         if not isinstance(rate, (int, float)) or not 1 <= rate <= 30:
             raise ProfileError("rate must be from 1 to 30 taps a second")
         c.rate = float(rate)
+    elif c.type == "macro":
+        c.mode = d.get("mode", "toggle")
+        if c.mode not in AIM_MODES:
+            raise ProfileError("macro mode is hold or toggle")
+        macro = d.get("macro") or ""
+        if not isinstance(macro, str) or (macro and not MACRO_ID_RE.fullmatch(macro)):
+            raise ProfileError("macro is a macro's id (see `palemu macros list`)")
+        c.macro = macro
     return c
 
 

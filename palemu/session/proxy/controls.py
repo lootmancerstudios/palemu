@@ -4,7 +4,8 @@
 Mobile games are played with fingers. A profile places controls on the picture; the keys bound
 to them are kept from Android and move fingers of our own instead (fingers.py): a tap held while
 its key is, a stick pushed round by four keys, an area the mouse looks round with (the pointer
-held still, its motion dragging a finger), a swipe, a tap repeated. Keys no control uses reach
+held still, its motion dragging a finger), a swipe, a tap repeated. A macro control's key plays
+a recorded macro (macros.py) instead of moving a finger. Keys no control uses reach
 Android as before, and F12 switches the controls off and on, for typing; they also stand aside
 while Android's on-screen keyboard is up.
 
@@ -47,6 +48,7 @@ class ControlsMixin:
         self.ctl_walk = {}           # index -> {"dirs": set of 0-3, "run": bool}: walk keys held
         self.ctl_walk_pad = None     # (east, north) of a pad stick on a walk control
         self.ctl_walk_sent = (0.0, 0.0, False)   # the last `walk` told to the session
+        self.ctl_macro = None        # the id of the macro a held macro control is playing
         self.ctl_lock = None         # our zwp_locked_pointer_v1 while aiming
         self.ctl_relative = None     # our zwp_relative_pointer_v1
         self.controls_due = None     # (monotonic time,) of the next step
@@ -157,6 +159,9 @@ class ControlsMixin:
                     st["run"] = pressed
                 self.walk_update()
                 took = True
+            elif c.type == "macro":
+                self._macro_control(c, pressed)
+                took = True
         self.fingers_frame()
         return took or not pressed
 
@@ -198,11 +203,36 @@ class ControlsMixin:
         self.ctl_sticks, self.ctl_swipes, self.ctl_repeats = {}, {}, {}
         self.ctl_walk, self.ctl_walk_pad = {}, None
         self.walk_update()
+        self._macro_control_let_go()
         self.ctl_down = set()
         self.controls_due = None
         self.fingers_frame()
 
     # -- the kinds of control -----------------------------------------------------------------
+
+    def _macro_control(self, c, pressed: bool) -> None:
+        """A macro control's key: it plays the macro and the next press stops it (toggle), or the
+        macro plays over and over while the key is held (hold). One with no macro, or whose macro
+        is gone, does nothing."""
+        if c.mode == "hold":
+            if not pressed:
+                self._macro_control_let_go(c.macro)
+            elif c.macro and self.macro_play(c.macro, repeat=0):
+                self.ctl_macro = c.macro
+        elif pressed and c.macro:
+            if self.mac_play and self.mac_play["id"] == c.macro:
+                self.macro_stop()
+            else:
+                self.macro_play(c.macro)
+
+    def _macro_control_let_go(self, mid=None) -> None:
+        """Stop the macro a held macro control plays (that one's only, given mid)."""
+        held = self.ctl_macro
+        if not held or mid not in (None, held):
+            return
+        self.ctl_macro = None
+        if self.mac_play and self.mac_play["id"] == held:
+            self.macro_stop()
 
     def _stick_key(self, i: int, c, direction: int, pressed: bool) -> None:
         st = self.ctl_sticks.get(i)

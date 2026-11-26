@@ -17,7 +17,8 @@ EMBER = (0.93, 0.42, 0.31)
 HINT_R = 15                     # a tap hint's radius, logical px
 HANDLE_R = 9                    # a swipe's end handle
 PALETTE = [("tap", "Tap"), ("stick", "Stick"), ("aim", "Aim"), ("fire", "Fire"), ("swipe", "Swipe"),
-           ("repeat", "Repeat"), ("walk", "Walk"), (None, None), ("save", "Save"), ("cancel", "Cancel")]
+           ("repeat", "Repeat"), ("walk", "Walk"), ("macro", "Macro"), (None, None), ("save", "Save"),
+           ("cancel", "Cancel")]
 BTN_H, BTN_PAD, BTN_GAP, PAL_MARGIN = 30, 12, 6, 10
 FONT = 12
 HELP = ("Click a control to place it · drag to move · wheel to resize · "
@@ -125,8 +126,8 @@ def _draw_control(cr, c, w: int, h: int, alpha: float, selected: bool) -> None:
         cr.stroke()
         cr.arc(ex, ey, HANDLE_R if selected else 4, 0, 2 * math.pi)
         cr.fill()
-    fill = (*EMBER, 0.6 * alpha) if c.type == "fire" else dark
-    text = cm.label(c.key) + (" ×" if c.type == "repeat" else "")
+    fill = (*EMBER, 0.6 * alpha) if c.type == "fire" else (*TEAL, 0.5 * alpha) if c.type == "macro" else dark
+    text = cm.label(c.key) + {"repeat": " ×", "macro": " ▶"}.get(c.type, "")
     _pill(cr, text, cx, cy, fill)
     if selected:
         cr.set_source_rgba(*GOLD, 1)

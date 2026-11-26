@@ -58,8 +58,9 @@ the other account. Never sign the same account in on two devices.
 ### Game controls
 
 Press the **gamepad button** on the toolbar to put controls on the game: pick *Tap*, *Stick*,
-*Aim*, *Fire*, *Swipe* or *Repeat* from the palette, drag it where the game's button is, and press
-the key or mouse button for it. *Save* (or Enter) keeps them for that game; every device uses them.
+*Aim*, *Fire*, *Swipe*, *Repeat*, *Walk* or *Macro* from the palette, drag it where the game's
+button is, and press the key or mouse button for it. *Save* (or Enter) keeps them for that game;
+every device uses them.
 
 - **Tap**: a finger on that spot while the key is held
 - **Stick**: four keys (WASD to start with) push a finger round a joystick; the wheel resizes it
@@ -67,6 +68,10 @@ the key or mouse button for it. *Save* (or Enter) keeps them for that game; ever
   looks round; the pointer stays put. Esc lets go
 - **Fire**: a tap that only works while aiming, the left mouse button to start with
 - **Swipe** and **Repeat**: one drag, or taps over and over while the key is held
+- **Walk**: keys that move the device's [location](#location) rather than a finger
+- **Macro**: a key, mouse button or pad button that plays one of the game's [macros](#macros). The
+  wheel picks which; press it to start and again to stop, or (T in the editor) have it play over
+  and over while held
 
 **Gamepads** work on the same controls: bind a pad button like a key (select a control in the
 editor and press it). A profile's stick follows the left stick and its aim area the right one; lean
