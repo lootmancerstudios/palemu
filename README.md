@@ -87,7 +87,9 @@ The **record button** on the toolbar opens the device's **Macros** window. Press
 then **Stop**: the new macro is listed, named after the date and time, ready to be renamed. Each
 macro has **play/stop**, **edit** and **delete**; edit sets its name, a shortcut (F1–F10 in the
 game window), whether it plays once, several times or until stopped, the pause between runs and
-its speed. Played on a device in an input sync group, a macro plays on every device in it.
+its speed, from half to eight times as fast as it was recorded. Played fast, each tap still lasts
+long enough for the game to see it. Played on a device in an input sync group, a macro plays on
+every device in it.
 
 Each macro is a plain text file, so its timings can be made exact in any text editor (**Edit →
 Steps**, or `palemu macros edit`). Save it and it plays as written:

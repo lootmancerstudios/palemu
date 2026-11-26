@@ -10,7 +10,7 @@ exact timings (the Macros window opens it in one):
     app       com.example.game
     repeat    1            # how many times; 0 = until stopped
     pause     1.0          # seconds between runs
-    speed     1.0          # 0.5 to 3
+    speed     1.0          # 0.5 to 8
     shortcut  F1           # F1 to F10, or none
 
     0.000   down  p  50.00%  80.00%
@@ -40,7 +40,7 @@ MAX_EVENTS = 20000
 MAX_MS = 30 * 60 * 1000                 # half an hour
 MAX_NAME = 80
 SHORTCUTS = tuple(cm.CODES["KEY_F{}".format(n)] for n in range(1, 11))   # F1-F10
-SPEEDS = (0.5, 3.0)
+SPEEDS = (0.5, 8.0)
 MAX_REPEAT = 9999
 MAX_PAUSE_MS = 10 * 60 * 1000
 ID_RE = re.compile(r"[0-9a-f]{12}")
@@ -263,7 +263,7 @@ def dumps(m: Macro) -> str:
              "created   {}".format(m.created or time.strftime(CREATED_FORMAT)),
              "repeat    {:<12} # how many times; 0 = until stopped".format(m.repeat),
              "pause     {:<12g} # seconds between runs".format(m.pause_ms / 1000),
-             "speed     {:<12g} # 0.5 to 3".format(m.speed),
+             "speed     {:<12g} # 0.5 to 8".format(m.speed),
              "shortcut  {:<12} # F1 to F10, or none".format(key_name(m.shortcut) if m.shortcut else "none"),
              ""]
     for t, w in m.events:

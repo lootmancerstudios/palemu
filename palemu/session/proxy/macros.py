@@ -10,6 +10,11 @@ times as it says, at its speed, with its pause between runs; F1-F10 play the mac
 shortcuts, and the same key or Esc stops. A macro played on a device in an input sync group plays
 on the whole group.
 
+Played fast, a tap would be over within one of the game's frames, and a game that reads its touches
+once a frame never sees it. So a finger or a key that went down stays down for a frame before it
+goes up, and stays up for one before it goes down again (MIN_HOLD_S): the fastest speeds are as fast
+as touches can still be told apart. Moves of one finger that fall in the same step are one move.
+
 What is recording or playing is written to macro-state in the device's runtime directory, which
 the Macros window watches.
 """
@@ -23,7 +28,17 @@ from ... import paths
 
 KEY_ESC = 1
 MESSAGE_S = 4.0             # how long "Saved" and the like stay on the picture
+MIN_HOLD_S = 0.016          # a finger or key keeps its state this long while playing: a frame
 STATE_FILE = "macro-state"
+
+
+def _state_of(words: list) -> Optional[str]:
+    """What a step puts down or lifts (a finger's name, or a key), or None for a move."""
+    if words[0] in ("down", "up"):
+        return words[1]
+    if words[0] == "key":
+        return "key " + words[1]
+    return None
 
 
 class MacroMixin:
@@ -124,7 +139,7 @@ class MacroMixin:
         if repeat is not None:
             m.repeat = repeat
         now = time.monotonic()
-        self.mac_play = {"id": mid, "macro": m, "start": now, "i": 0, "run": 1, "keys": set()}
+        self.mac_play = {"id": mid, "macro": m, "start": now, "i": 0, "run": 1, "keys": set(), "changed": {}}
         self.emit("macro running 1")       # eco mode keeps the device at full speed meanwhile
         self.mac_msg = ""
         self.macro_due = (now,)
@@ -159,13 +174,27 @@ class MacroMixin:
             return False
         m = play["macro"]
         elapsed = (now - play["start"]) * 1000 * m.speed
+        held = None                  # when the step that had to wait may go
         while play["i"] < len(m.events) and m.events[play["i"]][0] <= elapsed:
             words = m.events[play["i"]][1]
+            what = _state_of(words)
+            if what is None:
+                if self._macro_moves_again(play, words, elapsed):
+                    play["i"] += 1
+                    continue
+            else:
+                ready = play["changed"].get(what, 0.0) + MIN_HOLD_S
+                if now < ready:
+                    held = ready
+                    break
+                play["changed"][what] = now
             if words[0] == "key":
                 (play["keys"].add if words[2] == "1" else play["keys"].discard)(int(words[1]))
             self.replay("macro", words)
             play["i"] += 1
-        if play["i"] < len(m.events):
+        if held is not None:
+            self.macro_due = (held,)
+        elif play["i"] < len(m.events):
             self.macro_due = (play["start"] + m.events[play["i"]][0] / 1000 / m.speed,)
         elif m.repeat == 0 or play["run"] < m.repeat:
             self._macro_let_go(play)
@@ -181,6 +210,13 @@ class MacroMixin:
             self.overlay_changed()
         self.fingers_frame()
         return True
+
+    @staticmethod
+    def _macro_moves_again(play: dict, words: list, elapsed: float) -> bool:
+        """Whether this move's finger moves again in this step: only the last one is played."""
+        events, i = play["macro"].events, play["i"] + 1
+        return (i < len(events) and events[i][0] <= elapsed
+                and events[i][1][0] == "move" and events[i][1][1] == words[1])
 
     # -- from the control socket, and to the Macros window ------------------------------------
 

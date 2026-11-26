@@ -57,6 +57,16 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(ms.MacroError):
             ms.save(ms.Macro(name=""))
 
+    def test_speed_goes_up_to_eight_times(self):
+        self.assertEqual(ms.parse("speed 8\n0 up p").speed, 8.0)
+        m = ms.Macro([(0, ["up", "p"])], name="Fast")
+        ms.save(m)
+        ms.update(m.id, speed=8.0)
+        self.assertEqual(ms.load(m.id).speed, 8.0)
+        self.assertIn("# 0.5 to 8", ms.dumps(ms.load(m.id)))
+        with self.assertRaises(ms.MacroError):
+            ms.update(m.id, speed=8.5)
+
     def test_text_is_written_to_be_edited_and_read_back(self):
         m = ms.Macro([(0, ["down", "p", "0.12345", "0.80000"]), (90, ["move", "p", "0.20000", "0.80000"]),
                       (120, ["up", "p"]), (400, ["key", "57", "1"]), (480, ["key", "57", "0"])],
@@ -177,6 +187,45 @@ class MacroTest(unittest.TestCase):
         out = self.ticks(2.0)
         self.assertEqual(len(self.downs(out)), 2)                # the other two, after their pauses
         self.assertIsNone(self.h.s.mac_play)
+
+    def fine_ticks(self, seconds, step=0.001):
+        """[(ms since the start, touch ops played then)], stepping a millisecond at a time."""
+        out, start = [], self.clock[0]
+        for _ in range(int(seconds / step)):
+            self.clock[0] += step
+            self.h.s.tick()
+            sent = parse(bytes(self.h.s2c.out))
+            ops = [op for o, op, p in sent if o == TOUCH and op != P.WL_TOUCH_EV_FRAME]
+            self.h.s2c.out.clear()
+            if ops:
+                out.append((round((self.clock[0] - start) * 1000), ops))
+        return out
+
+    def test_at_eight_times_a_tap_still_lasts_a_frame(self):
+        down, up = ["down", "h", "0.50000", "0.50000"], ["up", "h"]
+        m = ms.Macro([(0, down), (50, up), (100, down), (150, up)], name="Fast", speed=8.0)
+        ms.save(m)
+        self.h.s.macro_play(m.id)
+        played = self.fine_ticks(0.2)
+        self.assertEqual([ops for t, ops in played], [[P.WL_TOUCH_EV_DOWN], [P.WL_TOUCH_EV_UP]] * 2)
+        times = [t for t, ops in played]
+        for before, after in zip(times, times[1:]):              # each a frame after the one before
+            self.assertGreaterEqual(after - before, 16)
+        self.assertLess(times[-1], 60)                           # 150 ms of macro, in well under that
+        self.assertIsNone(self.h.s.mac_play)
+        self.assertEqual(self.h.s.fingers, {})
+
+    def test_moves_that_fall_in_one_step_are_one_move(self):
+        events = [(0, ["down", "h", "0.10000", "0.50000"])]
+        events += [(t, ["move", "h", "{:.5f}".format(0.1 + t / 100), "0.50000"]) for t in range(1, 11)]
+        events += [(500, ["up", "h"])]
+        m = ms.Macro(events, name="Drag")
+        ms.save(m)
+        self.h.s.macro_play(m.id)
+        out = self.ticks(0.1)
+        moves = [args(p, "uiff") for o, op, p in out if o == TOUCH and op == P.WL_TOUCH_EV_MOTION]
+        self.assertEqual(len(moves), 1)
+        self.assertAlmostEqual(P.fixed_to_float(moves[0][2]), 0.2 * 1280, delta=2)   # the last place
 
     def test_shortcut_plays_and_stops_esc_stops(self):
         m = self.record_a_click_and_a_key()

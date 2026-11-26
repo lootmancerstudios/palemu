@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Macros**
+- A macro plays at up to eight times its recorded speed (it was three). Played fast, a tap still
+  stays down for a frame, so games don't miss it.
+
 ## 0.5.0
 
 **Location**
