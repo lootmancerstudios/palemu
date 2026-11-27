@@ -5,7 +5,8 @@ While playing it shows where the controls are and takes no input, so clicks go t
 The toolbar's controls button (or `palemu controls <id> edit`) turns it into an editor on the live
 game: it dims the picture, takes the pointer and the keyboard, and a palette adds controls; they
 are dragged into place, resized with the wheel and bound by pressing a key or a mouse button.
-A macro control's wheel picks which of the app's macros it plays. Save writes the app's profile.
+A macro control's wheel picks which of the app's macros it plays; a skill has a cross to drag onto
+the hero, which every skill there goes with. Save writes the app's profile.
 """
 import copy
 import math
@@ -28,11 +29,14 @@ NEW = {
     "walk": dict(x=0.88, y=0.16, r=0.06, keys=[cm.CODES[k] for k in ("KEY_UP", "KEY_LEFT", "KEY_DOWN", "KEY_RIGHT")],
                  key=cm.CODES["KEY_LEFTSHIFT"]),
     "macro": dict(x=0.5, y=0.3, mode="toggle"),
+    "skill": dict(x=0.78, y=0.8, r=0.1, x2=0.5, y2=0.5, reach=0.3),
+    "cancel": dict(x=0.88, y=0.3),
 }
 STICK_DIRS = ("up", "left", "down", "right")
 WALK_SLOTS = STICK_DIRS + ("run",)
 VERTICAL = 0
 R_MIN, R_MAX = 0.03, 0.5
+REACH_MIN, REACH_MAX = 0.05, 1.0
 KEY_ESC, KEY_ENTER, KEY_BACKSPACE, KEY_DELETE = 1, 28, 14, 111
 
 
@@ -157,6 +161,11 @@ class OverlayMixin:
             used = {x.macro for x in self.ovl_edit}
             macros = self._overlay_macros()
             c.macro = next((m.id for m in macros if m.id not in used), macros[0].id if macros else "")
+        if kind == "skill":         # the hero stands where the other skills have it
+            other = next((x for x in self.ovl_edit if x.type == "skill"), None)
+            if other:
+                c.x2, c.y2, c.reach = other.x2, other.y2, other.reach
+                c.x, c.y = max(0.05, other.x - 0.12), other.y
         self.ovl_edit.append(c)
         self._overlay_select(len(self.ovl_edit) - 1)
 
@@ -173,6 +182,11 @@ class OverlayMixin:
                             "· lean a pad stick to follow it")
         elif c.type == "macro":
             self.ovl_msg = self._overlay_macro_message(c)
+        elif c.type == "skill":
+            self.ovl_msg = self._overlay_skill_message(c)
+        elif c.type == "cancel":
+            self.ovl_msg = ("Skill cancel{}: put it on the game's cancel button · while a skill is held, "
+                            "its key calls the skill off".format(" on " + cm.label(c.key) if c.key is not None else ""))
         elif c.key is None:
             self.ovl_msg = "Press a key or mouse button for this {}".format(c.type)
         elif c.type == "aim":
@@ -180,6 +194,18 @@ class OverlayMixin:
                 cm.label(c.key), c.mode)
         else:
             self.ovl_msg = "{} on {}: press another key or button to change".format(c.type.capitalize(), cm.label(c.key))
+
+    @staticmethod
+    def _overlay_skill_message(c) -> str:
+        how = "cast when the key is let go" if c.mode == "hold" else "cast at once"
+        key = "Skill on {} ({})".format(cm.label(c.key), how) if c.key is not None else "Skill: press a key for it"
+        return (key + " · T: hold/quick · drag the cross onto your hero · wheel: the finger's reach, "
+                "on the cross the pointer's")
+
+    def _overlay_on_hero(self, c, x: float, y: float) -> bool:
+        """Is (x, y) on a skill's cross, where its hero stands?"""
+        w, h = self.ovl_size
+        return c.type == "skill" and math.hypot(x - c.x2 * w, y - c.y2 * h) <= cd.HANDLE_R + 4
 
     def _overlay_macros(self) -> list:
         """The macros a macro control here can play: this app's and those for any app, by name."""
@@ -246,10 +272,11 @@ class OverlayMixin:
         elif code in (KEY_DELETE, KEY_BACKSPACE) and sel is not None:
             del self.ovl_edit[sel]
             self._overlay_select(None)
-        elif sel is not None and code == cm.CODES["KEY_T"] and self.ovl_edit[sel].type in ("aim", "macro") \
+        elif sel is not None and code == cm.CODES["KEY_T"] and self.ovl_edit[sel].type in ("aim", "macro", "skill") \
                 and self.ovl_edit[sel].key is not None and code != self.ovl_edit[sel].key:
             c = self.ovl_edit[sel]
-            c.mode = "toggle" if c.mode == "hold" else "hold"
+            other = "quick" if c.type == "skill" else "toggle"
+            c.mode = other if c.mode == "hold" else "hold"
             self._overlay_select(sel)
         elif sel is not None and code in cm.NAMES and code != cm.TOGGLE_KEY:
             self._overlay_bind(code)
@@ -271,6 +298,9 @@ class OverlayMixin:
                 c = self.ovl_edit[i]
                 fx, fy = min(max((x - dx) / w, 0.0), 1.0), min(max((y - dy) / h, 0.0), 1.0)
                 if part == "end":
+                    for o in self.ovl_edit:     # the hero is one place: skills that share it go along
+                        if o is not c and c.type == o.type == "skill" and (o.x2, o.y2) == (c.x2, c.y2):
+                            o.x2, o.y2 = fx, fy
                     c.x2, c.y2 = fx, fy
                 else:
                     if c.type == "swipe":       # the end goes with it
@@ -292,7 +322,9 @@ class OverlayMixin:
             r.u()
             if r.u() == VERTICAL and self.ovl_sel is not None:
                 c, v = self.ovl_edit[self.ovl_sel], P.fixed_to_float(r.f())
-                if c.type in ("stick", "aim", "walk"):
+                if self._overlay_on_hero(c, *self.ptr_pos):
+                    c.reach = min(REACH_MAX, max(REACH_MIN, c.reach * math.exp(-v * 0.01)))
+                elif c.type in ("stick", "aim", "walk", "skill"):
                     c.r = min(R_MAX, max(R_MIN, c.r * math.exp(-v * 0.01)))
                 elif c.type == "repeat":
                     c.rate = min(30.0, max(1.0, c.rate - math.copysign(1, v)))
@@ -314,12 +346,14 @@ class OverlayMixin:
         action = cd.hit_palette(x, y, w)
         if action == "save":
             self._overlay_save()
-        elif action == "cancel":
+        elif action == "leave":
             self.overlay_edit(False)
         elif action:
             self._overlay_add(action)
         else:
             hit = cd.control_at(self.ovl_edit, x, y, w, h)
+            if self.ovl_sel is not None and self._overlay_on_hero(self.ovl_edit[self.ovl_sel], x, y):
+                hit = (self.ovl_sel, "end")     # skills share the cross: the selected one keeps it
             if hit is None:
                 self._overlay_select(None)
                 return

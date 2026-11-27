@@ -17,8 +17,8 @@ EMBER = (0.93, 0.42, 0.31)
 HINT_R = 15                     # a tap hint's radius, logical px
 HANDLE_R = 9                    # a swipe's end handle
 PALETTE = [("tap", "Tap"), ("stick", "Stick"), ("aim", "Aim"), ("fire", "Fire"), ("swipe", "Swipe"),
-           ("repeat", "Repeat"), ("walk", "Walk"), ("macro", "Macro"), (None, None), ("save", "Save"),
-           ("cancel", "Cancel")]
+           ("repeat", "Repeat"), ("walk", "Walk"), ("macro", "Macro"), ("skill", "Skill"),
+           ("cancel", "Skill cancel"), (None, None), ("save", "Save"), ("leave", "Cancel")]
 BTN_H, BTN_PAD, BTN_GAP, PAL_MARGIN = 30, 12, 6, 10
 FONT = 12
 HELP = ("Click a control to place it · drag to move · wheel to resize · "
@@ -66,7 +66,7 @@ def control_at(controls: list, x: float, y: float, w: int, h: int) -> Optional[t
     short = min(w, h)
     for i in reversed(range(len(controls))):
         c = controls[i]
-        if c.type == "swipe" and math.hypot(x - c.x2 * w, y - c.y2 * h) <= HANDLE_R + 4:
+        if c.type in ("swipe", "skill") and math.hypot(x - c.x2 * w, y - c.y2 * h) <= HANDLE_R + 4:
             return i, "end"
         reach = c.r * short if c.type in ("stick", "aim", "walk") else HINT_R + 4
         if math.hypot(x - c.x * w, y - c.y * h) <= reach:
@@ -87,10 +87,13 @@ def _pill(cr, text: str, cx: float, cy: float, fill: tuple, size: float = 11) ->
     _text(cr, text, cx, cy, size, bold=True)
 
 
-def _draw_control(cr, c, w: int, h: int, alpha: float, selected: bool) -> None:
+def _draw_control(cr, c, w: int, h: int, alpha: float, selected: bool, editing: bool = False) -> None:
     cx, cy, short = c.x * w, c.y * h, min(w, h)
     dark = (0.05, 0.13, 0.14, 0.55 * alpha)
     ring = GOLD if selected else (1, 1, 1)
+    if c.type == "skill":
+        _draw_skill(cr, c, w, h, ring, dark, alpha, selected, editing)
+        return
     if c.type == "walk":
         _draw_walk(cr, c, cx, cy, max(c.r * short, 2 * HINT_R), ring, dark, alpha, selected)
         return
@@ -129,11 +132,45 @@ def _draw_control(cr, c, w: int, h: int, alpha: float, selected: bool) -> None:
     fill = (*EMBER, 0.6 * alpha) if c.type == "fire" else (*TEAL, 0.5 * alpha) if c.type == "macro" else dark
     text = cm.label(c.key) + {"repeat": " ×", "macro": " ▶"}.get(c.type, "")
     _pill(cr, text, cx, cy, fill)
+    if c.type == "cancel":          # struck through: what is held is called off here
+        tw = max(2 * HINT_R, _text_w(text, 11) + 14) / 2
+        cr.set_source_rgba(*EMBER, 0.9 * alpha)
+        cr.set_line_width(2)
+        cr.move_to(cx - tw + 3, cy + HINT_R - 3)
+        cr.line_to(cx + tw - 3, cy - HINT_R + 3)
+        cr.stroke()
     if selected:
         cr.set_source_rgba(*GOLD, 1)
         cr.set_line_width(2)
         cr.arc(cx, cy, HINT_R + 4, 0, 2 * math.pi)
         cr.stroke()
+
+
+def _draw_skill(cr, c, w: int, h: int, ring: tuple, dark: tuple, alpha: float, selected: bool,
+                editing: bool) -> None:
+    """The skill's button with the ring its finger is dragged in; while editing, a cross where
+    the hero stands and, for the selected one, the ring of the pointer's full reach round it."""
+    cx, cy, short = c.x * w, c.y * h, min(w, h)
+    cr.set_source_rgba(*ring, (0.9 if selected else 0.35) * alpha)
+    cr.set_line_width(2 if selected else 1.2)
+    cr.arc(cx, cy, max(c.r * short, HINT_R + 3), 0, 2 * math.pi)
+    cr.stroke()
+    _pill(cr, cm.label(c.key) + (" »" if c.mode == "quick" else ""), cx, cy, dark)
+    if not editing:
+        return
+    hx, hy = c.x2 * w, c.y2 * h
+    cr.set_source_rgba(*ring, (0.95 if selected else 0.5) * alpha)
+    cr.set_line_width(2)
+    for dx, dy in ((1, 0), (0, 1)):
+        cr.move_to(hx - dx * HANDLE_R, hy - dy * HANDLE_R)
+        cr.line_to(hx + dx * HANDLE_R, hy + dy * HANDLE_R)
+    cr.stroke()
+    if selected:
+        cr.set_line_width(1.5)
+        cr.set_dash([6, 5])
+        cr.arc(hx, hy, c.reach * short, 0, 2 * math.pi)
+        cr.stroke()
+        cr.set_dash([])
 
 
 def _draw_walk(cr, c, cx: float, cy: float, r: float, ring: tuple, dark: tuple, alpha: float,
@@ -165,10 +202,10 @@ def render_overlay(w: int, h: int, scale: float, controls: list, editing: bool =
         cr.set_source_rgba(0, 0, 0, 0.35)
         cr.paint()
     for i, c in enumerate(controls):
-        _draw_control(cr, c, w, h, 1.0 if editing else 0.8, editing and i == selected)
+        _draw_control(cr, c, w, h, 1.0 if editing else 0.8, editing and i == selected, editing)
     if editing:
         for action, bx, by, bw, bh in palette_layout(w):
-            fill = {"save": (*GOLD, 0.95), "cancel": (0.2, 0.2, 0.2, 0.9)}.get(action, (0.07, 0.18, 0.19, 0.92))
+            fill = {"save": (*GOLD, 0.95), "leave": (0.2, 0.2, 0.2, 0.9)}.get(action, (0.07, 0.18, 0.19, 0.92))
             if action == hover:
                 fill = (*TEAL, 0.95)
             cr.set_source_rgba(*fill)

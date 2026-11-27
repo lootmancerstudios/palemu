@@ -4,8 +4,9 @@
 A pad's buttons are keys to the controls: bound in a profile, each drives its control. Its sticks
 drive sticks and aim areas: a stick's finger sits as far from the centre as the pad's stick is
 pushed, and the right stick turns an aim area's look at a speed that grows with how far it leans,
-the way a console shooter's does. While editing, a pressed pad button binds the selected control
-and a stick pushed well over makes it follow that stick.
+the way a console shooter's does. A skill on a pad button is dragged the way the right stick
+leans. While editing, a pressed pad button binds the selected control and a stick pushed well over
+makes it follow that stick.
 """
 import math
 import time
@@ -24,6 +25,7 @@ class PadMixin:
     def pad_init(self) -> None:
         self.pad_look = None         # (aim index, x, y): the right stick leaning
         self.pad_look_t = 0.0        # when the look last turned
+        self.pad_sticks = {}         # stick code -> (x, y), as it leans now
 
     def pad_input(self, kind: str, code: int, value) -> None:
         if kind == "button":
@@ -34,6 +36,7 @@ class PadMixin:
             else:
                 self.controls_key(code, value)
         elif kind == "stick":
+            self.pad_sticks[code] = value
             if self.ctl_editing:
                 self._pad_bind_axis(code, value)
             else:
@@ -43,7 +46,7 @@ class PadMixin:
         """The pad stick control i follows: its own, else the first stick the left and aim the right."""
         if c.axis is not None:
             return c.axis
-        if c.type == "aim":
+        if c.type in ("aim", "skill"):
             return RIGHT
         if c.type == "walk":        # the left stick, unless a stick of the game's has it
             taken = any(o.type == "stick" and o.axis is None for o in self.ctl_profile)
@@ -54,6 +57,8 @@ class PadMixin:
     def _pad_stick(self, code: int, pos: tuple) -> None:
         x, y = pos
         live = self.controls_live()
+        if self.ctl_skills:
+            self._controls_soon(time.monotonic())
         for i, c in enumerate(self.ctl_profile):
             if c.type not in ("stick", "aim", "walk") or self.pad_axis(i, c) != code:
                 continue
@@ -98,7 +103,7 @@ class PadMixin:
         if self.ovl_sel is None or math.hypot(*pos) < BIND_TILT:
             return
         c = self.ovl_edit[self.ovl_sel]
-        if c.type in ("stick", "aim", "walk") and c.axis != code:
+        if c.type in cm.FOLLOWS and c.axis != code:
             c.axis = code
             self.ovl_msg = "{} follows the {}".format(c.type.capitalize(), cm.label(code))
             self.overlay_changed()

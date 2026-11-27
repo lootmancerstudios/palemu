@@ -16,12 +16,15 @@ picture's shorter side.
         {"type": "repeat", "key": "KEY_F", "x": 0.7, "y": 0.8, "rate": 10},
         {"type": "walk", "keys": ["KEY_UP", "KEY_LEFT", "KEY_DOWN", "KEY_RIGHT"], "run": "KEY_LEFTSHIFT",
          "x": 0.9, "y": 0.15, "r": 0.06},
-        {"type": "macro", "key": "KEY_G", "macro": "3f9a1c07be42", "mode": "toggle", "x": 0.5, "y": 0.3}]}
+        {"type": "macro", "key": "KEY_G", "macro": "3f9a1c07be42", "mode": "toggle", "x": 0.5, "y": 0.3},
+        {"type": "skill", "key": "KEY_Q", "mode": "hold", "x": 0.78, "y": 0.84, "r": 0.1,
+         "x2": 0.5, "y2": 0.45, "reach": 0.3},
+        {"type": "cancel", "key": "BTN_RIGHT", "x": 0.9, "y": 0.25}]}
 
 A stick or an aim area also follows a gamepad's stick: "axis": "ABS_LEFT_STICK" or
 "ABS_RIGHT_STICK". Without one, a profile's first stick follows the left stick and its aim area the
-right one. Pad buttons bind like keys (BTN_SOUTH is A, and so on; the triggers are BTN_TL2 and
-BTN_TR2, the D-pad BTN_DPAD_*).
+right one; a skill on a pad button is aimed with the right one. Pad buttons bind like keys
+(BTN_SOUTH is A, and so on; the triggers are BTN_TL2 and BTN_TR2, the D-pad BTN_DPAD_*).
 
 Tap: a finger is down while the key is. Stick: four keys (up, left, down, right) move a finger
 round its centre. Aim: the mouse looks round (the pointer is held still) by dragging a finger, while
@@ -31,6 +34,12 @@ keys (and a pad stick, by "axis") move the device's virtual location (location.p
 twice the speed while the "run" key is held; it touches nothing, and is drawn where it is placed.
 Macro: the key plays a recorded macro (macrostore.py, by its id): from one press to the next
 ("toggle"), or over and over while it is held ("hold"). It touches nothing itself either.
+Skill: a finger goes down on a skill button at (x, y) and is dragged up to r from it, the way the
+mouse pointer lies from the hero at (x2, y2): as far as the button lets it when the pointer is
+"reach" (a share of the shorter side) or more from the hero. The finger follows the pointer while
+the key is held and lifts with it, which casts ("hold"), or lifts at once ("quick"). Cancel: while
+a skill is held, its key drags the skill's finger to (x, y), the game's cancel button, and lifts it
+there; with no skill held the key is Android's.
 """
 import json
 import os
@@ -40,9 +49,11 @@ from typing import Optional
 
 PROFILE_VERSION = 1
 DEFAULT_PROFILE = "default"
-TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk", "macro")
+TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk", "macro", "skill", "cancel")
 KEYED = ("stick", "walk")              # four keys: up, left, down, right
 AIM_MODES = ("hold", "toggle")
+SKILL_MODES = ("hold", "quick")
+FOLLOWS = ("stick", "aim", "walk", "skill")     # may name the pad stick they follow ("axis")
 MACRO_ID_RE = re.compile(r"[0-9a-f]{12}")   # macrostore's ids (it imports this module)
 MAX_CONTROLS = 64
 PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
@@ -73,6 +84,7 @@ CODES.update({
 })
 NAMES = {v: k for k, v in CODES.items()}
 MOUSE_BUTTONS = frozenset(range(0x110, 0x118))
+PAD_BUTTONS = frozenset(v for v in CODES.values() if 0x130 <= v < 0x10000)
 AXES = (CODES["ABS_LEFT_STICK"], CODES["ABS_RIGHT_STICK"])
 TOGGLE_KEY = CODES["KEY_F12"]       # switches the controls off and on (for typing)
 
@@ -108,16 +120,17 @@ class Control:
     type: str
     x: float
     y: float
-    key: Optional[int] = None           # tap, aim, fire, swipe, repeat, macro; walk: its run key
+    key: Optional[int] = None           # all but stick; walk: its run key
     keys: list = field(default_factory=list)    # stick, walk: up, left, down, right (None for unbound)
-    r: float = 0.1                      # stick, aim, walk: radius, as a share of the shorter side
-    mode: str = "hold"                  # aim, macro: hold | toggle
+    r: float = 0.1                      # stick, aim, walk, skill: radius, as a share of the shorter side
+    mode: str = "hold"                  # aim, macro: hold | toggle; skill: hold | quick
     sens: float = 1.0                   # aim: mouse sensitivity
-    x2: float = 0.5                     # swipe: where it ends
+    x2: float = 0.5                     # swipe: where it ends; skill: where the hero stands
     y2: float = 0.5
     ms: int = 120                       # swipe: how long it takes
     rate: float = 10.0                  # repeat: taps a second
-    axis: Optional[int] = None          # stick, aim, walk: the pad stick it follows (AXES); None: the usual one
+    axis: Optional[int] = None          # FOLLOWS: the pad stick it follows (AXES); None: the usual one
+    reach: float = 0.3                  # skill: how far from the hero the pointer is at the finger's full reach
     macro: str = ""                     # macro: the id of the macro it plays ("" until one is picked)
 
     def bound(self) -> list:
@@ -133,7 +146,7 @@ class Control:
                 d["run"] = NAMES.get(self.key) if self.key is not None else None
         else:
             d["key"] = NAMES.get(self.key) if self.key is not None else None
-        if self.type in ("stick", "aim", "walk") and self.axis is not None:
+        if self.type in FOLLOWS and self.axis is not None:
             d["axis"] = NAMES[self.axis]
         if self.type == "aim":
             d.update(mode=self.mode, r=round(self.r, 4), sens=self.sens)
@@ -143,6 +156,9 @@ class Control:
             d["rate"] = self.rate
         elif self.type == "macro":
             d.update(macro=self.macro or None, mode=self.mode)
+        elif self.type == "skill":
+            d.update(mode=self.mode, r=round(self.r, 4), x2=round(self.x2, 4), y2=round(self.y2, 4),
+                     reach=round(self.reach, 4))
         return d
 
 
@@ -179,7 +195,7 @@ def control_from_json(d: dict) -> Control:
             c.key = _code(d.get("run"))
     else:
         c.key = _code(d.get("key"))
-    if c.type in ("stick", "aim", "walk") and d.get("axis") is not None:
+    if c.type in FOLLOWS and d.get("axis") is not None:
         c.axis = _code(d["axis"])
         if c.axis not in AXES:
             raise ProfileError("axis is ABS_LEFT_STICK or ABS_RIGHT_STICK")
@@ -211,6 +227,15 @@ def control_from_json(d: dict) -> Control:
         if not isinstance(macro, str) or (macro and not MACRO_ID_RE.fullmatch(macro)):
             raise ProfileError("macro is a macro's id (see `palemu macros list`)")
         c.macro = macro
+    elif c.type == "skill":
+        c.mode = d.get("mode", "hold")
+        if c.mode not in SKILL_MODES:
+            raise ProfileError("skill mode is hold or quick")
+        c.r = _fraction(d, "r", 0.1)
+        c.x2, c.y2 = _fraction(d, "x2"), _fraction(d, "y2")
+        c.reach = _fraction(d, "reach", 0.3)
+        if c.reach < 0.02:
+            raise ProfileError("reach must be from 0.02 to 1")
     return c
 
 

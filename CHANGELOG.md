@@ -23,6 +23,12 @@
   `palemu create` and `palemu clone`. They are named after the name given (*Farm 1*, *Farm 2*, …),
   passing over names already in use.
 
+**Game controls**
+- A Skill control for skills aimed by dragging their button, as in MOBAs: hold its key and the
+  skill points where the mouse pointer is from your hero, let go and it is cast; or have it cast at
+  once towards the pointer (T in the editor). On a pad button the right stick aims it.
+- A Skill cancel control on the game's cancel button: its key calls off the skill being held.
+
 **Macros**
 - A Macro control in a game's controls plays a macro from any key, mouse button or pad button:
   press to start and again to stop, or over and over while it is held. The wheel picks the macro in

@@ -146,6 +146,8 @@ class InputMixin:
             t, x, y = r.u(), r.f(), r.f()
             ux, uy = self.unscale_point(focus[1], x, y, pointer=True)
             last, self.ptr_android = self.ptr_android, (focus[1], to_float(ux), to_float(uy))
+            self.ptr_view = self.view_point(focus[1], to_float(x), to_float(y))
+            self.controls_pointer_at()
             if self.ctl_aim:
                 # aiming with the pointer free (no pointer lock here): its moves turn the look
                 if last and last[0] == focus[1] and not self.ctl_lock:
@@ -184,6 +186,7 @@ class InputMixin:
         ux, uy = self.unscale_point(sid, x, y, pointer=True)
         self.ptr_android = (sid, to_float(ux), to_float(uy))
         self.ptr_raw = (to_float(x), to_float(y))
+        self.ptr_view = self.view_point(sid, *self.ptr_raw)
         return [msg(pid, op, "uoff", serial, sid, ux, uy)]
 
     def _pointer_leave(self, r) -> Optional[list]:

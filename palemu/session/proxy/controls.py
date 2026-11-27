@@ -4,10 +4,10 @@
 Mobile games are played with fingers. A profile places controls on the picture; the keys bound
 to them are kept from Android and move fingers of our own instead (fingers.py): a tap held while
 its key is, a stick pushed round by four keys, an area the mouse looks round with (the pointer
-held still, its motion dragging a finger), a swipe, a tap repeated. A macro control's key plays
-a recorded macro (macros.py) instead of moving a finger. Keys no control uses reach
-Android as before, and F12 switches the controls off and on, for typing; they also stand aside
-while Android's on-screen keyboard is up.
+held still, its motion dragging a finger), a swipe, a tap repeated, a skill button dragged the
+way the pointer lies from the hero. A macro control's key plays a recorded macro (macros.py)
+instead of moving a finger. Keys no control uses reach Android as before, and F12 switches the
+controls off and on, for typing; they also stand aside while Android's on-screen keyboard is up.
 
 The profile follows the app in front (the "app" control line); the overlay (overlay.py) shows
 where each control is and edits them.
@@ -23,6 +23,7 @@ STEP_S = 0.016              # a step per frame: games read touches once per fram
 STICK_EASE = 0.5            # the share of the way to its target a stick finger moves each step
 STICK_MIN_STEP = 4.0        # px
 TAP_DOWN_S = 0.035          # how long a repeated tap's finger stays down
+SKILL_SEEN_S = 0.05         # how long a skill's finger stays where it was dragged before it lifts
 LOCK_PERSISTENT = 2         # zwp_pointer_constraints_v1.lifetime
 POINTER_CONSTRAINTS_LOCK = 1
 RELATIVE_POINTER_GET = 1
@@ -45,6 +46,7 @@ class ControlsMixin:
         self.ctl_aim = None          # {"i": index, "off": [dx, dy]} while aiming
         self.ctl_swipes = {}         # index -> start time
         self.ctl_repeats = {}        # index -> [next time, finger down?]
+        self.ctl_skills = {}         # index -> a skill's finger while it is down (_skill)
         self.ctl_walk = {}           # index -> {"dirs": set of 0-3, "run": bool}: walk keys held
         self.ctl_walk_pad = None     # (east, north) of a pad stick on a walk control
         self.ctl_walk_sent = (0.0, 0.0, False)   # the last `walk` told to the session
@@ -162,6 +164,14 @@ class ControlsMixin:
             elif c.type == "macro":
                 self._macro_control(c, pressed)
                 took = True
+            elif c.type == "skill":
+                if pressed:
+                    self._skill(i, c, code, now)
+                elif c.mode == "hold":
+                    self._skill_cast(i, now)
+                took = True
+            elif c.type == "cancel" and pressed and self._skill_cancel(c, now):
+                took = True
         self.fingers_frame()
         return took or not pressed
 
@@ -200,7 +210,7 @@ class ControlsMixin:
         self.pad_look = None
         self.fingers_up("ctl")
         self.fingers_up("pad")
-        self.ctl_sticks, self.ctl_swipes, self.ctl_repeats = {}, {}, {}
+        self.ctl_sticks, self.ctl_swipes, self.ctl_repeats, self.ctl_skills = {}, {}, {}, {}
         self.ctl_walk, self.ctl_walk_pad = {}, None
         self.walk_update()
         self._macro_control_let_go()
@@ -233,6 +243,61 @@ class ControlsMixin:
         self.ctl_macro = None
         if self.mac_play and self.mac_play["id"] == held:
             self.macro_stop()
+
+    def _skill(self, i: int, c, code: int, now: float) -> None:
+        """A skill's key went down: a finger on its button, dragged a step later (a game reads
+        touches once a frame, and a finger that lands and moves in one is a tap somewhere else).
+        A quick one lifts by itself once the game has seen where it was dragged."""
+        if i in self.ctl_skills or not self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)):
+            return
+        st = self.ctl_skills[i] = {"pad": code in cm.PAD_BUTTONS, "at": now + STEP_S, "off": (0.0, 0.0),
+                                   "lift": None, "to": None}
+        if c.mode == "quick":
+            st["lift"] = st["at"] + SKILL_SEEN_S
+        self._controls_soon(st["at"])
+
+    def _skill_cast(self, i: int, now: float) -> None:
+        """A held skill's key came up: its finger lifts where it is, which casts. Not before the
+        game has seen it dragged, however short the key was down."""
+        st = self.ctl_skills.get(i)
+        if st and st["lift"] is None:
+            st["lift"] = max(now, st["at"] + SKILL_SEEN_S)
+            self._controls_soon(now)
+
+    def _skill_cancel(self, c, now: float) -> bool:
+        """The cancel control's key: every skill held goes to the game's cancel button and lifts
+        there. False if no skill is held: the key is Android's then."""
+        held = [i for i, st in self.ctl_skills.items() if st["to"] is None]
+        for i in held:
+            st = self.ctl_skills[i]
+            st["to"] = (c.x, c.y)
+            st["at"] = max(st["at"], now)
+            st["lift"] = st["at"] + SKILL_SEEN_S
+            self._controls_soon(now)
+        return bool(held)
+
+    def _skill_offset(self, i: int, c, st: dict) -> tuple:
+        """How far from its button a skill's finger belongs (shown px): the way the pointer lies
+        from the hero, or the way the pad's stick leans."""
+        short = self._short_side()
+        most = c.r * short
+        if st["pad"]:
+            x, y = self.pad_sticks.get(self.pad_axis(i, c), (0.0, 0.0))
+            return x * most, y * most
+        if not self.ptr_view:
+            return 0.0, 0.0
+        vw, vh = self.view() or (1, 1)
+        dx, dy = self.ptr_view[0] - c.x2 * vw, self.ptr_view[1] - c.y2 * vh
+        n = math.hypot(dx, dy)
+        if n < 1:
+            return 0.0, 0.0
+        k = min(1.0, n / (c.reach * short)) * most / n
+        return dx * k, dy * k
+
+    def controls_pointer_at(self) -> None:
+        """The pointer moved over the picture: held skills follow it."""
+        if self.ctl_skills:
+            self._controls_soon(time.monotonic())
 
     def _stick_key(self, i: int, c, direction: int, pressed: bool) -> None:
         st = self.ctl_sticks.get(i)
@@ -333,13 +398,32 @@ class ControlsMixin:
                     rep[0] = now + TAP_DOWN_S
                 rep[1] = not rep[1]
             due.append(rep[0])
+        for i, st in list(self.ctl_skills.items()):
+            c = self.ctl_profile[i]
+            if now < st["at"]:
+                due.append(st["at"])
+                continue
+            if st["to"]:
+                self.finger_move(("ctl", i), *self._ctl_point(*st["to"]))
+            else:
+                off = self._skill_offset(i, c, st)
+                if off != st["off"]:
+                    st["off"] = off
+                    self.finger_move(("ctl", i), *self._ctl_point(c.x, c.y, *off))
+            if st["lift"] is not None and now >= st["lift"]:
+                self.fingers_frame()
+                self.finger_up(("ctl", i))
+                del self.ctl_skills[i]
+            elif st["lift"] is not None:
+                due.append(st["lift"])
         due += self.pad_step(now)
         self.controls_due = (min(due),) if due else None
         return self.fingers_frame()
 
-    def _controls_soon(self, now: float) -> None:
-        if not self.controls_due or self.controls_due[0] > now:
-            self.controls_due = (now,)
+    def _controls_soon(self, when: float) -> None:
+        """Have the next step no later than when."""
+        if not self.controls_due or self.controls_due[0] > when:
+            self.controls_due = (when,)
 
     # -- where ---------------------------------------------------------------------------------
 

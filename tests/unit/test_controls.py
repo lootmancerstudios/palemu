@@ -353,6 +353,190 @@ class PadControlsTest(ControlsBase):
         return out
 
 
+class SkillTest(ControlsBase):
+    """A skill button is dragged the way the pointer lies from the hero (view 1280x720, zoom 50%)."""
+    Q, C = 16, 46
+
+    def skill(self, **kw):
+        return cm.Control("skill", 0.75, 0.75, key=self.Q, r=0.1, x2=0.5, y2=0.5, reach=0.25, **kw)
+
+    def pointer(self, x, y, enter=False):
+        if enter:
+            return self.h.ev(msg(PTR, P.WL_POINTER_EV_ENTER, "uoff", 6, S, fixed(x), fixed(y)),
+                             msg(PTR, P.WL_POINTER_EV_FRAME))
+        return self.h.ev(msg(PTR, P.WL_POINTER_EV_MOTION, "uff", 0, fixed(x), fixed(y)),
+                         msg(PTR, P.WL_POINTER_EV_FRAME))
+
+    def at(self, touch, xi=2):
+        return P.fixed_to_float(touch[xi]), P.fixed_to_float(touch[xi + 1])
+
+    def test_held_it_follows_the_pointer_and_casts_when_let_go(self):
+        self.use(self.skill())
+        self.pointer(420.0, 180.0, enter=True)          # 200 px right of the hero: past its reach
+        out = self.key(self.Q, 1)
+        self.assertNotIn(KBD, [o for o, op, p in out])
+        down = self.touches(out, P.WL_TOUCH_EV_DOWN)
+        self.assertEqual(self.at(down[0], 4), (960.0, 540.0))               # on the button
+        self.assertEqual(self.touches(out, P.WL_TOUCH_EV_MOTION), [])       # dragged a frame later
+        moves = self.touches(self.run_ticks(3), P.WL_TOUCH_EV_MOTION)
+        self.assertEqual([self.at(m) for m in moves], [(1032.0, 540.0)])    # as far as the button lets it
+        self.assertIn(PTR, [o for o, op, p in self.pointer(365.0, 180.0)])  # Android keeps its pointer
+        moves = self.touches(self.run_ticks(1), P.WL_TOUCH_EV_MOTION)
+        self.assertEqual([self.at(m) for m in moves], [(996.0, 540.0)])     # 90 px of 180: half way
+        self.pointer(320.0, 90.0)                                           # straight above the hero
+        last = self.touches(self.run_ticks(1), P.WL_TOUCH_EV_MOTION)[-1]
+        self.assertEqual(self.at(last), (960.0, 468.0))
+        self.assertEqual(self.touches(self.run_ticks(5), P.WL_TOUCH_EV_UP), [])   # held: nothing lifts
+        self.key(self.Q, 0)
+        self.assertEqual([u[2] for u in self.touches(self.run_ticks(1), P.WL_TOUCH_EV_UP)], [down[0][3]])
+        self.assertEqual(self.h.s.fingers, {})
+        self.assertEqual(self.h.s.ctl_skills, {})
+
+    def test_a_key_let_go_at_once_still_drags_before_it_lifts(self):
+        self.use(self.skill())
+        self.pointer(320.0, 280.0, enter=True)          # below the hero
+        self.key(self.Q, 1)
+        self.assertEqual(self.touches(self.key(self.Q, 0), P.WL_TOUCH_EV_UP), [])
+        kinds = [op for o, op, p in self.run_ticks(6) if o == TOUCH and op != P.WL_TOUCH_EV_FRAME]
+        self.assertEqual(kinds, [P.WL_TOUCH_EV_MOTION, P.WL_TOUCH_EV_UP])
+
+    def test_quick_casts_by_itself(self):
+        self.use(self.skill(mode="quick"))
+        self.pointer(220.0, 180.0, enter=True)          # left of the hero
+        self.assertEqual(len(self.touches(self.key(self.Q, 1), P.WL_TOUCH_EV_DOWN)), 1)
+        out = self.run_ticks(6)
+        self.assertEqual([self.at(m) for m in self.touches(out, P.WL_TOUCH_EV_MOTION)], [(888.0, 540.0)])
+        self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_UP)), 1)
+        self.assertEqual(self.key(self.Q, 0), [])                           # the key's release is ours too
+        self.assertEqual(self.h.s.fingers, {})
+
+    def test_without_a_pointer_it_is_a_tap(self):
+        self.use(self.skill(mode="quick"))
+        self.key(self.Q, 1)
+        out = self.run_ticks(6)
+        self.assertEqual(self.touches(out, P.WL_TOUCH_EV_MOTION), [])
+        self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_UP)), 1)
+
+    def test_cancel_lifts_a_held_skill_on_the_cancel_button(self):
+        self.use(self.skill(), cm.Control("cancel", 0.9, 0.25, key=self.C))
+        self.pointer(420.0, 180.0, enter=True)
+        self.key(self.Q, 1)
+        self.run_ticks(3)
+        self.assertNotIn(KBD, [o for o, op, p in self.key(self.C, 1)])
+        out = self.run_ticks(5)
+        self.assertEqual(self.at(self.touches(out, P.WL_TOUCH_EV_MOTION)[-1]), (1152.0, 180.0))
+        self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_UP)), 1)
+        kinds = [op for o, op, p in out if o == TOUCH and op != P.WL_TOUCH_EV_FRAME]
+        self.assertEqual(kinds[-1], P.WL_TOUCH_EV_UP)                       # dragged there, then lifted
+        self.key(self.C, 0)
+        self.key(self.Q, 0)
+        self.pointer(300.0, 180.0)
+        self.assertEqual([o for o, op, p in self.run_ticks(3) if o == TOUCH], [])   # nothing more
+
+    def test_cancel_s_key_is_android_s_while_no_skill_is_held(self):
+        self.use(self.skill(), cm.Control("cancel", 0.9, 0.25, key=self.C))
+        self.assertEqual([o for o, op, p in self.key(self.C, 1)], [KBD])
+        self.assertEqual([o for o, op, p in self.key(self.C, 0)], [KBD])
+
+    def test_focus_leaving_lets_go_of_it(self):
+        self.use(self.skill())
+        self.pointer(420.0, 180.0, enter=True)
+        self.key(self.Q, 1)
+        self.run_ticks(3)
+        out = self.h.ev(msg(KBD, 2, "uo", 9, S))
+        self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_UP)), 1)
+        self.assertEqual(self.h.s.ctl_skills, {})
+        self.assertEqual([o for o, op, p in self.run_ticks(3) if o == TOUCH], [])
+
+    def test_on_a_pad_button_the_right_stick_aims_it(self):
+        h = self.h
+        h.s.cfg.app = ""
+        west = cm.CODES["BTN_WEST"]
+        self.use(cm.Control("skill", 0.75, 0.75, key=west, r=0.1))
+        self.pointer(420.0, 180.0, enter=True)          # the pointer has no say on a pad
+        h.s._focus(True)
+        h.s.pad_input("stick", cm.CODES["ABS_RIGHT_STICK"], (0.0, -1.0))
+        h.s.pad_input("button", west, True)
+        self.assertEqual(self.at(self.touches(self.run_ticks(3), P.WL_TOUCH_EV_MOTION)[-1]), (960.0, 468.0))
+        h.s.pad_input("stick", cm.CODES["ABS_RIGHT_STICK"], (0.5, 0.0))
+        self.assertEqual(self.at(self.touches(self.run_ticks(2), P.WL_TOUCH_EV_MOTION)[-1]), (996.0, 540.0))
+        h.s.pad_input("button", west, False)
+        self.assertEqual(len(self.touches(self.run_ticks(2), P.WL_TOUCH_EV_UP)), 1)
+        h.s._focus(False)
+
+    def test_profile_round_trip_and_limits(self):
+        controls = [self.skill(mode="quick", axis=cm.AXES[0]), cm.Control("cancel", 0.9, 0.25, key=BTN_RIGHT)]
+        back = cm.parse(cm.dumps(controls))
+        self.assertEqual([c.to_json() for c in back], [c.to_json() for c in controls])
+        self.assertEqual((back[0].mode, back[0].reach, back[0].axis), ("quick", 0.25, cm.AXES[0]))
+        plain = cm.parse('{"version": 1, "controls": [{"type": "skill", "key": "KEY_Q", "x": 0.8, "y": 0.8}]}')[0]
+        self.assertEqual((plain.mode, plain.r, plain.x2, plain.y2, plain.reach), ("hold", 0.1, 0.5, 0.5, 0.3))
+        for bad in ('"mode": "toggle"', '"reach": 0', '"reach": 2', '"x2": -1', '"r": "big"'):
+            doc = '{"version": 1, "controls": [{"type": "skill", "x": 0.5, "y": 0.5, %s}]}' % bad
+            with self.subTest(bad=bad), self.assertRaises(cm.ProfileError):
+                cm.parse(doc)
+
+
+class SkillEditTest(unittest.TestCase):
+    Q, T = 16, 20
+    setUp = OverlayTest.setUp
+
+    def press(self, x, y, pressed, serial=20):
+        return self.h.ev(msg(PTR, P.WL_POINTER_EV_BUTTON, "uuuu", serial, 0, P.BTN_LEFT, 1 if pressed else 0))
+
+    def move(self, x, y):
+        self.h.ev(msg(PTR, P.WL_POINTER_EV_MOTION, "uff", 0, fixed(x), fixed(y)))
+
+    def test_skills_share_the_hero_s_cross(self):
+        h = self.h
+        f = h.s.window.frame
+        h.s.do_action("controls")
+        self.assertEqual({a for a, *_ in wp_palette(640)} >= {"skill", "cancel", "save", "leave"}, True)
+        h.s._overlay_add("skill")
+        h.s.ovl_edit[0].x2, h.s.ovl_edit[0].y2, h.s.ovl_edit[0].reach = 0.5, 0.4, 0.2
+        h.s._overlay_add("skill")
+        first, second = h.s.ovl_edit
+        self.assertEqual((second.x2, second.y2, second.reach), (0.5, 0.4, 0.2))
+        self.assertNotEqual((first.x, first.y), (second.x, second.y))
+        # the cross is dragged with the first selected: it keeps the selection, the other goes along
+        h.s._overlay_select(0)
+        h.ev(msg(PTR, P.WL_POINTER_EV_ENTER, "uoff", 6, f["overlay"], fixed(320.0), fixed(144.0)))
+        self.press(320.0, 144.0, True)
+        self.move(160.0, 90.0)
+        self.press(160.0, 90.0, False, 21)
+        self.assertEqual(h.s.ovl_sel, 0)
+        self.assertEqual([(c.x2, c.y2) for c in h.s.ovl_edit], [(0.25, 0.25)] * 2)
+        # the wheel on the cross sets the pointer's reach, on the button the finger's
+        h.ev(msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 0, 0, fixed(-10.0)))
+        self.assertGreater(first.reach, 0.2)
+        self.assertEqual(first.r, 0.1)
+        self.move(first.x * 640, first.y * 360)
+        h.ev(msg(PTR, P.WL_POINTER_EV_AXIS, "uuf", 0, 0, fixed(-10.0)))
+        self.assertGreater(first.r, 0.1)
+
+    def test_t_switches_between_held_and_quick(self):
+        h = self.h
+        h.s.do_action("controls")
+        h.s._overlay_add("skill")
+        h.ev(msg(KBD, P.WL_KEYBOARD_EV_KEY, "uuuu", 9, 0, self.Q, 1))
+        self.assertEqual((h.s.ovl_edit[0].key, h.s.ovl_edit[0].mode), (self.Q, "hold"))
+        h.ev(msg(KBD, P.WL_KEYBOARD_EV_KEY, "uuuu", 10, 0, self.T, 1))
+        self.assertEqual((h.s.ovl_edit[0].key, h.s.ovl_edit[0].mode), (self.Q, "quick"))
+        self.assertIn("at once", h.s.ovl_msg)
+        h.s._overlay_add("cancel")
+        self.assertIn("cancel button", h.s.ovl_msg)
+
+    def test_they_are_drawn(self):
+        from palemu.session import controls_draw as cd
+        controls = [cm.Control("skill", 0.75, 0.75, key=self.Q, mode="quick"),
+                    cm.Control("cancel", 0.9, 0.25, key=BTN_RIGHT)]
+        playing = cd.render_overlay(640, 360, 1.0, controls)
+        editing = cd.render_overlay(640, 360, 1.0, controls, editing=True, selected=0)
+        self.assertNotEqual(playing[0], editing[0])
+        self.assertEqual(cd.control_at(controls, 320.0, 180.0, 640, 360), (0, "end"))     # the cross
+        self.assertEqual(cd.control_at(controls, 480.0, 270.0, 640, 360), (0, "start"))
+
+
 def wp_palette(width):
     from palemu.session import controls_draw
     return controls_draw.palette_layout(width)

@@ -84,6 +84,7 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.swallowed_keys = set()   # keys whose press we kept (F11, Esc): their release too
         self.ptr_android = None  # (surface, x, y): the pointer over Android, in the HWC's coordinates
         self.ptr_raw = (0.0, 0.0)  # ... and where it was on that surface, as the compositor said
+        self.ptr_view = None     # ... and on the picture as shown, in Android's pixels (skills aim by it)
         self.fake_touch = False  # the compositor has no touch: the HWC gets a wl_touch of ours
         self.own_touch = None    # that wl_touch
         self.fingers = {}        # our own fingers on Android (fingers.py): key -> touch id

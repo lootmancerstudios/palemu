@@ -191,6 +191,17 @@ class GeometryMixin:
         cx, cy = self.content_offset()
         return int(round(x * z)) + cx, int(round(y * z)) + cy
 
+    def view_point(self, sid: int, x: float, y: float) -> tuple:
+        """A position on one of the compositor's surfaces, in Android's pixels as the picture
+        shows them (upright): where on the game the pointer is."""
+        z = self.zoom or 1.0
+        if self.window and sid == self.window.surface:
+            cx, cy = self.content_offset()
+            return (x - cx) / z, (y - cy) / z
+        s = self.surfaces.get(sid)
+        px, py = self.turned_pos(s) if s is not None and s.req_pos is not None else (0, 0)
+        return x / z + px, y / z + py
+
     def unscale_point(self, sid: int, x_fixed: int, y_fixed: int, pointer: bool = False):
         """A position on one of the compositor's surfaces, as the HWC expects it: Android's pixels,
         in the natural orientation (Android's input reader turns input itself)."""
