@@ -19,7 +19,9 @@ picture's shorter side.
         {"type": "macro", "key": "KEY_G", "macro": "3f9a1c07be42", "mode": "toggle", "x": 0.5, "y": 0.3},
         {"type": "skill", "key": "KEY_Q", "mode": "hold", "x": 0.78, "y": 0.84, "r": 0.1,
          "x2": 0.5, "y2": 0.45, "reach": 0.3},
-        {"type": "cancel", "key": "BTN_RIGHT", "x": 0.9, "y": 0.25}]}
+        {"type": "cancel", "key": "KEY_C", "x": 0.9, "y": 0.25},
+        {"type": "move", "key": "BTN_RIGHT", "mode": "hold", "x": 0.15, "y": 0.75, "r": 0.1,
+         "x2": 0.5, "y2": 0.45}]}
 
 A stick or an aim area also follows a gamepad's stick: "axis": "ABS_LEFT_STICK" or
 "ABS_RIGHT_STICK". Without one, a profile's first stick follows the left stick and its aim area the
@@ -39,7 +41,10 @@ mouse pointer lies from the hero at (x2, y2): as far as the button lets it when 
 "reach" (a share of the shorter side) or more from the hero. The finger follows the pointer while
 the key is held and lifts with it, which casts ("hold"), or lifts at once ("quick"). Cancel: while
 a skill is held, its key drags the skill's finger to (x, y), the game's cancel button, and lifts it
-there; with no skill held the key is Android's.
+there; with no skill held the key is Android's. Move: a finger on the game's joystick at (x, y),
+pushed all the way (r) the way the pointer lies from the hero at (x2, y2), so the hero walks
+towards the pointer: while the key is held ("hold") or from one press to the next ("toggle"). With
+the pointer on the hero the joystick is let go to its centre.
 """
 import json
 import os
@@ -49,11 +54,12 @@ from typing import Optional
 
 PROFILE_VERSION = 1
 DEFAULT_PROFILE = "default"
-TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk", "macro", "skill", "cancel")
+TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk", "macro", "skill", "cancel", "move")
 KEYED = ("stick", "walk")              # four keys: up, left, down, right
 AIM_MODES = ("hold", "toggle")
 SKILL_MODES = ("hold", "quick")
 FOLLOWS = ("stick", "aim", "walk", "skill")     # may name the pad stick they follow ("axis")
+HERO = ("skill", "move")            # go by where the hero stands: (x2, y2)
 MACRO_ID_RE = re.compile(r"[0-9a-f]{12}")   # macrostore's ids (it imports this module)
 MAX_CONTROLS = 64
 PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
@@ -122,10 +128,10 @@ class Control:
     y: float
     key: Optional[int] = None           # all but stick; walk: its run key
     keys: list = field(default_factory=list)    # stick, walk: up, left, down, right (None for unbound)
-    r: float = 0.1                      # stick, aim, walk, skill: radius, as a share of the shorter side
-    mode: str = "hold"                  # aim, macro: hold | toggle; skill: hold | quick
+    r: float = 0.1                      # stick, aim, walk, skill, move: radius, as a share of the shorter side
+    mode: str = "hold"                  # aim, macro, move: hold | toggle; skill: hold | quick
     sens: float = 1.0                   # aim: mouse sensitivity
-    x2: float = 0.5                     # swipe: where it ends; skill: where the hero stands
+    x2: float = 0.5                     # swipe: where it ends; HERO: where the hero stands
     y2: float = 0.5
     ms: int = 120                       # swipe: how long it takes
     rate: float = 10.0                  # repeat: taps a second
@@ -159,6 +165,8 @@ class Control:
         elif self.type == "skill":
             d.update(mode=self.mode, r=round(self.r, 4), x2=round(self.x2, 4), y2=round(self.y2, 4),
                      reach=round(self.reach, 4))
+        elif self.type == "move":
+            d.update(mode=self.mode, r=round(self.r, 4), x2=round(self.x2, 4), y2=round(self.y2, 4))
         return d
 
 
@@ -236,6 +244,12 @@ def control_from_json(d: dict) -> Control:
         c.reach = _fraction(d, "reach", 0.3)
         if c.reach < 0.02:
             raise ProfileError("reach must be from 0.02 to 1")
+    elif c.type == "move":
+        c.mode = d.get("mode", "hold")
+        if c.mode not in AIM_MODES:
+            raise ProfileError("move mode is hold or toggle")
+        c.r = _fraction(d, "r", 0.1)
+        c.x2, c.y2 = _fraction(d, "x2"), _fraction(d, "y2")
     return c
 
 

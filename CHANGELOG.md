@@ -28,6 +28,8 @@
   skill points where the mouse pointer is from your hero, let go and it is cast; or have it cast at
   once towards the pointer (T in the editor). On a pad button the right stick aims it.
 - A Skill cancel control on the game's cancel button: its key calls off the skill being held.
+- A Move control on the game's joystick: hold the right mouse button (or another key) and the hero
+  walks towards the pointer.
 
 **Macros**
 - A Macro control in a game's controls plays a macro from any key, mouse button or pad button:

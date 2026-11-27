@@ -18,7 +18,7 @@ HINT_R = 15                     # a tap hint's radius, logical px
 HANDLE_R = 9                    # a swipe's end handle
 PALETTE = [("tap", "Tap"), ("stick", "Stick"), ("aim", "Aim"), ("fire", "Fire"), ("swipe", "Swipe"),
            ("repeat", "Repeat"), ("walk", "Walk"), ("macro", "Macro"), ("skill", "Skill"),
-           ("cancel", "Skill cancel"), (None, None), ("save", "Save"), ("leave", "Cancel")]
+           ("cancel", "Skill cancel"), ("move", "Move"), (None, None), ("save", "Save"), ("leave", "Cancel")]
 BTN_H, BTN_PAD, BTN_GAP, PAL_MARGIN = 30, 12, 6, 10
 FONT = 12
 HELP = ("Click a control to place it · drag to move · wheel to resize · "
@@ -66,7 +66,7 @@ def control_at(controls: list, x: float, y: float, w: int, h: int) -> Optional[t
     short = min(w, h)
     for i in reversed(range(len(controls))):
         c = controls[i]
-        if c.type in ("swipe", "skill") and math.hypot(x - c.x2 * w, y - c.y2 * h) <= HANDLE_R + 4:
+        if c.type in ("swipe",) + cm.HERO and math.hypot(x - c.x2 * w, y - c.y2 * h) <= HANDLE_R + 4:
             return i, "end"
         reach = c.r * short if c.type in ("stick", "aim", "walk") else HINT_R + 4
         if math.hypot(x - c.x * w, y - c.y * h) <= reach:
@@ -91,7 +91,7 @@ def _draw_control(cr, c, w: int, h: int, alpha: float, selected: bool, editing: 
     cx, cy, short = c.x * w, c.y * h, min(w, h)
     dark = (0.05, 0.13, 0.14, 0.55 * alpha)
     ring = GOLD if selected else (1, 1, 1)
-    if c.type == "skill":
+    if c.type in cm.HERO:
         _draw_skill(cr, c, w, h, ring, dark, alpha, selected, editing)
         return
     if c.type == "walk":
@@ -148,14 +148,15 @@ def _draw_control(cr, c, w: int, h: int, alpha: float, selected: bool, editing: 
 
 def _draw_skill(cr, c, w: int, h: int, ring: tuple, dark: tuple, alpha: float, selected: bool,
                 editing: bool) -> None:
-    """The skill's button with the ring its finger is dragged in; while editing, a cross where
-    the hero stands and, for the selected one, the ring of the pointer's full reach round it."""
+    """A skill's button (or a move's joystick) with the ring its finger is dragged in; while
+    editing, a cross where the hero stands and, for a selected skill, the ring of the pointer's
+    full reach round it."""
     cx, cy, short = c.x * w, c.y * h, min(w, h)
     cr.set_source_rgba(*ring, (0.9 if selected else 0.35) * alpha)
     cr.set_line_width(2 if selected else 1.2)
     cr.arc(cx, cy, max(c.r * short, HINT_R + 3), 0, 2 * math.pi)
     cr.stroke()
-    _pill(cr, cm.label(c.key) + (" »" if c.mode == "quick" else ""), cx, cy, dark)
+    _pill(cr, cm.label(c.key) + {"quick": " »", "toggle": " ⇄"}.get(c.mode, ""), cx, cy, dark)
     if not editing:
         return
     hx, hy = c.x2 * w, c.y2 * h
@@ -165,7 +166,7 @@ def _draw_skill(cr, c, w: int, h: int, ring: tuple, dark: tuple, alpha: float, s
         cr.move_to(hx - dx * HANDLE_R, hy - dy * HANDLE_R)
         cr.line_to(hx + dx * HANDLE_R, hy + dy * HANDLE_R)
     cr.stroke()
-    if selected:
+    if selected and c.type == "skill":
         cr.set_line_width(1.5)
         cr.set_dash([6, 5])
         cr.arc(hx, hy, c.reach * short, 0, 2 * math.pi)

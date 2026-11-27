@@ -24,6 +24,7 @@ STICK_EASE = 0.5            # the share of the way to its target a stick finger 
 STICK_MIN_STEP = 4.0        # px
 TAP_DOWN_S = 0.035          # how long a repeated tap's finger stays down
 SKILL_SEEN_S = 0.05         # how long a skill's finger stays where it was dragged before it lifts
+MOVE_REST = 0.04            # of the shorter side: the pointer this near the hero walks it nowhere
 LOCK_PERSISTENT = 2         # zwp_pointer_constraints_v1.lifetime
 POINTER_CONSTRAINTS_LOCK = 1
 RELATIVE_POINTER_GET = 1
@@ -46,7 +47,7 @@ class ControlsMixin:
         self.ctl_aim = None          # {"i": index, "off": [dx, dy]} while aiming
         self.ctl_swipes = {}         # index -> start time
         self.ctl_repeats = {}        # index -> [next time, finger down?]
-        self.ctl_skills = {}         # index -> a skill's finger while it is down (_skill)
+        self.ctl_skills = {}         # index -> a skill's or a move's finger while it is down (_skill)
         self.ctl_walk = {}           # index -> {"dirs": set of 0-3, "run": bool}: walk keys held
         self.ctl_walk_pad = None     # (east, north) of a pad stick on a walk control
         self.ctl_walk_sent = (0.0, 0.0, False)   # the last `walk` told to the session
@@ -172,6 +173,12 @@ class ControlsMixin:
                 took = True
             elif c.type == "cancel" and pressed and self._skill_cancel(c, now):
                 took = True
+            elif c.type == "move":
+                if c.mode == "hold":
+                    self._move(i, c, now) if pressed else self._move_stop(i)
+                elif pressed:
+                    self._move_stop(i) if i in self.ctl_skills else self._move(i, c, now)
+                took = True
         self.fingers_frame()
         return took or not pressed
 
@@ -267,7 +274,8 @@ class ControlsMixin:
     def _skill_cancel(self, c, now: float) -> bool:
         """The cancel control's key: every skill held goes to the game's cancel button and lifts
         there. False if no skill is held: the key is Android's then."""
-        held = [i for i, st in self.ctl_skills.items() if st["to"] is None]
+        held = [i for i, st in self.ctl_skills.items()
+                if st["to"] is None and self.ctl_profile[i].type == "skill"]
         for i in held:
             st = self.ctl_skills[i]
             st["to"] = (c.x, c.y)
@@ -291,11 +299,26 @@ class ControlsMixin:
         n = math.hypot(dx, dy)
         if n < 1:
             return 0.0, 0.0
-        k = min(1.0, n / (c.reach * short)) * most / n
+        if c.type == "move":        # the joystick all the way over, or let go
+            k = most / n if n >= MOVE_REST * short else 0.0
+        else:
+            k = min(1.0, n / (c.reach * short)) * most / n
         return dx * k, dy * k
 
+    def _move(self, i: int, c, now: float) -> None:
+        """A move control's key: a finger on the game's joystick, pushed towards the pointer from
+        the next step on (as a skill's is dragged) until _move_stop lifts it."""
+        if i in self.ctl_skills or not self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)):
+            return
+        st = self.ctl_skills[i] = {"pad": False, "at": now + STEP_S, "off": (0.0, 0.0), "lift": None, "to": None}
+        self._controls_soon(st["at"])
+
+    def _move_stop(self, i: int) -> None:
+        if self.ctl_skills.pop(i, None):
+            self.finger_up(("ctl", i))
+
     def controls_pointer_at(self) -> None:
-        """The pointer moved over the picture: held skills follow it."""
+        """The pointer moved over the picture: held skills and moves follow it."""
         if self.ctl_skills:
             self._controls_soon(time.monotonic())
 

@@ -69,10 +69,10 @@ palemu clone 1 --name Alt --count 3           # three copies of device 1, each s
 
 ### Game controls
 
-Press the **gamepad button** on the toolbar to put controls on the game: pick *Tap*, *Stick*,
-*Aim*, *Fire*, *Swipe*, *Repeat*, *Walk*, *Macro*, *Skill* or *Skill cancel* from the palette, drag
-it where the game's button is, and press the key or mouse button for it. *Save* (or Enter) keeps them for that game;
-every device uses them.
+Press the **gamepad button** on the toolbar to put controls on the game: pick *Tap*, *Stick*, *Aim*,
+*Fire*, *Swipe*, *Repeat*, *Walk*, *Macro*, *Skill*, *Skill cancel* or *Move* from the palette, drag
+it where the game's button is, and press the key or mouse button for it. *Save* (or Enter) keeps
+them for that game; every device uses them.
 
 - **Tap**: a finger on that spot while the key is held
 - **Stick**: four keys (WASD to start with) push a finger round a joystick; the wheel resizes it
@@ -91,6 +91,9 @@ every device uses them.
   cross, how far from the hero the pointer is at the skill's full range
 - **Skill cancel**: put it on the game's cancel button. While a skill is held its key calls the
   skill off; at any other time the key is the game's as usual
+- **Move**: put it on the game's joystick, and its cross on your hero (skills share the cross).
+  While the right mouse button is held the hero walks towards the pointer; with T in the editor
+  one click starts it walking after the pointer and the next stops it
 
 **Gamepads** work on the same controls: bind a pad button like a key (select a control in the
 editor and press it). A profile's stick follows the left stick and its aim area the right one, and
