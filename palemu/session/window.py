@@ -157,6 +157,7 @@ class WindowMixin:
             getattr(self, ACTIONS[ev])()
         elif ev in ("focus 0", "focus 1"):
             self.eco_focus(ev == "focus 1")
+            self.sound_focus(ev == "focus 1")
         elif ev in ("macro running 0", "macro running 1"):
             self.eco_macro(ev.endswith("1"))
         elif ev.startswith("error "):

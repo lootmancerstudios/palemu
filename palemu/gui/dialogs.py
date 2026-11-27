@@ -12,7 +12,7 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 from .. import catalog, devices, sharedfolder  # noqa: E402
 from ..schema import MAX_PER_USER, RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
 from ..session import desktop  # noqa: E402
-from .rows import (ACTIONS, ANDROID, ARM, IDLE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
+from .rows import (ACTIONS, ANDROID, ARM, IDLE, MUTE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
                    gpu_options, memory_options, resolution_presets, select, spin, switch, toggles, with_current,
                    wrapping)
 
@@ -153,6 +153,9 @@ class InstanceDialog(_Dialog):
         self.fps_row = switch("Show frames per second", "A counter on the picture",
                               self.info.get("fps_counter", "off") == "on")
         g.add(self.fps_row)
+        self.mute_row = combo("Sound", MUTE, "On the PC; Android's own volume is left alone",
+                              value=self.info.get("mute", "off"))
+        g.add(self.mute_row)
         self.idle_row = combo("When Android goes idle", IDLE, value=self.info.get("idle_action", "freeze"))
         g.add(self.idle_row)
         self._shared_group(page)
@@ -395,6 +398,7 @@ class InstanceDialog(_Dialog):
         v["performance"] = chosen(self.preset_row, PRESETS)
         v["eco"] = "on" if self.eco_row.get_active() else "off"
         v["fps_counter"] = "on" if self.fps_row.get_active() else "off"
+        v["mute"] = chosen(self.mute_row, MUTE)
         v["close_action"] = chosen(self.close_row, ACTIONS)
         v["wheel_zoom"] = chosen(self.wheel_row, WHEEL_ZOOM)
         v["controls"] = "on" if self.controls_row.get_active() else "off"

@@ -41,6 +41,12 @@ def veth_for_index(index: int) -> str:
     return "plm{}v".format(index)
 
 
+def sound_name(iid: str) -> str:
+    """The name a device's sound goes by on the user's sound server (daemon/fixes.py gives it,
+    session/sound.py goes by it)."""
+    return "Palemu " + iid
+
+
 def binder_nodes(index: int) -> dict:
     return {k: "plm{}-{}".format(index, k) for k in ("binder", "vndbinder", "hwbinder")}
 

@@ -21,6 +21,7 @@ ACTIONS = [("stop", "Stop the instance"), ("freeze", "Freeze (pause)"), ("none",
 WHEEL_ZOOM = [("ctrl", "Ctrl + wheel"), ("wheel", "Wheel alone"), ("off", "Off")]
 PRESETS = [("low", "Low"), ("balanced", "Balanced"), ("high", "High"), ("custom", "Custom")]
 IDLE = [("freeze", "Freeze (pause)"), ("none", "Keep running"), ("stop", "Stop the instance")]
+MUTE = [("off", "Always plays"), ("background", "Silent in the background"), ("on", "Always silent")]
 ARM = [("houdini", "Houdini"), ("libndk", "libndk"), ("none", "Off")]
 ANDROID = [(k, catalog.label(k)) for k in catalog.VERSIONS]
 CPU_CHOICES = (1, 2, 3, 4, 6, 8)

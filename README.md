@@ -176,6 +176,10 @@ The window you're using leads; click another one and it leads instead.
 - **Presets**: *Low*, *Balanced* and *High* set a device's CPU cores and memory, sized to your PC
   (`palemu config 2 set performance balanced`); changing a limit by hand makes it *Custom*.
 - **FPS counter**: *Show frames per second* in a device's settings puts a counter on its picture.
+- **Sound**: a device can be silent while its window isn't the one in front, or always: *Sound* in
+  its settings, or `palemu config 2 set mute background` (`on`, `off`). It is muted on the PC, so
+  Android's own volume stays as you set it, and each device has its own entry (*Palemu 2*) in your
+  sound mixer. A device that was running while Palemu was updated needs a restart first.
 
 ### Recording the screen
 

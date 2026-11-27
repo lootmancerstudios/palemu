@@ -10,7 +10,7 @@ import os
 import stat
 from typing import BinaryIO, Optional
 
-from ..instance import Instance
+from ..instance import Instance, sound_name
 from .cpus import HOUDINI_FEATURES, cpu_count, cpuinfo_text
 from .util import bind_mount, log, open_beneath
 
@@ -24,6 +24,13 @@ WAYDROID_INIT_EXEC = b"    exec -- /vendor/bin/waydroid-init\n"
 # daemon starts Android again after a reboot.
 ZYGOTE_RESTART_RC = """on property:sys.boot_completed=1 && property:init.svc.zygote=restarting
     setprop sys.powerctl reboot,zygote
+"""
+# A sound server remembers a stream's volume and mute by its application's name, and Waydroid's
+# audio HAL calls itself "Waydroid" on every device: one muted, the next sound of all of them would
+# be. Its PulseAudio client takes properties from the environment, which Android's services get
+# from init (the container's own environment doesn't reach them: init's first stage clears it).
+SOUND_RC = """on early-init
+    export PULSE_PROP_OVERRIDE_application.name "{name}"
 """
 # Bounded reads of guest files, each well above the known builds' sizes
 HWC_MAX = 1 << 20           # the HWCs are under 1 MB
@@ -216,6 +223,14 @@ def write_zygote_restart_rc(inst: Instance) -> None:
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "zygote_restart.rc"), "w") as f:
         f.write(ZYGOTE_RESTART_RC)
+
+
+def write_sound_rc(inst: Instance) -> None:
+    """In the instance's own lower layer: the device's sound gets a name of its own (SOUND_RC)."""
+    d = os.path.join(inst.dir, "overlay/system/etc/init")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "palemu_sound.rc"), "w") as f:
+        f.write(SOUND_RC.format(name=sound_name(inst.id)))
 
 
 def fix_heap(inst: Instance) -> None:

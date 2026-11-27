@@ -712,6 +712,17 @@ class EmulatorStealthTest(unittest.TestCase):
         # the daemon only starts Android again for a reason that begins with "reboot"
         self.assertIn("setprop sys.powerctl reboot,", rc)
 
+    def test_sound_rc_names_the_device_s_sound(self):
+        with tempfile.TemporaryDirectory() as d:
+            inst = Instance.new("4", 4, 1000, "", {}, {})
+            with mock.patch.object(Instance, "dir", d):
+                fixes.write_sound_rc(inst)
+            with open(os.path.join(d, "overlay/system/etc/init/palemu_sound.rc")) as f:
+                rc = f.read()
+        # before any service starts, and for all of them: the audio HAL takes it from its environment
+        self.assertEqual(rc.splitlines(), ["on early-init",
+                                           '    export PULSE_PROP_OVERRIDE_application.name "Palemu 4"'])
+
     def test_fix_heap_caps_waydroid_init_heap(self):
         with tempfile.TemporaryDirectory() as d:
             inst = Instance.new("4", 4, 1000, "", {}, {})

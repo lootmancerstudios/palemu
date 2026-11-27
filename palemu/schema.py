@@ -244,6 +244,9 @@ SETTINGS = {
             "gets a smaller share of the CPU (at most half its cores); full speed again when clicked, and "
             "while a macro or input sync drives it"),
     "fps_counter": (_choice(("on", "off")), "off", "show frames per second on the picture"),
+    "mute": (_choice(("off", "background", "on")), "off", "its sound on the PC: off (it plays) | background "
+             "(silent while its window isn't the one in front) | on (always silent); Android's own volume "
+             "is left alone"),
     "shared_folder": (_shared_folder, "on", "a PC folder shown in Android's storage as PC, to move files in and "
                       "out: on (Palemu in your home folder, the same for every device) | off | a folder's full path"),
     "performance": (_choice(PERFORMANCE), "custom", "a preset for cpus and memory, sized to this PC: "

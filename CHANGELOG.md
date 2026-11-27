@@ -12,6 +12,12 @@
   shows its new size a few seconds later (on Android 11 it is its old self for those seconds).
 - Changes in the folders inside it are noticed like those at its top.
 
+**Sound**
+- A device can be silent while its window isn't the one in front, or always: *Sound* in its
+  settings (`mute`: off, background or on). Android's own volume is left alone.
+- Each device's sound has its own name on the PC (*Palemu 2*, not *Waydroid* for all of them), so
+  a sound mixer shows them apart and remembers each one's volume.
+
 **Devices**
 - Several devices in one step: *How many* in the New device and Clone dialogs, and `--count` on
   `palemu create` and `palemu clone`. They are named after the name given (*Farm 1*, *Farm 2*, …),

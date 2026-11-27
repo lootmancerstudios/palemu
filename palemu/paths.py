@@ -82,6 +82,12 @@ def user_runtime_dir(iid: str, xdg_runtime_dir: Optional[str] = None) -> str:
     return os.path.join(base, "palemu", iid)
 
 
+def user_state_dir() -> str:
+    """Where the user's sessions keep what they must remember from one run to the next."""
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "palemu")
+
+
 def user_cache_dir() -> str:
     """Logs of the user's sessions and their windows."""
     base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")

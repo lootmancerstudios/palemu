@@ -30,6 +30,7 @@ from .apps import AppEntriesMixin
 from .eco import EcoMixin
 from .location import LocationMixin
 from .recording import RecordingMixin
+from .sound import SoundMixin
 from .nested import NestedMixin
 from .notices import notify
 from .prompts import PromptsMixin
@@ -66,7 +67,7 @@ def pulse_socket() -> str:
 
 
 class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesMixin, AdbMixin, EcoMixin,
-              RecordingMixin, LocationMixin, SharedMixin):
+              RecordingMixin, LocationMixin, SharedMixin, SoundMixin):
     """One device's session, from its start to its stop."""
 
     def __init__(self, iid: str, background: bool = False):
@@ -77,6 +78,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.recording_init()
         self.location_init()
         self.shared_init()
+        self.sound_init()
         self.inst = Instance.load(iid)
         self.loop = GLib.MainLoop()
         self.proxy = None
@@ -128,6 +130,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         syncgroup.drop_alone(self.iid)      # a group of this device alone, left from before
         wl = self.start_proxy(upstream, cpu_buffers=self.copied)
         self.window_settings()
+        self.sound_apply()
         self._loc_write_state()            # the Location window shows where it was
         desktop.write_launcher(self.iid, self.inst.name)    # rewritten only when it changed (a new icon)
         self.session = self.session_dict(wl)
@@ -157,6 +160,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
             receive(self.adb_sync, name)
         receive(self.on_config, "ConfigChanged")
         receive(lambda iid: str(iid) == self.iid and self.window_settings(), "ConfigChanged")
+        receive(lambda iid: str(iid) == self.iid and self.sound_apply(), "ConfigChanged")
         receive(lambda iid: str(iid) == self.iid and getattr(self, "unlocked", False) and self.shared_watch(),
                 "ConfigChanged")
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -260,6 +264,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
             self.stop_recording()       # the file is finished, not cut off
         self.location_cleanup()
         self.shared_cleanup()
+        self.sound_cleanup()
         syncgroup.drop_alone(self.iid)
         self.stop_renderer()
         if getattr(self, "rotation_w", None) is not None:
