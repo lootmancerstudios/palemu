@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 **Setup**
 - Ubuntu: setup installs only the packages that are missing. Before, it named every package it
