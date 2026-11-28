@@ -3,6 +3,7 @@
 that mounts it (its checks; the mount itself needs root and a running device), and what has
 Android read a file changed on the PC as it is now."""
 import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -378,8 +379,104 @@ class ChangedFilesTest(unittest.TestCase):
 
     def test_a_file_is_opened_with_nothing_to_write_and_only_if_it_is_still_there(self):
         self.assertIn('if [ -f "$2" ]; then', sharing.OPENS)
-        self.assertIn("/system/bin/content write --uri content://media/external/file/$1 < /dev/null &", sharing.OPENS)
-        self.assertNotIn("{", sharing.OPENS)
+        self.assertIn("/system/bin/content write --uri content://media/external/file/$1 < /dev/null\n", sharing.OPENS)
+        self.assertIn('one "$1" "$2" < "$2" &', sharing.OPENS)
+        self.assertIn('= "0 700" ] && rm -f "$1"', sharing.OPENS)
+        self.assertNotIn("{files}", sharing.OPENS)
+        self.assertNotIn("{mode}", sharing.OPENS)
+
+
+class OpensTest(unittest.TestCase):
+    """OPENS itself, run here with a stand-in for Android's `content`: what it does to a file's
+    path while the file is being opened, and what is at the path afterwards."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.folder = os.path.join(self.dir.name, "PC")
+        os.mkdir(self.folder)
+        self.meanwhile = os.path.join(self.dir.name, "meanwhile")       # id -> what happens during its open
+        os.mkdir(self.meanwhile)
+        self.content = os.path.join(self.dir.name, "content")
+        with open(self.content, "w") as f:
+            f.write('#!/bin/sh\nid=${3##*/}\necho "$id" >> "%s/opened"\np=$(cat "%s/$id.path")\n. "%s/$id"\n'
+                    'exit 0\n' % (self.dir.name, self.meanwhile, self.meanwhile))
+        os.chmod(self.content, 0o755)
+        self.args = []
+
+    def file(self, fid, name, meanwhile="", text="as it was", there=True):
+        path = os.path.join(self.folder, name)
+        if there:
+            with open(path, "w") as f:
+                f.write(text)
+        with open(os.path.join(self.meanwhile, str(fid)), "w") as f:
+            f.write(meanwhile + "\n")                  # a line of shell, the file's path in $p
+        with open(os.path.join(self.meanwhile, str(fid) + ".path"), "w") as f:
+            f.write(path)
+        self.args += [str(fid), path]
+        return path
+
+    def run_opens(self):
+        script = sharing.OPENS.replace("/system/bin/content", self.content)
+        r = subprocess.run(["/bin/sh", "-c", script, "sh"] + self.args, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        try:
+            with open(os.path.join(self.dir.name, "opened")) as f:
+                return sorted(f.read().split())
+        except FileNotFoundError:
+            return []
+
+    @staticmethod
+    def read(path):
+        with open(path) as f:
+            return f.read()
+
+    def test_a_file_that_stays_is_opened_and_left_as_it_is(self):
+        paths_ = [self.file(i, "f%d.txt" % i) for i in range(1, 7)]      # more than are opened at a time
+        self.assertEqual(self.run_opens(), ["1", "2", "3", "4", "5", "6"])
+        self.assertEqual([self.read(p) for p in paths_], ["as it was"] * 6)
+
+    def test_a_file_gone_before_the_look_isn_t_opened(self):
+        path = self.file(1, "gone.txt", there=False)
+        self.assertEqual(self.run_opens(), [])
+        self.assertFalse(os.path.exists(path))
+
+    def test_the_file_the_open_made_in_place_of_one_deleted_meanwhile_is_removed(self):
+        made = 'rm "$p"; (umask 077; : > "$p"; chmod 700 "$p")'
+        path = self.file(1, "download.part", made)
+        kept = self.file(2, "kept.txt")
+        self.assertEqual(self.run_opens(), ["1", "2"])
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.read(kept), "as it was")
+
+    def test_a_file_deleted_meanwhile_that_the_open_didn_t_make_again_stays_gone(self):
+        path = self.file(1, "a.txt", 'rm "$p"')
+        self.run_opens()
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_file_saved_again_meanwhile_under_the_same_name_is_kept(self):
+        path = self.file(1, "notes.txt", 'echo new > "$p.tmp"; chmod 700 "$p.tmp"; mv "$p.tmp" "$p"')
+        self.run_opens()
+        self.assertEqual(self.read(path), "new\n")
+
+    def test_an_empty_file_the_pc_made_meanwhile_under_the_same_name_is_kept(self):
+        path = self.file(1, "log.txt", 'rm "$p"; (umask 022; : > "$p")')
+        self.run_opens()
+        self.assertEqual(self.read(path), "")
+
+    def test_a_file_emptied_meanwhile_is_the_same_file_and_is_kept(self):
+        path = self.file(1, "run.sh", ': > "$p"; chmod 700 "$p"')
+        self.run_opens()
+        self.assertEqual(self.read(path), "")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+
+    def test_names_with_spaces_and_quotes(self):
+        made = 'rm "$p"; (umask 077; : > "$p"; chmod 700 "$p")'
+        gone = self.file(1, "it's a $HOME *.part", made)
+        kept = self.file(2, "it's a $HOME *.txt")
+        self.run_opens()
+        self.assertFalse(os.path.exists(gone))
+        self.assertEqual(self.read(kept), "as it was")
 
     def test_ids_from_the_index(self):
         rows = ("Row: 0 _id=1000000055, _data=/storage/emulated/0/PC/a, b=c.txt\n"

@@ -60,19 +60,30 @@ FILES = "content://media/external/file"
 REFRESH_MAX = 200                   # files opened in one go; the rest wait for the next scan
 REFRESH_FILE_S = 5                  # at most, for one of them
 AGAIN_S = (15, 30, 60, 120, 300)    # after a refresh, the next looks; then every 300 s while a file isn't right
+MADE_MODE = "700"                   # what the media provider gives a file it makes
 # Open each file (its id, then its path, as arguments) for writing through the media provider,
 # with nothing to write: a few at a time, since each is a program of Android's to start. One that
-# is gone by now is left alone: the open would make it again, empty.
-OPENS = """n=0
+# is gone by now is left alone: the open would make it again, empty. One that goes after that,
+# before the open reaches it, is made again all the same, so each file is held open meanwhile
+# (as the input of `one`): what is at its path afterwards is the file the open made if it is
+# another file than the one held, empty, and has the mode the media provider gives. That one is
+# removed; any other file is the PC's and is left as it is.
+OPENS = """one() {{
+    held=$(stat -L -c %i /proc/self/fd/0) || return
+    /system/bin/content write --uri {files}/$1 < /dev/null
+    set -- "$2" $(stat -c '%i %s %a' "$2" 2>/dev/null)
+    [ $# -eq 4 ] && [ "$2" != "$held" ] && [ "$3 $4" = "0 {mode}" ] && rm -f "$1"
+}}
+n=0
 while [ $# -ge 2 ]; do
     if [ -f "$2" ]; then
-        /system/bin/content write --uri {files}/$1 < /dev/null &
+        one "$1" "$2" < "$2" &
         n=$((n + 1)); [ $((n % 4)) -eq 0 ] && wait
     fi
     shift 2
 done
 wait
-""".format(files=FILES)
+""".format(files=FILES, mode=MADE_MODE)
 # Each file in the folder, as it is and then as Android's storage has it: "SIZE TIME ./PATH" lines
 # (the time it last changed), the two lists parted by a "//" line. Before them, "uncached" where
 # the overlay is.
@@ -354,9 +365,8 @@ class Shares:
         all. It opens a file by its entry in the index, hence the ids. Returns how many files
         weren't as they are (one not in the index yet isn't opened: the next look finds it there).
 
-        The open would make a file that isn't there. So one deleted on the PC in the moment
-        between the look (OPENS) and the open comes back, empty: a fraction of a second, for a
-        file that had just changed."""
+        The open would make a file that isn't there: one deleted on the PC in the moment
+        between the look and the open. OPENS takes that file out again."""
         if not self._shared(iid):
             return 0
         names = stale(attach(iid, ["/system/bin/sh", "-c", STATE], check=False, timeout=SCAN_TIMEOUT_S).stdout or "")
