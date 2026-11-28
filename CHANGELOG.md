@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Graphics**
+- NVIDIA on a kernel before 6.19: devices on Android 11, 13 and 16 render on the CPU instead of
+  refusing to start.
+
 ## 0.6.0
 
 **Shared folder**

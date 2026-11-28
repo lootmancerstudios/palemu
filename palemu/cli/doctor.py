@@ -101,7 +101,8 @@ def _graphics(r: Report) -> None:
     node = gpu.host_gpu()
     if gpu.nvidia_display() or (not node and any(g.driver == "nvidia" for g in gpu.gpus())):
         where = "the desktop is on NVIDIA" if gpu.nvidia_display() else "no GPU shows the desktop"
-        r.check(os.path.exists("/dev/nvidiactl"), where + ": devices render on NVIDIA (Graphics: auto)",
+        on = "NVIDIA" if gpu.vkms_supported() else "the CPU until the kernel is 6.19 or newer"
+        r.check(os.path.exists("/dev/nvidiactl"), where + ": devices render on {} (Graphics: auto)".format(on),
                 where + ", and NVIDIA's proprietary driver is missing: devices render in software")
         r.check(find_library("epoxy") and find_library("gbm"),
                 "libepoxy and libgbm (NVIDIA's renderer, other GPUs' frames)",

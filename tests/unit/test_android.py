@@ -333,9 +333,9 @@ class GpuTest(unittest.TestCase):
     NV = gpu.Gpu("0000:01:00.0", "GPU 0: NVIDIA GeForce RTX 5060 Ti", "nvidia", "/dev/dri/renderD128")
     AMD = gpu.Gpu("0000:11:00.0", "GPU 1: AMD Radeon Graphics", "amdgpu", "/dev/dri/renderD129")
 
-    def modes(self, android, nvidia_desktop, igpu, settings=("auto", "software"), driver=None):
+    def modes(self, android, nvidia_desktop, igpu, settings=("auto", "software"), driver=None, vkms=True):
         exists, driver = os.path.exists, nvidia_desktop if driver is None else driver
-        with mock.patch.multiple(gpu, nvidia_display=lambda: nvidia_desktop,
+        with mock.patch.multiple(gpu, nvidia_display=lambda: nvidia_desktop, vkms_supported=lambda: vkms,
                                  host_gpu=lambda: self.AMD.node if igpu else None,
                                  gpus=lambda: [self.NV, self.AMD]), \
                 mock.patch.object(gpu.os.path, "exists",
@@ -346,6 +346,15 @@ class GpuTest(unittest.TestCase):
         self.assertEqual(self.modes("13", True, True), [("nvidia", None), ("software", None)])
         self.assertEqual(self.modes("17", True, True), [("nvidia", None), ("vkms", None)])
         self.assertEqual(self.modes("11", True, True), [("nvidia", None), ("software", None)])
+
+    def test_nvidia_on_a_kernel_without_the_hidden_device(self):
+        """Before Linux 6.19: what can render the stock way does, on the CPU."""
+        for android in ("11", "13", "16"):
+            self.assertEqual(self.modes(android, True, True, vkms=False)[0], ("software", None))
+        for android in ("14", "15", "17"):      # they start with the error that says what's needed
+            self.assertEqual(self.modes(android, True, True, vkms=False)[0], ("nvidia", None))
+        self.assertEqual(self.modes("13", True, True, ("0000:01:00.0",), vkms=False), [("nvidia", None)])   # picked
+        self.assertEqual(self.modes("13", False, False, driver=True, vkms=False)[0], ("software", None))
 
     def test_desktop_on_another_gpu_or_none(self):
         self.assertEqual(self.modes("16", False, True)[0], ("gpu", None))       # stock Waydroid's pick

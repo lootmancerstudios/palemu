@@ -148,7 +148,12 @@ def mode(android: Optional[str], setting: str) -> tuple:
     # drive no screen, and the session copies the frames, PrepareGpu)
     if setting == "auto" and known and catalog.get(android, "nvidia") \
             and os.path.exists("/dev/nvidiactl") and (nvidia_display() or not host_gpu()):
-        return "nvidia", None
+        # NVIDIA's path draws into a hidden vkms device, which older kernels can't make. There a
+        # version that renders the stock way does so, on the CPU; the others say what they need
+        # when they start (graphics.vkms_card)
+        if vkms_supported() or catalog.get(android, "software", True) is not True:
+            return "nvidia", None
+        return "software", None
     if setting == "auto" and host_gpu() and not nvidia_display():
         return "gpu", None
     return ("vkms" if known and catalog.get(android, "software", True) == "vkms" else "software"), None
