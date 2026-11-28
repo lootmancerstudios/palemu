@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 **Shared folder**
 - *Palemu* in the home folder appears in every device's storage as *PC*: files go in and out
