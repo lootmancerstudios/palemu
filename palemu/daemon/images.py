@@ -29,6 +29,7 @@ from .util import download, log, mount_image, run, umount_tree
 CURRENT = os.path.join(paths.IMAGES_DIR, "current")
 lock = threading.RLock()            # the store's sets and `current`; held while a device picks its set
 _install_lock = threading.Lock()    # downloads (minutes): never under `lock`, starts must not wait
+STOCK_WAIT_S = 60                   # how long an install waits for stock Waydroid to finish its images
 
 
 def stock_image_id(cfg=None) -> str:
@@ -112,7 +113,7 @@ def _sync() -> str:
             raise RuntimeError("stock image {} not found; run 'waydroid init' first".format(os.path.join(src, f)))
     dst = image_dir(iid)
     if not os.path.isdir(dst):
-        tmp = dst + ".tmp"
+        tmp = dst + ".stock.tmp"        # not install()'s folder: neither clears the other's away
         shutil.rmtree(tmp, ignore_errors=True)
         os.makedirs(tmp)
         for f in ("system.img", "vendor.img"):
@@ -123,7 +124,7 @@ def _sync() -> str:
         # channel: an official GAPPS set is reused for devices of its version (install)
         _write_cfg(tmp, sdk=sdk, built=cfg["waydroid"].get("system_datetime", "0"), stock="true",
                    channel=cfg["waydroid"].get("system_ota", ""))
-        os.rename(tmp, dst)
+        _appear(tmp, dst)
     if current_id() != iid:
         tmp_link = CURRENT + ".tmp"
         if os.path.lexists(tmp_link):
@@ -131,6 +132,37 @@ def _sync() -> str:
         os.symlink(iid, tmp_link)
         os.replace(tmp_link, CURRENT)
     return iid
+
+
+def _appear(tmp: str, d: str) -> bool:
+    """Move a finished set into place. False, with tmp gone, when the same build got there first
+    (stock's copy and a download of it, side by side)."""
+    try:
+        os.rename(tmp, d)
+        return True
+    except OSError:
+        if not os.path.isfile(os.path.join(d, "system.img")):
+            raise
+        shutil.rmtree(tmp, ignore_errors=True)
+        return False
+
+
+def _adopt_stock(sid: str) -> None:
+    """Stock Waydroid has this very build and the store doesn't yet, as on a first setup, where
+    Waydroid fetched it a moment ago: its images are copied, not downloaded a second time. A
+    stock install still writing them is waited for; one that takes longer is left alone."""
+    if sid != stock_image_id() or os.path.isdir(image_dir(sid)):
+        return
+    for _ in range(STOCK_WAIT_S):
+        if not stock_busy():
+            break
+        time.sleep(1)
+    else:
+        return
+    try:
+        sync()
+    except (RuntimeError, OSError) as e:
+        log.warning("stock Waydroid's images weren't copied (%s): downloading that build", e)
 
 
 def stock_is_newer() -> bool:
@@ -234,6 +266,7 @@ def install(key: str) -> str:
     with _install_lock:
         sid, built, sources = _build(key)
         d = image_dir(sid)
+        _adopt_stock(sid)
         cfg = read_cfg(sid)
         if cfg.get("android") == key:
             return sid
@@ -251,8 +284,9 @@ def install(key: str) -> str:
         if v.get("gapps") == "mtg14":
             gapps.mtg_layer()
         _write_cfg(work, android=key, sdk=v["sdk"], built=built, channel=channel, stock=cfg.get("stock", "false"))
-        if work != d:
-            os.rename(work, d)
+        if work != d and not _appear(work, d):
+            _write_cfg(d, android=key, sdk=v["sdk"], built=built, channel=channel,
+                       stock=read_cfg(sid).get("stock", "false"))
         log.info("Android %s installed as image set %s", key, sid)
         return sid
 

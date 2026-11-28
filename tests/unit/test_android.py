@@ -125,6 +125,74 @@ class ImageStoreTest(unittest.TestCase):
         fetch.assert_not_called()
         self.assertEqual(images.read_cfg("1-2"), dict(android="13", sdk="33", built="1", channel=chan, stock="true"))
 
+    def stock_has(self, sid, busy=False):
+        """Stock Waydroid holds build sid; sync() copies it into the store."""
+        chan = catalog.VERSIONS["13"]["ota"][0]
+        for name, value in (("stock_image_id", lambda cfg=None: sid),
+                            ("stock_busy", mock.Mock(side_effect=busy) if isinstance(busy, list) else lambda: busy),
+                            ("sync", mock.Mock(side_effect=lambda: self.make_set(sid, sdk="33", built="1", stock="true",
+                                                                                 channel=chan)))):
+            mock.patch.object(images, name, value).start()
+        mock.patch.object(images.time, "sleep").start()
+        return chan
+
+    def test_stocks_build_is_copied_not_downloaded_again(self):
+        """A first setup: Waydroid fetched this build a moment ago, and the store is empty."""
+        chan = self.stock_has("1-2", busy=[True, True, False])
+        with mock.patch.object(images, "_build", return_value=("1-2", "1", [])), \
+                mock.patch.object(images, "_fetch") as fetch, \
+                mock.patch.object(images, "probe", return_value=(33, 33)):
+            self.assertEqual(images.install("13"), "1-2")
+        fetch.assert_not_called()
+        images.sync.assert_called_once_with()
+        self.assertEqual(images.time.sleep.call_count, 2)       # until stock had finished writing them
+        self.assertEqual(images.read_cfg("1-2"), dict(android="13", sdk="33", built="1", channel=chan, stock="true"))
+
+    def test_another_build_than_stocks_is_downloaded(self):
+        self.stock_has("1-2")
+        with mock.patch.object(images, "_build", return_value=("5-6", "5", [])), \
+                mock.patch.object(images, "_fetch", side_effect=lambda tmp, *a: self.make_set("5-6.tmp")) as fetch, \
+                mock.patch.object(images, "probe", return_value=(33, 33)):
+            self.assertEqual(images.install("13"), "5-6")
+        fetch.assert_called_once()
+        images.sync.assert_not_called()
+
+    def test_a_stock_install_that_stays_busy_is_not_waited_for(self):
+        self.stock_has("1-2", busy=True)
+        with mock.patch.object(images, "_build", return_value=("1-2", "1", [])), \
+                mock.patch.object(images, "_fetch", side_effect=lambda tmp, *a: self.make_set("1-2.tmp")) as fetch, \
+                mock.patch.object(images, "probe", return_value=(33, 33)):
+            self.assertEqual(images.install("13"), "1-2")
+        fetch.assert_called_once()
+        images.sync.assert_not_called()
+        self.assertEqual(images.time.sleep.call_count, images.STOCK_WAIT_S)
+
+    def test_stocks_copy_arriving_during_a_download_of_the_same_build(self):
+        chan = self.stock_has("1-2", busy=True)
+
+        def probe(work, gms=None):          # stock's copy lands while the download is checked
+            self.make_set("1-2", sdk="33", built="1", stock="true", channel=chan)
+            return 33, 33
+        with mock.patch.object(images, "_build", return_value=("1-2", "1", [])), \
+                mock.patch.object(images, "_fetch", side_effect=lambda tmp, *a: self.make_set("1-2.tmp")), \
+                mock.patch.object(images, "probe", side_effect=probe):
+            self.assertEqual(images.install("13"), "1-2")
+        self.assertEqual(os.listdir(self.tmp.name), ["1-2"])
+        self.assertEqual(images.read_cfg("1-2"), dict(android="13", sdk="33", built="1", channel=chan, stock="true"))
+
+    def test_stocks_copy_and_a_download_use_folders_of_their_own(self):
+        with tempfile.TemporaryDirectory() as src:
+            for f in ("system.img", "vendor.img"):
+                open(os.path.join(src, f), "w").close()
+            self.make_set("1-2.tmp")            # a download of the same build, under way
+            cfg = {"waydroid": {"system_datetime": "1", "vendor_datetime": "2", "images_path": src}}
+            with mock.patch.object(images.stock, "load_stock_cfg", return_value=cfg), \
+                    mock.patch.object(images.stock, "stock_images_path", return_value=src), \
+                    mock.patch.object(images, "probe", return_value=(33, 33)):
+                self.assertEqual(images.sync(), "1-2")
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), ["1-2", "1-2.tmp", "current"])
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp.name, "1-2.tmp", "system.img")))
+
     def test_newest_build_of_a_channel(self):
         # two builds with one datetime (Android 17's vendor channel): the file name's date decides
         listing = {"response": [

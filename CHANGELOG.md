@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Setup**
+- The first device of a new install is made from the Android that setup just fetched. Before, the
+  same build was downloaded a second time, and where copying it took a while (ext4) the two got
+  in each other's way and setup ended with an error.
+
 **Graphics**
 - NVIDIA on a kernel before 6.19: devices on Android 11, 13 and 16 render on the CPU instead of
   refusing to start.
