@@ -4,16 +4,18 @@
 # Palemu setup: everything a fresh machine needs, in one go.
 #   sh scripts/setup.sh                 as your normal user; asks for your password when needed
 #   sh scripts/setup.sh --check         only report what would be done, change nothing
-#   sh scripts/setup.sh --yes           don't ask (a kernel is still never installed this way)
-#   sh scripts/setup.sh --with-kernel   NVIDIA on Ubuntu: allow installing the newer HWE kernel
+#   sh scripts/setup.sh --yes           don't ask
+#   sh scripts/setup.sh --with-kernel   NVIDIA on Ubuntu: also install Ubuntu's newer (HWE) kernel
+#                                       beside yours. Without this the kernel is never touched
 #
 # Supported: Ubuntu 24.04 (and its flavours), Arch Linux and its derivatives (CachyOS,
 # EndeavourOS, Manjaro). GPUs: AMD, Intel and NVIDIA (proprietary driver).
 #
 # Safe to run again: every step checks first and skips what is already done. Before changing
 # anything it checks free space and the package manager's health, shows what it will do and
-# asks; it never removes packages. What it adds is written to /var/lib/palemu/install-record,
-# which the uninstaller reads to undo it.
+# asks. It never removes a package, and never installs or changes a kernel, a graphics driver or
+# the boot loader (but the kernel --with-kernel asks for). What it adds is written to
+# /var/lib/palemu/install-record, which the uninstaller reads to undo it.
 set -eu
 
 APP="Palemu"
@@ -28,6 +30,15 @@ WAYDROID_KEY_URL=https://repo.waydro.id/waydroid.gpg
 WAYDROID_KEY_FPR=7CE0331F71E0A238BB1002D70E406D181DCEE19C
 WAYDROID_LIST=/etc/apt/sources.list.d/waydroid.list
 WAYDROID_KEYRING=/usr/share/keyrings/waydroid.gpg
+# apt takes only Waydroid's own packages from that repository, whatever else it may come to hold
+WAYDROID_PIN=/etc/apt/preferences.d/palemu-waydroid
+WAYDROID_NAMES="waydroid waydroid-sensors python3-gbinder libgbinder libgbinder-tools libglibutil"
+# What decides whether the computer starts and shows a picture: kernels, NVIDIA's driver, drivers
+# built on this computer (DKMS), firmware and the boot loader. apt may not install or change one
+# of these as a side effect of installing what Palemu needs
+GUARDED='^(linux-(image|headers|modules|generic|signed|firmware|oem|lowlatency)|nvidia-|libnvidia-|xserver-xorg-video-nvidia|dkms$|.*-dkms$|grub|shim|intel-microcode|amd64-microcode)'
+HWE_KERNEL=linux-generic-hwe-24.04
+BOOT_NEED_MB=500                    # a second kernel and its initramfs in /boot
 NVIDIA_MIN_KERNEL=6.19              # vkms through configfs (gpu.py)
 NEED_GB=12                          # Android's download and images, the store's copy, a device
 NEED_GB_IMAGES=6                    # when Android's images are there already
@@ -41,7 +52,7 @@ for a in "$@"; do
         --yes|-y) YES=1 ;;
         --check) CHECK=1 ;;
         --with-kernel) WITH_KERNEL=1 ;;
-        -h|--help) sed -n '4,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '4,18p' "$0"; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done
@@ -59,9 +70,9 @@ ask() {     # ask "question" -> 0 for yes (the default)
     read -r reply || reply=n
     case "$reply" in ""|y|Y|yes|Yes) return 0 ;; *) return 1 ;; esac
 }
-ask_no() {  # ask_no "question" -> 0 only for an explicit yes; --yes never answers it
-    [ "$YES" = 1 ] && [ "$WITH_KERNEL" = 0 ] && return 1
-    [ "$WITH_KERNEL" = 1 ] && [ "$YES" = 1 ] && return 0
+ask_no() {  # ask_no "question" -> 0 only for an explicit yes (--yes with --with-kernel is one)
+    [ "$WITH_KERNEL" = 1 ] || return 1
+    [ "$YES" = 1 ] && return 0
     printf '    %s [y/N] ' "$1"
     read -r reply || reply=n
     case "$reply" in y|Y|yes|Yes) return 0 ;; *) return 1 ;; esac
@@ -183,7 +194,7 @@ fi
 
 # The packages, and which of them setup adds (the record keeps those)
 if [ "$FAMILY" = ubuntu ]; then
-    PKGS="waydroid python3-gbinder lxc dnsmasq-base iproute2 iptables openssl curl gnupg
+    PKGS="waydroid python3-gbinder lxc dnsmasq-base iproute2 iptables openssl
           python3 python3-dbus python3-gi python3-gi-cairo python3-cairo libepoxy0 libgbm1
           gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-rsvg-2.0 gir1.2-pango-1.0
           adb wl-clipboard weston xclip ffmpeg pulseaudio-utils gir1.2-shumate-1.0"
@@ -198,6 +209,34 @@ fi
 NEW_PKGS=""
 for p in $PKGS; do have_pkg "$p" || NEW_PKGS="$NEW_PKGS $p"; done
 
+# Android's binder driver: in the kernel, a module at hand, or (Ubuntu) in the extra modules of
+# the kernel that is running, which setup then adds. Never another kernel
+binder_ok() { grep -q binder /proc/filesystems 2>/dev/null || [ -e /dev/binderfs/binder-control ]; }
+BINDER_PKG=""
+if [ "$FAMILY" = ubuntu ] && ! binder_ok && ! PATH="$PATH:/usr/sbin:/sbin" modinfo binder_linux >/dev/null 2>&1 &&
+   ! have_pkg "linux-modules-extra-$KERNEL"; then
+    BINDER_PKG="linux-modules-extra-$KERNEL"
+fi
+
+apt_sim() {     # apt_sim ALLOWED PKG...: what apt would do, into $sim. Stops if it would remove a
+                # package, or install or change a guarded one whose name doesn't match ALLOWED
+    allowed="$1"
+    shift
+    # shellcheck disable=SC2086
+    sim="$($APT -s install "$@" 2>&1)" || die "apt can't install $*:
+$(echo "$sim" | tail -5)"
+    removes="$(echo "$sim" | awk '/^Remv /{print $2}' | tr '\n' ' ')"
+    [ -z "$removes" ] || die "installing $* would remove packages ($removes): stopping before installing anything"
+    touched="$(echo "$sim" | awk '/^Inst /{print $2}' | grep -E "$GUARDED" | grep -Ev "$allowed" | tr '\n' ' ')"
+    [ -z "$touched" ] || die "installing $* would also install or change: $touched
+    Setup leaves kernels, graphics drivers and the boot loader alone, so it stops here, before
+    installing anything. Your system has updates waiting that these need: install them first
+    (Software Updater, or: sudo apt update && sudo apt full-upgrade), restart, and run this again"
+}
+fetch() {       # fetch URL FILE, with whichever of curl and wget is here (Ubuntu comes with wget)
+    if command -v curl >/dev/null; then curl -fsSL "$1" -o "$2"; else wget -q "$1" -O "$2"; fi
+}
+
 # --- what will happen -----------------------------------------------------------------------
 step "What setup will do"
 if [ -n "$NEW_PKGS" ]; then
@@ -205,10 +244,14 @@ if [ -n "$NEW_PKGS" ]; then
 else
     echo "    install: nothing new (everything is there)"
 fi
-[ "$FAMILY" = ubuntu ] && [ ! -f "$WAYDROID_LIST" ] && echo "    add the official Waydroid package repository (repo.waydro.id, key checked)"
+[ "$FAMILY" = ubuntu ] && [ ! -f "$WAYDROID_LIST" ] && echo "    add the official Waydroid package repository (repo.waydro.id, key checked),
+      for Waydroid's own packages only"
+[ -n "$BINDER_PKG" ] && echo "    add Ubuntu's extra modules for the kernel you are running ($BINDER_PKG):
+      Android's binder driver is in them"
 [ "$IMAGES_OK" = 1 ] || echo "    download Android 13 with Google Play from Waydroid's server (about 1 GB)"
 echo "    install $APP and start its service"
-echo "    never: remove packages, change your other settings, or touch your files"
+echo "    never: remove a package, install or change a kernel, a graphics driver or the boot
+      loader, change your other settings, or touch your files"
 if [ "$CHECK" = 0 ] && ! ask "Go ahead?"; then
     finished=1
     echo "    Nothing was changed."
@@ -220,14 +263,29 @@ step "Installing what $APP needs"
 if [ "$FAMILY" = ubuntu ]; then
     if [ ! -f "$WAYDROID_LIST" ]; then
         if [ "$CHECK" = 0 ]; then
-            command -v gpg >/dev/null && command -v curl >/dev/null || sudo $APT install -y curl gnupg
+            tools=""
+            command -v gpg >/dev/null || tools="gpg"
+            command -v curl >/dev/null || command -v wget >/dev/null || tools="$tools wget"
+            if [ -n "$tools" ]; then    # to fetch and check the key with
+                sudo $APT update
+                # shellcheck disable=SC2086
+                apt_sim '^$' $tools
+                # shellcheck disable=SC2086
+                sudo $APT install -y --no-remove $tools
+                for p in $tools; do record package "$p"; done
+            fi
             TMPKEY="$(mktemp)"
-            curl -fsSL "$WAYDROID_KEY_URL" -o "$TMPKEY" || die "couldn't download Waydroid's signing key"
+            fetch "$WAYDROID_KEY_URL" "$TMPKEY" || { rm -f "$TMPKEY"; die "couldn't download Waydroid's signing key"; }
             FPR="$(gpg --show-keys --with-colons "$TMPKEY" 2>/dev/null | awk -F: '$1 == "fpr" {print $10; exit}')"
             [ "$FPR" = "$WAYDROID_KEY_FPR" ] || { rm -f "$TMPKEY"; die "Waydroid's signing key isn't the expected one
     (got ${FPR:-nothing}, expected $WAYDROID_KEY_FPR): not adding the repository"; }
             sudo install -Dm644 "$TMPKEY" "$WAYDROID_KEYRING"
             rm -f "$TMPKEY"
+            # only Waydroid's own packages come from it: nothing there can ever take the place of
+            # one of Ubuntu's
+            printf 'Package: *\nPin: origin repo.waydro.id\nPin-Priority: -1\n\nPackage: %s\nPin: origin repo.waydro.id\nPin-Priority: 500\n' \
+                "$WAYDROID_NAMES" | sudo tee "$WAYDROID_PIN" >/dev/null
+            record file "$WAYDROID_PIN"
             echo "deb [signed-by=$WAYDROID_KEYRING] https://repo.waydro.id/ noble main" |
                 sudo tee "$WAYDROID_LIST" >/dev/null
             record repo "$WAYDROID_LIST"
@@ -241,23 +299,24 @@ if [ "$FAMILY" = ubuntu ]; then
     fi
     run $APT update
     if [ -n "$NEW_PKGS" ] && [ "$CHECK" = 0 ]; then
-        # a dry run first: setup never lets apt remove a package or bring in a kernel
+        # A dry run first: setup never lets apt remove a package, or bring in or change a kernel
+        # or a graphics driver. Only what is missing is named: what is installed stays at the
+        # version it has, unless one of the new packages needs it newer
         # shellcheck disable=SC2086
-        sim="$($APT -s install $PKGS 2>&1)" || die "apt can't install what $APP needs:
-$(echo "$sim" | tail -5)"
-        removes="$(echo "$sim" | awk '/^Remv /{print $2}' | tr '\n' ' ')"
-        [ -z "$removes" ] || die "installing would remove packages ($removes): stopping without changing anything"
-        kernels="$(echo "$sim" | awk '/^Inst linux-image-/{print $2}' | tr '\n' ' ')"
-        [ -z "$kernels" ] || die "installing would bring in a kernel ($kernels): stopping without changing anything"
+        apt_sim '^$' $NEW_PKGS
+        updated="$(echo "$sim" | awk '/^Inst / && $3 ~ /^\[/ {print $2}' | tr '\n' ' ')"
+        ok "apt adds $(echo "$sim" | grep -c '^Inst ') packages and removes none"
+        [ -z "$updated" ] || note "already installed, and updated because the new ones need it: $updated"
         LXCNET_BEFORE="$(systemctl is-enabled lxc-net 2>/dev/null || true)"
         # shellcheck disable=SC2086
-        sudo $APT install -y --no-remove $PKGS
+        sudo $APT install -y --no-remove $NEW_PKGS
         for p in $NEW_PKGS; do record package "$p"; done
         # Ubuntu's lxc turns on a bridge of its own (lxcbr0, 10.0.3.0/24) that Palemu doesn't use
-        # and that can clash with a network: back off, as it was before
+        # and that can clash with a network: off again, as it was before. Masked, since lxc.service
+        # asks for it at every boot, disabled or not
         if [ "$LXCNET_BEFORE" != enabled ] && [ "$(systemctl is-enabled lxc-net 2>/dev/null || true)" = enabled ]; then
-            sudo systemctl disable --now lxc-net >/dev/null 2>&1 || true
-            record service-disabled lxc-net
+            sudo systemctl mask --now lxc-net >/dev/null 2>&1 || true
+            record service-masked lxc-net
         fi
     fi
 else
@@ -276,17 +335,22 @@ fi
 # --- kernel ---------------------------------------------------------------------------------
 step "Checking the kernel"
 REBOOT=0
-binder_ok() { grep -q binder /proc/filesystems 2>/dev/null || [ -e /dev/binderfs/binder-control ]; }
 LOADED=0
 if ! binder_ok; then
     run modprobe binder_linux 2>/dev/null && LOADED=1 || true
 fi
-if ! binder_ok && [ "$FAMILY" = ubuntu ]; then
-    note "the Android binder driver is in Ubuntu's extra kernel modules: installing them"
-    if run $APT install -y --no-remove "linux-modules-extra-$KERNEL"; then
-        record package "linux-modules-extra-$KERNEL"
+if ! binder_ok && [ -n "$BINDER_PKG" ]; then
+    if ! apt-cache show "$BINDER_PKG" >/dev/null 2>&1; then
+        note "Ubuntu has no extra modules for this kernel ($BINDER_PKG)"
+    elif [ "$CHECK" = 1 ]; then
+        echo "    would install $BINDER_PKG (modules for the kernel that is running) and load binder_linux"
+    else
+        note "the Android binder driver is in Ubuntu's extra modules for this kernel: installing them"
+        apt_sim "^linux-modules-extra-$KERNEL\$" "$BINDER_PKG"      # these modules, and no kernel
+        sudo $APT install -y --no-remove "$BINDER_PKG"
+        record package "$BINDER_PKG"
+        sudo modprobe binder_linux 2>/dev/null && LOADED=1 || true
     fi
-    run modprobe binder_linux 2>/dev/null && LOADED=1 || true
 fi
 if binder_ok; then
     ok "Android binder driver"
@@ -303,48 +367,118 @@ elif [ "$CHECK" = 0 ]; then
         die "this kernel ($KERNEL) has no Android binder driver: install linux-zen (or CachyOS's kernel), restart,
     and run this again"
     fi
-    die "this kernel ($KERNEL) has no Android binder driver"
+    die "this kernel ($KERNEL) has no Android binder driver. Nothing about your kernel was changed"
 fi
 
+candidate() { apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/{print $2}'; }
+kernel_build() { echo "$1" | sed 's/^\([0-9]*\.[0-9]*\.[0-9]*-[0-9]*\).*/\1/'; }    # 7.0.0-44.44~24.04.1 -> 7.0.0-44
+back_hint() {
+    echo "    If the screen stays black after a restart: restart again, hold Shift (or tap Esc) while"
+    echo "    the computer starts, pick 'Advanced options for Ubuntu' and the kernel ending in $KERNEL."
+}
+
+# NVIDIA on Ubuntu, on a kernel too old for Android's graphics. Setup says what would help, and
+# changes the kernel only with --with-kernel, and then only when all of this holds:
+#   - the computer follows Ubuntu's own kernels (linux-generic), and Ubuntu offers one new enough
+#   - NVIDIA's driver comes ready-made from Ubuntu for exactly that kernel (linux-modules-nvidia-*):
+#     one built on this computer (DKMS) may not build for it, and the new kernel would then start
+#     with no driver (a black or slow screen)
+#   - apt would remove nothing, and leave the NVIDIA driver the running kernel uses as it is
+#   - /boot has room for a second kernel
+# The kernel in use stays installed, and stays in the boot menu.
+ubuntu_nvidia_kernel() {
+    cand="$(candidate linux-image-generic-hwe-24.04)"
+    if [ -z "$cand" ] || [ "$cand" = "(none)" ] || ! version_at_least "$cand" "$NVIDIA_MIN_KERNEL"; then
+        note "Ubuntu doesn't offer a kernel that new yet"
+        return 0
+    fi
+    if have_pkg linux-image-generic-hwe-24.04; then
+        note "that kernel ($(kernel_build "$cand")) comes with your system's own updates, with NVIDIA's driver for
+      it: install them (Software Updater, or: sudo apt update && sudo apt full-upgrade), restart,
+      and run this again"
+        return 0
+    fi
+    if [ "$WITH_KERNEL" = 0 ]; then
+        note "Ubuntu's newer kernel ($(kernel_build "$cand")) would do it. Setup leaves your kernel alone unless
+      you ask for it:  sh $0 --with-kernel
+      (it first checks that NVIDIA's driver exists for that kernel, and keeps the kernel you have)"
+        return 0
+    fi
+    if ! have_pkg linux-image-generic; then
+        note "this computer doesn't follow Ubuntu's standard kernel (linux-generic): leaving its kernel alone"
+        return 0
+    fi
+    mine="$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-modules-nvidia-*-generic' 2>/dev/null |
+            awk '$2 == "install" && $3 == "ok" && $4 == "installed" {print $1}' |
+            grep -E '^linux-modules-nvidia-[0-9]+(-server)?(-open)?-generic$' || true)"
+    if [ -z "$mine" ]; then
+        note "NVIDIA's driver here isn't one of Ubuntu's ready-made ones (linux-modules-nvidia-*): it is built
+      on this computer for each kernel, and may not build for the new one. Leaving the kernel alone"
+        return 0
+    fi
+    extra=""
+    for m in $mine; do
+        have="$(candidate "$m-hwe-24.04")"
+        if [ "$(kernel_build "${have:-none}")" != "$(kernel_build "$cand")" ]; then
+            note "Ubuntu has no NVIDIA driver for its newer kernel that matches yours ($m): the new kernel
+      would start without one. Leaving the kernel alone"
+            return 0
+        fi
+        extra="$extra $m-hwe-24.04"
+    done
+    boot_kb="$(df -Pk /boot 2>/dev/null | awk 'NR == 2 {print $4}')"
+    if [ "${boot_kb:-0}" -lt $((BOOT_NEED_MB * 1024)) ]; then
+        note "/boot has $((${boot_kb:-0} / 1024)) MB free; a second kernel needs about $BOOT_NEED_MB MB. Leaving the kernel alone"
+        return 0
+    fi
+    # shellcheck disable=SC2086
+    sim="$($APT -s install $HWE_KERNEL $extra 2>&1)" || {
+        note "apt can't install Ubuntu's newer kernel ($(echo "$sim" | tail -1)). Leaving the kernel alone"
+        return 0; }
+    if echo "$sim" | grep -q '^Remv '; then
+        note "installing Ubuntu's newer kernel would remove packages. Leaving the kernel alone"
+        return 0
+    fi
+    # the driver's other half (its libraries) may not change: the kernel in use needs it as it is
+    changed="$(echo "$sim" | awk '/^Inst / && $3 ~ /^\[/ {print $2}' |
+               grep -E '^(nvidia-|libnvidia-|xserver-xorg-video-nvidia)' | tr '\n' ' ')"
+    if [ -n "$changed" ]; then
+        note "NVIDIA's driver has an update waiting ($changed). Install your system's updates first
+      (Software Updater), restart, and run this again with --with-kernel"
+        return 0
+    fi
+    if [ "$CHECK" = 1 ]; then
+        echo "    would install, after asking: $HWE_KERNEL$extra"
+        return 0
+    fi
+    echo "    Ubuntu's newer kernel ($(kernel_build "$cand")) can be installed beside the one you have, with NVIDIA's"
+    echo "    driver for it:  $HWE_KERNEL$extra"
+    echo "    Your kernel ($KERNEL) stays installed, and you restart afterwards."
+    back_hint
+    if ! ask_no "Install it?"; then
+        note "kernel left as it is: Android will draw on the CPU on this computer"
+        return 0
+    fi
+    # shellcheck disable=SC2086
+    if ! sudo $APT install -y --no-remove $HWE_KERNEL $extra; then
+        printf '\n%sThe kernel install did not finish%s (apt says why, above).\n' "$R" "$N" >&2
+        echo "    The kernel you are running ($KERNEL) is still installed. Before you restart, let apt" >&2
+        echo "    finish:  sudo dpkg --configure -a && sudo apt-get install -f" >&2
+        back_hint >&2
+        die "the kernel install did not finish"
+    fi
+    record package "$HWE_KERNEL"
+    for m in $extra; do record package "$m"; done
+    REBOOT=1
+}
+
 if [ "$NVIDIA" = 1 ] && ! version_at_least "$KERNEL" "$NVIDIA_MIN_KERNEL"; then
+    note "NVIDIA needs Linux $NVIDIA_MIN_KERNEL or newer for Android's graphics; this is $KERNEL.
+      Until then Android draws on the CPU here: everything works, but games are slow"
     if [ "$FAMILY" = ubuntu ]; then
-        note "NVIDIA needs Linux $NVIDIA_MIN_KERNEL or newer for Android's graphics; this is $KERNEL."
-        # Ubuntu's HWE kernel, if apt offers one new enough, and the NVIDIA driver for it: without
-        # its modules the new kernel would start with no NVIDIA driver (a black or slow screen)
-        cand="$(apt-cache policy linux-image-generic-hwe-24.04 2>/dev/null | awk '/Candidate:/{print $2}')"
-        extra=""
-        driver_ok=0
-        if dpkg-query -W -f='${Status}\n' 'nvidia-dkms-*' 2>/dev/null | grep -q "install ok installed"; then
-            driver_ok=1     # DKMS builds the driver for every new kernel (the headers come with it)
-        else
-            ver="$(dpkg-query -W -f='${Package}\n' 'linux-modules-nvidia-*-generic' 2>/dev/null |
-                   sed -n 's/^linux-modules-nvidia-\([0-9]*\)-generic$/\1/p' | head -1)"
-            if [ -n "$ver" ] && apt-cache show "linux-modules-nvidia-$ver-generic-hwe-24.04" >/dev/null 2>&1; then
-                extra="linux-modules-nvidia-$ver-generic-hwe-24.04"
-                driver_ok=1
-            fi
-        fi
-        if [ -z "$cand" ] || [ "$cand" = "(none)" ] || ! version_at_least "$cand" "$NVIDIA_MIN_KERNEL"; then
-            note "Ubuntu doesn't offer a kernel that new yet: Android will draw on the CPU on this machine"
-        elif [ "$driver_ok" = 0 ]; then
-            note "couldn't find NVIDIA's driver for Ubuntu's newer kernel, so it isn't installed (the new
-      kernel would start without it). Android will draw on the CPU on this machine"
-        elif [ "$CHECK" = 1 ]; then
-            echo "    would offer: Ubuntu's HWE kernel $cand${extra:+ and $extra} (only with --with-kernel or a yes)"
-        elif ask_no "Install Ubuntu's newer kernel ($cand${extra:+, with NVIDIA's driver for it}) and restart afterwards?"; then
-            # shellcheck disable=SC2086
-            sudo $APT install -y --no-remove linux-generic-hwe-24.04 $extra
-            record package linux-generic-hwe-24.04
-            [ -n "$extra" ] && record package "$extra"
-            REBOOT=1
-            note "Your current kernel stays installed. If the screen stays black after the restart:
-      restart again, hold Shift (or tap Esc) while the computer starts, pick
-      'Advanced options for Ubuntu' and the kernel ending in $KERNEL."
-        else
-            note "kernel left as it is: Android will draw on the CPU on this machine"
-        fi
+        ubuntu_nvidia_kernel
     else
-        note "NVIDIA needs Linux $NVIDIA_MIN_KERNEL or newer; this is $KERNEL: update your kernel for GPU graphics"
+        note "update your kernel for GPU graphics"
     fi
 else
     ok "kernel $KERNEL"

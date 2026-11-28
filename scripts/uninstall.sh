@@ -4,7 +4,7 @@
 #   --purge      also delete every instance (all their Android data) and the image store
 #   --stop-only  only stop everything and remove per-user launchers (the .deb's prerm)
 #   --undo-setup also undo what scripts/setup.sh added (its record in /var/lib/palemu): the
-#                Waydroid repository and key, the binder autoload file, services it switched;
+#                Waydroid repository, its key and pin, the binder autoload file, services it switched;
 #                the packages it installed are listed with the command to remove them
 # install.sh copies this script to PREFIX/lib/palemu/uninstall.sh (the GUI runs
 # it from there through pkexec); PREFIX then defaults to the one it was installed to.
@@ -196,7 +196,7 @@ undo_setup() {
         case "$kind" in
             repo|key|file)
                 case "$value" in
-                    /etc/apt/sources.list.d/waydroid.list|/usr/share/keyrings/waydroid.gpg|/etc/modules-load.d/palemu.conf)
+                    /etc/apt/sources.list.d/waydroid.list|/usr/share/keyrings/waydroid.gpg|/etc/modules-load.d/palemu.conf|/etc/apt/preferences.d/palemu-waydroid)
                         rm -f "$value" && echo "  removed $value" ;;
                     *) echo "  left $value (not one setup makes)" ;;
                 esac ;;
@@ -206,6 +206,9 @@ undo_setup() {
             service-disabled)
                 [ "$value" = lxc-net ] && systemctl enable --now lxc-net >/dev/null 2>&1 &&
                     echo "  switched $value back on" ;;
+            service-masked)
+                [ "$value" = lxc-net ] && systemctl unmask lxc-net >/dev/null 2>&1 &&
+                    systemctl start lxc-net >/dev/null 2>&1 && echo "  switched $value back on" ;;
         esac
     done
     pkgs="$(echo "$SETUP_RECORD" | awk '$1 == "package" {printf " %s", $2}')"

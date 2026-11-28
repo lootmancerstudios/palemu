@@ -1,0 +1,344 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""scripts/setup.sh on a pretend Ubuntu 24.04.
+
+The script itself runs, in a sandbox (bwrap) where the system's name, its GPU and its kernel are
+stand-ins, and every command that would change something only writes down what it was asked. What
+setup may never do to a computer is checked here: remove a package, update what is installed, or
+bring in a kernel or a graphics driver that wasn't asked for.
+"""
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SETUP = ROOT / "scripts" / "setup.sh"
+
+GA = "6.8.0-151-generic"                # Ubuntu 24.04's first kernel line
+HWE = "7.0.0-44.44~24.04.1"             # and its newer one
+DESKTOP = """python3 python3-dbus python3-gi python3-gi-cairo python3-cairo libepoxy0 libgbm1
+    gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-rsvg-2.0 gir1.2-pango-1.0 iproute2 iptables openssl
+    dnsmasq-base linux-image-generic linux-modules-extra-""" + GA
+CANDIDATES = {"linux-image-generic-hwe-24.04": HWE,
+              "linux-modules-nvidia-580-generic-hwe-24.04": HWE,
+              "linux-modules-nvidia-580-open-generic-hwe-24.04": HWE,
+              "linux-modules-nvidia-470-generic-hwe-24.04": "6.11.0-29.29~24.04.1+3",
+              "linux-modules-extra-" + GA: "6.8.0-151.151"}
+SIM = """NOTE: This is only a simulation!
+Inst libglibutil (1.0.80 mrcyjanek:noble [amd64])
+Inst libgbinder (1.1.45 mrcyjanek:noble [amd64])
+Inst waydroid (1.6.3 mrcyjanek:noble [all])
+Conf waydroid (1.6.3 mrcyjanek:noble [all])
+"""
+SIM_KERNEL = """Inst linux-modules-7.0.0-44-generic (7.0.0-44.44~24.04.1 Ubuntu:24.04/noble-updates [amd64])
+Inst linux-image-7.0.0-44-generic (7.0.0-44.44~24.04.1 Ubuntu:24.04/noble-updates [amd64])
+Inst linux-modules-nvidia-580-7.0.0-44-generic (7.0.0-44.44~24.04.1 Ubuntu:24.04/noble-updates [amd64])
+Inst linux-generic-hwe-24.04 (7.0.0-44.44~24.04.1 Ubuntu:24.04/noble-updates [amd64])
+"""
+
+STAND_INS = {
+    # what runs as root: written down, and only the stand-ins below ever run
+    "sudo": r'''echo "$*" >> "$T/log"
+case "$1" in
+    tee) cat > /dev/null ;;
+    apt-get) shift; exec apt-get "$@" ;;
+    modprobe) [ -f "$T/modules-extra" ] || exit 1
+              printf 'nodev\tbinder\n' >> /proc/filesystems ;;
+esac
+exit 0''',
+    "apt-get": r'''sim=0
+for a in "$@"; do [ "$a" = -s ] && sim=1; done
+case " $* " in
+    *" update "*) exit 0 ;;
+    *" linux-generic-hwe-24.04 "*) kind=kernel ;;
+    *" linux-modules-extra-"*) kind=extra ;;
+    *) kind=main ;;
+esac
+if [ "$sim" = 1 ]; then cat "$T/sim.$kind" 2>/dev/null; exit 0; fi
+[ ! -f "$T/fail.$kind" ] || exit 100
+[ "$kind" != extra ] || : > "$T/modules-extra"
+[ "$kind" != main ] || : > "$T/lxc-net"      # Ubuntu's lxc switches its bridge on
+exit 0''',
+    "apt-cache": r'''v="$(awk -v p="$2" '$1 == p {print $2}' "$T/candidates")"
+case "$1" in
+    policy) printf '%s:\n  Installed: (none)\n  Candidate: %s\n' "$2" "${v:-(none)}" ;;
+    show) [ -n "$v" ] ;;
+esac''',
+    "dpkg-query": r'''case "$2" in
+    '-f=${Status}') grep -qxF -- "$3" "$T/installed" && printf 'install ok installed' ;;
+    *) while read -r p; do
+           # shellcheck disable=SC2254
+           case "$p" in $3) echo "$p install ok installed" ;; esac
+       done < "$T/installed" ;;
+esac''',
+    "dpkg": "exit 0",
+    "df": r'''free=500000000
+[ "$2" != /boot ] || free="$(cat "$T/boot-kb")"
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 1 1 %s 1%% %s\n' "$free" "$2"''',
+    "uname": r'''if [ "$1" = -m ]; then echo x86_64; else cat "$T/kernel"; fi''',
+    "modinfo": r'''[ -f "$T/modinfo-binder" ]''',
+    "systemctl": r'''case "$1 $2" in
+    "is-enabled waydroid-container") echo enabled ;;
+    "is-enabled lxc-net") [ -f "$T/lxc-net" ] && echo enabled || echo not-found ;;
+esac''',
+    "curl": r'''echo key > "$4"''',
+    "gpg": r'''echo "fpr:::::::::7CE0331F71E0A238BB1002D70E406D181DCEE19C:"''',
+    "waydroid": r'''echo "waydroid $*" >> "$T/log"''',
+    "palemu": r'''printf 'ID NAME\n1 Account\n' ''',
+}
+
+
+def sandbox_works() -> bool:
+    if not shutil.which("bwrap") or not os.path.isdir("/sys/class/drm"):
+        return False
+    return subprocess.run(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"],
+                          capture_output=True).returncode == 0
+
+
+@unittest.skipUnless(sandbox_works(), "needs bwrap")
+class SetupBase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.t = pathlib.Path(tmp.name)
+        (self.t / "bin").mkdir()
+        (self.t / "home").mkdir()
+        for name, body in STAND_INS.items():
+            f = self.t / "bin" / name
+            f.write_text("#!/bin/sh\n" + body + "\n")
+            f.chmod(0o755)
+        (self.t / "os-release").write_text('ID=ubuntu\nVERSION_CODENAME=noble\nPRETTY_NAME="Ubuntu 24.04.4 LTS"\n')
+        (self.t / "log").write_text("")
+        (self.t / "sim.main").write_text(SIM)
+        (self.t / "sim.kernel").write_text(SIM_KERNEL)
+        (self.t / "sim.extra").write_text("Inst linux-modules-extra-{0} (6.8.0-151.151 Ubuntu [amd64])\n".format(GA))
+        (self.t / "candidates").write_text("".join("{} {}\n".format(*c) for c in CANDIDATES.items()))
+
+    def run_setup(self, *args, gpu="amdgpu", kernel=GA, installed="", desktop=DESKTOP, binder=True, boot_mb=2000,
+                  answers="y\n"):
+        t = self.t
+        (t / "installed").write_text("\n".join((desktop + " " + installed).split()) + "\n")
+        (t / "kernel").write_text(kernel + "\n")
+        (t / "boot-kb").write_text(str(boot_mb * 1024))
+        (t / "filesystems").write_text("nodev\tsysfs\n\text4\n" + ("nodev\tbinder\n" if binder else ""))
+        driver = t / "drivers" / gpu
+        driver.mkdir(parents=True, exist_ok=True)
+        cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+               "--bind", str(t), str(t), "--ro-bind", str(t / "os-release"), "/etc/os-release",
+               "--bind", str(t / "filesystems"), "/proc/filesystems",
+               "--tmpfs", "/sys/class/drm", "--dir", "/sys/class/drm/card0/device",
+               "--symlink", str(driver), "/sys/class/drm/card0/device/driver"]
+        if gpu == "nvidia":
+            cmd += ["--ro-bind", "/dev/null", "/dev/nvidiactl"]
+        for hidden in ("/var/lib/waydroid", "/var/lib/palemu", "/etc/apt", "/etc/timeshift", "/etc/snapper"):
+            if os.path.isdir(hidden):
+                cmd += ["--tmpfs", hidden]
+        env = {"PATH": "{}/bin:/usr/bin:/bin".format(t), "T": str(t), "HOME": str(t / "home"),
+               "XDG_SESSION_TYPE": "wayland"}
+        r = subprocess.run(cmd + ["sh", str(SETUP)] + list(args), input=answers, env=env, capture_output=True,
+                           text=True, timeout=120)
+        self.out = r.stdout + r.stderr
+        self.log = (t / "log").read_text()
+        return r.returncode
+
+    def installs(self) -> list:
+        """The packages apt was told to install, in order."""
+        out = []
+        for line in self.log.splitlines():
+            m = re.match(r"apt-get .*? install -y --no-remove (.*)", line)
+            if m:
+                out += m.group(1).split()
+        return out
+
+
+class PackagesTest(SetupBase):
+    def test_only_what_is_missing_is_installed(self):
+        """Naming an installed package would update it: Mesa, with libgbm1."""
+        self.assertEqual(self.run_setup(), 0, self.out)
+        got = self.installs()
+        self.assertIn("waydroid", got)
+        self.assertIn("weston", got)
+        for there in DESKTOP.split():
+            self.assertNotIn(there, got)
+        self.assertNotIn("curl", got)           # wget fetches the key where there is no curl
+        self.assertFalse([p for p in got if p.startswith("linux-")], got)
+
+    def test_nothing_to_install(self):
+        everything = "waydroid python3-gbinder lxc adb wl-clipboard weston xclip ffmpeg pulseaudio-utils gir1.2-shumate-1.0"
+        self.assertEqual(self.run_setup(installed=everything), 0, self.out)
+        self.assertEqual(self.installs(), [])
+        self.assertIn("nothing new", self.out)
+
+    def test_a_removal_stops_it(self):
+        (self.t / "sim.main").write_text(SIM + "Remv pulseaudio [1:16.1]\n")
+        self.assertEqual(self.run_setup(), 1)
+        self.assertIn("would remove packages (pulseaudio )", self.out)
+        self.assertEqual(self.installs(), [])
+
+    def test_a_kernel_or_driver_on_the_side_stops_it(self):
+        for line in ("Inst linux-image-7.0.0-44-generic (7.0.0-44.44 Ubuntu [amd64])",
+                     "Inst linux-headers-generic (6.8.0-151.151 Ubuntu [amd64])",
+                     "Inst libnvidia-gl-580 [580.95] (580.126 Ubuntu [amd64])",
+                     "Inst nvidia-dkms-580 (580.126 Ubuntu [amd64])",
+                     "Inst v4l2loopback-dkms (0.12 Ubuntu [all])",
+                     "Inst grub-efi-amd64-signed [1.202] (1.209 Ubuntu [amd64])",
+                     "Inst linux-firmware [2024] (2025 Ubuntu [amd64])"):
+            with self.subTest(line):
+                (self.t / "log").write_text("")
+                (self.t / "sim.main").write_text(SIM + line + "\n")
+                self.assertEqual(self.run_setup(), 1)
+                self.assertIn("would also install or change: " + line.split()[1], self.out)
+                self.assertEqual(self.installs(), [])
+
+    def test_an_update_the_new_packages_need_is_said(self):
+        (self.t / "sim.main").write_text(SIM + "Inst libglib2.0-0t64 [2.80.0-6] (2.80.0-6ubuntu3 Ubuntu [amd64])\n")
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("updated because the new ones need it: libglib2.0-0t64", self.out)
+
+    def test_the_repository_is_pinned_to_waydroids_packages(self):
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("tee /etc/apt/preferences.d/palemu-waydroid", self.log)
+        self.assertLess(self.log.index("preferences.d/palemu-waydroid"), self.log.index("sources.list.d/waydroid.list"))
+        script = SETUP.read_text()
+        self.assertIn(r"'Package: *\nPin: origin repo.waydro.id\nPin-Priority: -1\n\n"
+                      r"Package: %s\nPin: origin repo.waydro.id\nPin-Priority: 500\n'", script)
+
+    def test_lxcs_own_bridge_is_switched_off_again(self):
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("systemctl mask --now lxc-net", self.log)
+
+    def test_a_bridge_that_was_on_before_stays_on(self):
+        (self.t / "lxc-net").write_text("")
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertNotIn("lxc-net", self.log)
+
+    def test_check_changes_nothing(self):
+        self.assertEqual(self.run_setup("--check", gpu="nvidia", installed="linux-modules-nvidia-580-generic"), 0, self.out)
+        self.assertEqual(self.log, "")
+
+    def test_saying_no(self):
+        self.assertEqual(self.run_setup(answers="n\n"), 0)
+        self.assertIn("Nothing was changed.", self.out)
+        self.assertEqual(self.log, "")
+
+
+class BinderTest(SetupBase):
+    BARE = DESKTOP.replace("linux-modules-extra-" + GA, "")     # a system without the extra modules
+
+    def test_a_module_at_hand_needs_no_package(self):
+        (self.t / "modinfo-binder").write_text("")
+        (self.t / "modules-extra").write_text("")
+        self.assertEqual(self.run_setup(binder=False), 0, self.out)
+        self.assertNotIn("linux-modules-extra", " ".join(self.installs()))
+        self.assertIn("tee /etc/modules-load.d/palemu.conf", self.log)
+
+    def test_the_running_kernels_extra_modules(self):
+        self.assertEqual(self.run_setup(binder=False, desktop=self.BARE), 0, self.out)
+        self.assertIn("add Ubuntu's extra modules for the kernel you are running (linux-modules-extra-" + GA + ")", self.out)
+        self.assertEqual([p for p in self.installs() if p.startswith("linux-")], ["linux-modules-extra-" + GA])
+
+    def test_extra_modules_that_bring_a_kernel_are_refused(self):
+        (self.t / "sim.extra").write_text("Inst linux-modules-extra-{0} (1 Ubuntu [amd64])\n"
+                                          "Inst linux-image-6.8.0-200-generic (1 Ubuntu [amd64])\n".format(GA))
+        self.assertEqual(self.run_setup(binder=False, desktop=self.BARE), 1)
+        self.assertIn("would also install or change: linux-image-6.8.0-200-generic", self.out)
+        self.assertFalse([p for p in self.installs() if p.startswith("linux-")])
+
+
+class NvidiaKernelTest(SetupBase):
+    """NVIDIA on Ubuntu's 6.8: Android's graphics need a newer kernel."""
+    READY = "linux-modules-nvidia-580-generic"      # Ubuntu's ready-made driver for its kernels
+
+    def kernel_installs(self) -> list:
+        return [p for p in self.installs() if p.startswith("linux-")]
+
+    def test_the_kernel_is_left_alone_unless_asked(self):
+        for args in ((), ("--yes",)):
+            with self.subTest(args):
+                (self.t / "log").write_text("")
+                self.assertEqual(self.run_setup(*args, gpu="nvidia", installed=self.READY), 0, self.out)
+                self.assertEqual(self.kernel_installs(), [])
+                self.assertIn("Setup leaves your kernel alone unless", self.out)
+                self.assertIn("--with-kernel", self.out)
+                self.assertIn("Done", self.out)
+
+    def test_a_computer_on_ubuntus_newer_kernels_gets_it_from_its_updates(self):
+        self.assertEqual(self.run_setup("--with-kernel", gpu="nvidia",
+                                        installed=self.READY + " linux-image-generic-hwe-24.04"), 0, self.out)
+        self.assertEqual(self.kernel_installs(), [])
+        self.assertIn("comes with your system's own updates", self.out)
+
+    def test_asked_for_with_the_driver_ready(self):
+        self.assertEqual(self.run_setup("--with-kernel", gpu="nvidia", installed=self.READY, answers="y\ny\n"), 0, self.out)
+        self.assertEqual(self.kernel_installs(), ["linux-generic-hwe-24.04", "linux-modules-nvidia-580-generic-hwe-24.04"])
+        self.assertLess(self.out.index("the kernel ending in " + GA), self.out.index("Install it?"))
+        self.assertIn("restart the computer to start the new kernel", self.out)
+
+    def test_the_open_driver(self):
+        self.assertEqual(self.run_setup("--with-kernel", "--yes", gpu="nvidia",
+                                        installed="linux-modules-nvidia-580-open-generic"), 0, self.out)
+        self.assertEqual(self.kernel_installs(), ["linux-generic-hwe-24.04", "linux-modules-nvidia-580-open-generic-hwe-24.04"])
+
+    def test_asked_for_and_then_declined(self):
+        self.assertEqual(self.run_setup("--with-kernel", gpu="nvidia", installed=self.READY, answers="y\n\n"), 0, self.out)
+        self.assertEqual(self.kernel_installs(), [])
+        self.assertIn("kernel left as it is", self.out)
+
+    def refused(self, why: str, **kw):
+        kw.setdefault("installed", self.READY)
+        self.assertEqual(self.run_setup("--with-kernel", "--yes", gpu="nvidia", **kw), 0, self.out)
+        self.assertEqual(self.kernel_installs(), [])
+        self.assertIn(why, self.out)
+        self.assertIn("Done", self.out)
+
+    def test_a_driver_built_on_the_computer(self):
+        self.refused("isn't one of Ubuntu's ready-made ones", installed="nvidia-dkms-470 nvidia-driver-470")
+
+    def test_a_driver_ubuntu_has_not_built_for_the_new_kernel(self):
+        """470's newest is for 6.11: the 7.0 kernel would start with no driver."""
+        self.refused("no NVIDIA driver for its newer kernel that matches yours", installed="linux-modules-nvidia-470-generic")
+
+    def test_one_driver_of_two_without_a_match(self):
+        self.refused("matches yours (linux-modules-nvidia-470-generic)",
+                     installed=self.READY + " linux-modules-nvidia-470-generic")
+
+    def test_no_room_in_boot(self):
+        self.refused("/boot has 200 MB free", boot_mb=200)
+
+    def test_a_kernel_of_its_own(self):
+        self.refused("doesn't follow Ubuntu's standard kernel", desktop=DESKTOP.replace("linux-image-generic", "linux-system76"))
+
+    def test_ubuntu_has_no_kernel_new_enough(self):
+        (self.t / "candidates").write_text("linux-image-generic-hwe-24.04 6.17.0-40.40~24.04.1\n")
+        self.refused("Ubuntu doesn't offer a kernel that new yet")
+
+    def test_it_would_remove_a_package(self):
+        (self.t / "sim.kernel").write_text(SIM_KERNEL + "Remv nvidia-prime [0.8]\n")
+        self.refused("would remove packages")
+
+    def test_it_would_change_the_driver_the_running_kernel_uses(self):
+        (self.t / "sim.kernel").write_text(SIM_KERNEL + "Inst libnvidia-gl-580 [580.95] (580.126 Ubuntu [amd64])\n")
+        self.refused("NVIDIA's driver has an update waiting (libnvidia-gl-580 )")
+
+    def test_an_install_that_fails_says_how_to_get_back(self):
+        (self.t / "fail.kernel").write_text("")
+        self.assertEqual(self.run_setup("--with-kernel", "--yes", gpu="nvidia", installed=self.READY), 1)
+        self.assertIn("The kernel install did not finish", self.out)
+        self.assertIn("sudo dpkg --configure -a", self.out)
+        self.assertEqual(self.out.count("the kernel ending in " + GA), 2)
+
+    def test_a_new_enough_kernel_needs_nothing(self):
+        self.assertEqual(self.run_setup(gpu="nvidia", kernel="7.0.0-44-generic", installed=self.READY), 0, self.out)
+        self.assertIn("kernel 7.0.0-44-generic", self.out)
+        self.assertEqual(self.kernel_installs(), [])
+
+    def test_amd_is_never_asked(self):
+        self.assertEqual(self.run_setup("--with-kernel", "--yes"), 0, self.out)
+        self.assertEqual(self.kernel_installs(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

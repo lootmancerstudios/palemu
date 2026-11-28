@@ -3,6 +3,20 @@
 ## Unreleased
 
 **Setup**
+- Ubuntu: setup installs only the packages that are missing. Before, it named every package it
+  needs, and apt updated the ones already there: Mesa (the AMD and Intel graphics drivers) with
+  libgbm1, on a system with updates waiting.
+- Ubuntu: setup stops before installing anything if apt would also install or change a kernel,
+  NVIDIA's driver, a driver built on the computer (DKMS), firmware or the boot loader. Before, it
+  looked for kernel images only.
+- Ubuntu with NVIDIA on a kernel before 6.19: setup no longer offers a newer kernel on its own. It
+  says what would help, and `--with-kernel` installs Ubuntu's newer kernel only when NVIDIA's
+  driver comes ready-made from Ubuntu for exactly that kernel, the driver in use stays as it is and
+  /boot has room. Before, a driver built on the computer counted as ready, though it may not
+  build for the newer kernel, as did one Ubuntu last built for an older kernel (the 470 driver's
+  ready-made modules stop at 6.11).
+- Ubuntu: apt takes only Waydroid's own packages from Waydroid's repository.
+- Ubuntu: the bridge LXC switches on for itself (lxcbr0) stays off after a restart too.
 - The first device of a new install is made from the Android that setup just fetched. Before, the
   same build was downloaded a second time, and where copying it took a while (ext4) the two got
   in each other's way and setup ended with an error.

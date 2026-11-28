@@ -35,8 +35,11 @@ Running it again is safe. To see what it would do without changing anything:
 sh scripts/setup.sh --check
 ```
 
-With an NVIDIA card on Ubuntu, it may install a newer kernel and ask you to restart; run it once
-more afterwards to finish.
+Setup never removes a package, and never installs or changes a kernel, a graphics driver or the
+boot loader. With an NVIDIA card, Android's graphics need Linux 6.19 or newer: on an older kernel
+devices draw on the CPU (slower), and setup says how to get the newer one. On Ubuntu,
+`sh scripts/setup.sh --with-kernel` installs Ubuntu's own newer kernel beside yours, once it has
+checked that NVIDIA's driver exists for it.
 
 ## Using it
 
