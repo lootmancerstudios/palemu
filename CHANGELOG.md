@@ -15,6 +15,8 @@
 - `palemu doctor` ends with what it found in plain words, and a kernel before 6.19 is a fault only
   where it matters (NVIDIA): on Ubuntu 24.04's first kernel with an AMD or Intel card it used to
   show a fault where nothing was missing.
+- A one-line installer (`scripts/web-install.sh`, made into `dist/install.sh` for a release)
+  fetches a release, checks its checksum and runs its setup.
 
 ## 0.6.2
 
