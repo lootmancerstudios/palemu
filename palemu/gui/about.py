@@ -2,12 +2,11 @@
 """The About dialog: what Palemu is, what's new, who it stands on, and details for a problem report.
 
 The release notes come from CHANGELOG.md and the modification notice from NOTICE, both installed
-next to the package; the troubleshooting details are gathered when the dialog opens, so a user
-can copy them into a report.
+next to the package; the troubleshooting details (report.py) are gathered when the dialog opens, so
+a user can copy or save them for a report.
 """
 import html
 import os
-import platform
 import re
 from typing import Optional
 
@@ -17,7 +16,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from .. import HOMEPAGE, ISSUES, __version__, gpu, paths  # noqa: E402
+from .. import HOMEPAGE, ISSUES, __version__, paths, report  # noqa: E402
 
 TAGLINE = "Several Android devices on your desktop, side by side"
 DETAILS = ("Palemu runs Android devices on Linux with Waydroid, each in a window of its own, with its own "
@@ -81,37 +80,6 @@ def release_notes(changelog: str, version: str) -> str:
     return "".join(out)
 
 
-def troubleshooting() -> str:
-    """What a problem report needs: versions, the desktop, GPUs, and each device's state."""
-    lines = ["Palemu {}".format(__version__)]
-    try:
-        from ..client import Daemon
-        d = Daemon()
-        info = d.info()
-        devices = sorted(d.list(), key=lambda i: int(i["index"]))
-    except Exception as e:  # noqa: BLE001  the details are still worth having without the daemon
-        info, devices = {}, []
-        lines.append("Daemon: not reachable ({})".format(e))
-    if info:
-        lines.append("Daemon {}, stock Waydroid {}".format(info.get("version", "?"), info.get("stock_version", "?")))
-    lines.append("Linux {} {}".format(platform.release(), platform.machine()))
-    lines.append("Desktop: {} ({})".format(os.environ.get("XDG_CURRENT_DESKTOP", "unknown"),
-                                           os.environ.get("XDG_SESSION_TYPE", "unknown")))
-    for g in gpu.gpus():
-        lines.append("GPU: {} ({}, {})".format(g.label, g.driver, g.pci))
-    if devices:
-        lines.append("Devices:")
-        for i in devices:
-            lines.append("  #{} {}: Android {}, {}, graphics {}, {}x{}@{}".format(
-                i["id"], i["name"], i.get("android") or "?", i["state"].lower(), i.get("gpu", "?"),
-                i.get("width"), i.get("height"), i.get("dpi")))
-    if info:
-        lines.append("Network: {} on {}".format(info.get("subnet", "?"), info.get("bridge", "?")))
-        lines.append("Firewall: " + (info.get("firewall", "").replace("\n", "; ") or "lets devices through"))
-        lines.append("Warnings: " + (info.get("warnings") or "none"))
-    return "\n".join(lines) + "\n"
-
-
 def about_dialog() -> Adw.AboutDialog:
     dlg = Adw.AboutDialog(application_name="Palemu", application_icon="palemu", version=__version__,
                           developer_name=TAGLINE, comments=DETAILS, license_type=Gtk.License.GPL_3_0)
@@ -131,6 +99,6 @@ def about_dialog() -> Adw.AboutDialog:
         dlg.add_legal_section("Changes", None, Gtk.License.CUSTOM, notice.strip())
     if os.path.isfile(paths.GBINDER_LIB):
         dlg.add_legal_section("libgbinder", None, Gtk.License.BSD_3, None)
-    dlg.set_debug_info(troubleshooting())
-    dlg.set_debug_info_filename("palemu-details.txt")
+    dlg.set_debug_info(report.build())      # the page's Save button writes the file to send
+    dlg.set_debug_info_filename(report.REPORT_FILE)
     return dlg

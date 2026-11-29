@@ -288,6 +288,17 @@ palemu wallpaper 1 ~/Pictures/my-wallpaper.jpg    # a device's default wallpaper
 palemu config 1 set wheel_zoom wheel               # zoom with the wheel alone, no Ctrl
 ```
 
+## If something is off
+
+```bash
+palemu doctor      # what Palemu needs of this computer, and what is missing
+palemu selftest    # start a device and see that Android draws its screen
+palemu report      # one file to send with a question: versions, graphics, logs
+```
+
+The report leaves out your name and the computer's; it can name apps that were opened. The same
+file can be saved from the app: About Palemu, Troubleshooting.
+
 ## Uninstall
 
 ```bash
