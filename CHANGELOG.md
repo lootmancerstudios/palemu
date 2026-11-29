@@ -3,6 +3,12 @@
 ## Unreleased
 
 **Setup**
+- At the end, setup starts the first device and says whether Android runs on this computer: it
+  asks Android for a picture of its screen and looks whether anything was drawn. A graphics driver
+  that doesn't work with Palemu shows up there, in plain words, instead of later. `palemu selftest`
+  does the same at any time.
+- Setup is quiet: what the package manager prints goes to `~/.cache/palemu/setup.log`, a failed
+  step shows the log's last lines, and the password is asked for once. `--verbose` shows it all.
 - `palemu report` writes one file to send when something is off: versions, graphics cards and
   drivers, devices' settings, the host check and the last lines of the logs, without the user's
   name or the computer's. The About dialog's troubleshooting page saves the same file.

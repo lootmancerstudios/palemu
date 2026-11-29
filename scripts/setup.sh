@@ -7,6 +7,8 @@
 #   sh scripts/setup.sh --yes           don't ask
 #   sh scripts/setup.sh --with-kernel   NVIDIA on Ubuntu: also install Ubuntu's newer (HWE) kernel
 #                                       beside yours. Without this the kernel is never touched
+#   sh scripts/setup.sh --verbose       show what the package manager prints (it goes to a log)
+#   sh scripts/setup.sh --no-test       don't start a device at the end to see that Android runs
 #
 # Supported: Ubuntu 24.04 (and its flavours), Arch Linux and its derivatives (CachyOS,
 # EndeavourOS, Manjaro). GPUs: AMD, Intel and NVIDIA (proprietary driver).
@@ -15,7 +17,9 @@
 # anything it checks free space and the package manager's health, shows what it will do and
 # asks. It never removes a package, and never installs or changes a kernel, a graphics driver or
 # the boot loader (but the kernel --with-kernel asks for). What it adds is written to
-# /var/lib/palemu/install-record, which the uninstaller reads to undo it.
+# /var/lib/palemu/install-record, which the uninstaller reads to undo it. What the package manager
+# and the installer print goes to ~/.cache/palemu/setup.log; at the end setup starts the first
+# device and says whether Android runs on this computer (exit status 3 if it doesn't).
 set -eu
 
 APP="Palemu"
@@ -50,12 +54,16 @@ APT="apt-get -o DPkg::Lock::Timeout=600"   # wait for unattended-upgrades instea
 YES=0
 CHECK=0
 WITH_KERNEL=0
+VERBOSE=0
+TEST=1
 for a in "$@"; do
     case "$a" in
         --yes|-y) YES=1 ;;
         --check) CHECK=1 ;;
         --with-kernel) WITH_KERNEL=1 ;;
-        -h|--help) sed -n '4,18p' "$0"; exit 0 ;;
+        --verbose) VERBOSE=1 ;;
+        --no-test) TEST=0 ;;
+        -h|--help) sed -n '4,22p' "$0"; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done
@@ -84,18 +92,47 @@ run() {     # run CMD... as root, or show it with --check
     if [ "$CHECK" = 1 ]; then printf '    would run: sudo %s\n' "$*"; return 0; fi
     sudo "$@"
 }
+LOG="${XDG_CACHE_HOME:-$HOME/.cache}/palemu/setup.log"
+quiet() {   # quiet "what it does" CMD...: CMD as root, with what it prints in the log and a dot every
+            # few seconds here; if it fails, the log's last lines are shown
+    what="$1"
+    shift
+    if [ "$CHECK" = 1 ]; then printf '    would run: sudo %s\n' "$*"; return 0; fi
+    if [ "$VERBOSE" = 1 ]; then sudo "$@"; return; fi
+    printf '    %s: ' "$what"
+    { echo; echo "=== $what: sudo $*"; } >> "$LOG"
+    dots=""
+    if [ -t 1 ]; then
+        ( while sleep 3; do printf '.'; done ) &
+        dots=$!
+    fi
+    rc=0
+    sudo "$@" >> "$LOG" 2>&1 || rc=$?
+    if [ -n "$dots" ]; then kill "$dots" 2>/dev/null; wait "$dots" 2>/dev/null || true; fi
+    [ -z "$dots" ] || printf ' '
+    if [ "$rc" = 0 ]; then printf 'done\n'; return 0; fi
+    printf '%sfailed%s\n' "$R" "$N"
+    tail -n 12 "$LOG" | sed 's/^/      /'
+    printf '    Everything it printed is in %s\n' "$LOG"
+    return "$rc"
+}
+# apt may not stop to ask a question nobody can see
+APT_ENV="env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1"
 record() {  # record KIND VALUE: something setup added, for the uninstaller to undo
     [ "$CHECK" = 1 ] && return 0
     sudo mkdir -p "$(dirname "$RECORD")"
     grep -qxF "$1 $2" "$RECORD" 2>/dev/null || echo "$1 $2" | sudo tee -a "$RECORD" >/dev/null
 }
 finished=0
+KEEP=""
 on_exit() {
+    [ -z "$KEEP" ] || kill "$KEEP" 2>/dev/null || true
     [ "$finished" = 1 ] && return
     [ "$CHECK" = 1 ] && return
     printf '\n%sSetup didn'"'"'t finish%s (during: %s).\n' "$R" "$N" "${STAGE:-start}" >&2
     printf '    Nothing after that step was changed. Fix what it said above and run it again:\n' >&2
     printf '      sh %s\n' "$0" >&2
+    [ ! -s "$LOG" ] || printf '    To get help, send this file along: %s\n' "$LOG" >&2
 }
 trap on_exit EXIT
 
@@ -270,6 +307,15 @@ if [ "$CHECK" = 0 ] && ! ask "Go ahead?"; then
     echo "    Nothing was changed."
     exit 0
 fi
+if [ "$CHECK" = 0 ]; then
+    mkdir -p "$(dirname "$LOG")"
+    { echo "Palemu setup, $(date '+%Y-%m-%d %H:%M')"; echo "${PRETTY_NAME:-$ID}, Linux $KERNEL, graphics:$GPUS"; } > "$LOG"
+    # the password once, here, where the question can be seen; then kept for as long as setup runs
+    # (a command, not "sudo -v": that asks even where sudo is set up to need no password)
+    sudo true || die "setup needs your password to install things"
+    ( while sleep 50; do sudo -n true 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 &
+    KEEP=$!
+fi
 
 # --- packages -------------------------------------------------------------------------------
 step "Installing what $APP needs"
@@ -280,11 +326,12 @@ if [ "$FAMILY" = ubuntu ]; then
             command -v gpg >/dev/null || tools="gpg"
             command -v curl >/dev/null || command -v wget >/dev/null || tools="$tools wget"
             if [ -n "$tools" ]; then    # to fetch and check the key with
-                sudo $APT update
+                # shellcheck disable=SC2086
+                quiet "refreshing the package lists" $APT_ENV $APT update
                 # shellcheck disable=SC2086
                 apt_sim '^$' $tools
                 # shellcheck disable=SC2086
-                sudo $APT $APT_INSTALL -y $tools
+                quiet "installing$tools" $APT_ENV $APT $APT_INSTALL -y $tools
                 for p in $tools; do record package "$p"; done
             fi
             TMPKEY="$(mktemp)"
@@ -310,7 +357,8 @@ if [ "$FAMILY" = ubuntu ]; then
     else
         ok "Waydroid repository already set up"
     fi
-    run $APT update
+    # shellcheck disable=SC2086
+    quiet "refreshing the package lists" $APT_ENV $APT update || die "the package lists couldn't be refreshed (above)"
     if [ -n "$NEW_PKGS" ] && [ "$CHECK" = 0 ]; then
         # A dry run first: setup never lets apt remove a package, or bring in or change a kernel
         # or a graphics driver. Only what is missing is named: what is installed stays at the
@@ -329,7 +377,8 @@ if [ "$FAMILY" = ubuntu ]; then
         fi
         LXCNET_BEFORE="$(systemctl is-enabled lxc-net 2>/dev/null || true)"
         # shellcheck disable=SC2086
-        sudo $APT $APT_INSTALL -y $NEW_PKGS
+        quiet "installing $(echo "$sim" | grep -c '^Inst ') packages (a few minutes)" $APT_ENV $APT $APT_INSTALL -y $NEW_PKGS ||
+            die "apt couldn't install what $APP needs (above). Nothing else was changed"
         for p in $NEW_PKGS; do record package "$p"; done
         # Ubuntu's lxc turns on a bridge of its own (lxcbr0, 10.0.3.0/24) that Palemu doesn't use
         # and that can clash with a network: off again, as it was before. Masked, since lxc.service
@@ -344,7 +393,7 @@ else
         # --noconfirm answers pacman's own questions with their defaults: a conflict that would
         # remove a package defaults to no, and the install stops with nothing changed
         # shellcheck disable=SC2086
-        run pacman -S --needed --noconfirm $PKGS || die "pacman couldn't install what $APP needs (above).
+        quiet "installing packages (a few minutes)" pacman -S --needed --noconfirm $PKGS || die "pacman couldn't install what $APP needs (above).
     If it couldn't download them, update first, restart, and run this again:
       sudo pacman -Syu"
         for p in $NEW_PKGS; do record package "$p"; done
@@ -368,7 +417,8 @@ if ! binder_ok && [ -n "$BINDER_PKG" ]; then
         note "the Android binder driver is in Ubuntu's extra modules for this kernel: installing them"
         apt_sim "^linux-modules-extra-$KERNEL\$" "$BINDER_PKG"      # these modules, and no kernel
         # shellcheck disable=SC2086
-        sudo $APT $APT_INSTALL -y "$BINDER_PKG"
+        quiet "installing $BINDER_PKG" $APT_ENV $APT $APT_INSTALL -y "$BINDER_PKG" ||
+            die "apt couldn't install $BINDER_PKG (above). Nothing about your kernel was changed"
         record package "$BINDER_PKG"
         sudo modprobe binder_linux 2>/dev/null && LOADED=1 || true
     fi
@@ -533,7 +583,7 @@ fi
 
 # --- Palemu ---------------------------------------------------------------------------------
 step "Installing $APP"
-run sh "$HERE/scripts/install.sh"
+quiet "copying $APP in and starting its service" sh "$HERE/scripts/install.sh" || die "$APP couldn't be installed (above)"
 
 if [ "$REBOOT" = 1 ]; then
     step "Almost done"
@@ -554,9 +604,45 @@ elif ask "Create one now (portrait, for phone games)?"; then
     ok "created 'Account 1'"
 fi
 
+# --- does it run? ---------------------------------------------------------------------------
+# Installing says nothing about this computer's graphics: Android is started once, and asked for
+# a picture of its screen (palemu selftest). It stays open in its window when it works.
+WORKS=""
+step "Trying it out"
+if [ "$CHECK" = 1 ]; then
+    echo "    would start your device and check that Android draws its screen"
+elif [ "$TEST" = 0 ]; then
+    note "skipped (--no-test)"
+elif ! "$CMD" list 2>/dev/null | awk 'NR > 1 && $1 != "0"' | grep -q .; then
+    note "no device to try it with"
+else
+    echo "    starting Android in its window: the first start takes a minute or two"
+    rc=0
+    tried="$("$CMD" selftest --keep 2>&1)" || rc=$?
+    { echo; echo "=== palemu selftest (exit $rc)"; echo "$tried"; } >> "$LOG"
+    told="$(echo "$tried" | grep -v '^Starting Android' | grep -v '^To get help' | head -3)"
+    case "$rc" in
+        0) WORKS=1; ok "$told" ;;
+        2) note "couldn't try it here: $told" ;;
+        *) WORKS=0; printf '    %s✗%s %s\n' "$R" "$N" "$told" ;;
+    esac
+fi
+
 finished=1
+if [ "$WORKS" = 0 ]; then
+    step "Installed, but Android didn't run here"
+    echo "    $APP is installed and nothing on your system is broken, but Android didn't start on this"
+    echo "    computer, so $APP won't be of use as it is. The line marked ✗ above says why."
+    echo "    To get help, send the file this command makes:  $CMD report"
+    echo "    To remove $APP again: sudo /usr/lib/palemu/uninstall.sh --undo-setup"
+    exit 3
+fi
 step "Done"
-echo "    Open '$APP' from your app grid, or start your device from the terminal:"
-echo "      $CMD start 1"
+if [ "$WORKS" = 1 ]; then
+    echo "    Android is running in its window. Next time, open '$APP' from your app grid."
+else
+    echo "    Open '$APP' from your app grid, or start your device from the terminal:"
+    echo "      $CMD start 1"
+fi
 echo "    Each Google account gets its own device: 'Clone' one in the app (it starts signed out)."
 echo "    To remove $APP later: sudo /usr/lib/palemu/uninstall.sh (add --purge to remove devices too)"

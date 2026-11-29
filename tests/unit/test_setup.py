@@ -41,7 +41,9 @@ Inst linux-generic-hwe-24.04 (7.0.0-44.44~24.04.1 Ubuntu:24.04/noble-updates [am
 
 STAND_INS = {
     # what runs as root: written down, and only the stand-ins below ever run
-    "sudo": r'''echo "$*" >> "$T/log"
+    "sudo": r'''[ "$1" = true ] || [ "$1" = -n ] && exit 0    # asking for, and keeping, the password
+[ "$1" != env ] || { shift; while [ "${1#*=}" != "$1" ]; do shift; done; }
+echo "$*" >> "$T/log"
 case "$1" in
     tee) cat > /dev/null ;;
     apt-get) shift; exec apt-get "$@" ;;
@@ -87,7 +89,19 @@ esac''',
     "curl": r'''echo key > "$4"''',
     "gpg": r'''echo "fpr:::::::::7CE0331F71E0A238BB1002D70E406D181DCEE19C:"''',
     "waydroid": r'''echo "waydroid $*" >> "$T/log"''',
-    "palemu": r'''printf 'ID NAME\n1 Account\n' ''',
+    "palemu": r'''case "$1" in
+    selftest) echo "palemu $*" >> "$T/log"
+              rc="$(cat "$T/selftest" 2>/dev/null || echo 0)"
+              echo "Starting Android: a first start takes a minute or two..."
+              case "$rc" in
+                  0) echo "Android started and drew its screen." ;;
+                  2) echo "no desktop session here to start Android in (run this from your desktop)" ;;
+                  *) echo "Android started, but its screen stayed blank: the graphics driver drew nothing."
+                     echo "To get help, send the file this makes:  palemu report" ;;
+              esac
+              exit "$rc" ;;
+    *) printf 'ID NAME\n1 Account\n' ;;
+esac''',
 }
 
 
@@ -248,6 +262,70 @@ class PackagesTest(SetupBase):
     def test_saying_no(self):
         self.assertEqual(self.run_setup(answers="n\n"), 0)
         self.assertIn("Nothing was changed.", self.out)
+        self.assertEqual(self.log, "")
+
+
+class QuietAndTestedTest(SetupBase):
+    def test_what_apt_prints_goes_to_the_log(self):
+        (self.t / "sim.main").write_text(SIM)
+        apt = self.t / "bin" / "apt-get"
+        apt.write_text(apt.read_text().replace('[ ! -f "$T/fail.$kind" ] || exit 100',
+                                               'echo "Unpacking a great many things"\n[ ! -f "$T/fail.$kind" ] || exit 100'))
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertNotIn("Unpacking a great many things", self.out)
+        log = (self.t / "home" / ".cache" / "palemu" / "setup.log").read_text()
+        self.assertIn("Unpacking a great many things", log)
+        self.assertIn("installing 3 packages (a few minutes): done", self.out)
+        (self.t / "log").write_text("")
+        self.assertEqual(self.run_setup("--verbose"), 0, self.out)
+        self.assertIn("Unpacking a great many things", self.out)
+
+    def test_an_install_that_fails_shows_the_end_of_the_log(self):
+        apt = self.t / "bin" / "apt-get"
+        apt.write_text(apt.read_text().replace('[ ! -f "$T/fail.$kind" ] || exit 100',
+                                               '[ ! -f "$T/fail.$kind" ] || { echo "E: no room left"; exit 100; }'))
+        (self.t / "fail.main").write_text("")
+        self.assertEqual(self.run_setup(), 1)
+        self.assertIn("failed", self.out)
+        self.assertIn("E: no room left", self.out)
+        self.assertIn("setup.log", self.out)
+
+    def test_apt_cannot_stop_to_ask(self):
+        sudo = self.t / "bin" / "sudo"
+        sudo.write_text(sudo.read_text().replace('[ "$1" != env ]', 'echo "$*" >> "$T/asked"\n[ "$1" != env ]'))
+        self.assertEqual(self.run_setup(), 0, self.out)
+        asked = (self.t / "asked").read_text()
+        for line in asked.splitlines():
+            if "apt-get" in line and " -s " not in line:
+                self.assertTrue(line.startswith("env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get "), line)
+
+    def test_it_ends_with_android_running(self):
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("palemu selftest --keep", self.log)
+        self.assertIn("✓ Android started and drew its screen.", self.out)
+        self.assertIn("Android is running in its window.", self.out)
+
+    def test_android_that_does_not_run_is_said(self):
+        (self.t / "selftest").write_text("1")
+        self.assertEqual(self.run_setup(), 3, self.out)
+        self.assertIn("✗ Android started, but its screen stayed blank", self.out)
+        self.assertIn("Installed, but Android didn't run here", self.out)
+        self.assertIn("palemu report", self.out)
+        self.assertNotIn("Setup didn't finish", self.out)
+
+    def test_nowhere_to_try_it(self):
+        (self.t / "selftest").write_text("2")
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("couldn't try it here: no desktop session", self.out)
+        self.assertIn("start your device from the terminal", self.out)
+
+    def test_asked_not_to_try(self):
+        self.assertEqual(self.run_setup("--no-test"), 0, self.out)
+        self.assertNotIn("selftest", self.log)
+
+    def test_check_starts_nothing(self):
+        self.assertEqual(self.run_setup("--check"), 0, self.out)
+        self.assertIn("would start your device", self.out)
         self.assertEqual(self.log, "")
 
 
