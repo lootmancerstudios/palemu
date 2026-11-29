@@ -27,9 +27,10 @@ in this folder and run:
 sh scripts/setup.sh
 ```
 
-Run it as yourself, not with sudo: it asks for your password when it needs it. It installs what
-Palemu needs, sets up Android (about 1 GB to download) and offers to create your first device.
-Running it again is safe. To see what it would do without changing anything:
+Run it as yourself, not with sudo: it asks for your password once. It installs what Palemu needs,
+sets up Android (about 1 GB to download), creates your first device, starts it and tells you
+whether Android runs on this computer. Running it again is safe. To see what it would do without
+changing anything:
 
 ```bash
 sh scripts/setup.sh --check
