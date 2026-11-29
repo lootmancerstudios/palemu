@@ -148,9 +148,9 @@ class SetupBase(unittest.TestCase):
         """The packages apt was told to install, in order."""
         out = []
         for line in self.log.splitlines():
-            m = re.match(r"apt-get .*? install -y --no-remove (.*)", line)
+            m = re.match(r"apt-get .*? install (.*)", line)
             if m:
-                out += m.group(1).split()
+                out += [a for a in m.group(1).split() if not a.startswith("-")]
         return out
 
 
@@ -164,10 +164,14 @@ class PackagesTest(SetupBase):
         for there in DESKTOP.split():
             self.assertNotIn(there, got)
         self.assertNotIn("curl", got)           # wget fetches the key where there is no curl
+        for line in self.log.splitlines():      # and never what a package merely recommends
+            if " install " in line and line.startswith("apt-get"):
+                self.assertIn(" --no-remove --no-install-recommends ", line)
         self.assertFalse([p for p in got if p.startswith("linux-")], got)
 
     def test_nothing_to_install(self):
-        everything = "waydroid python3-gbinder lxc adb wl-clipboard weston xclip ffmpeg pulseaudio-utils gir1.2-shumate-1.0"
+        everything = ("waydroid python3-gbinder lxc ca-certificates librsvg2-common adb wl-clipboard weston xclip ffmpeg "
+                      "pulseaudio-utils gir1.2-shumate-1.0")
         self.assertEqual(self.run_setup(installed=everything), 0, self.out)
         self.assertEqual(self.installs(), [])
         self.assertIn("nothing new", self.out)
@@ -193,10 +197,32 @@ class PackagesTest(SetupBase):
                 self.assertIn("would also install or change: " + line.split()[1], self.out)
                 self.assertEqual(self.installs(), [])
 
-    def test_an_update_the_new_packages_need_is_said(self):
-        (self.t / "sim.main").write_text(SIM + "Inst libglib2.0-0t64 [2.80.0-6] (2.80.0-6ubuntu3 Ubuntu [amd64])\n")
+    def test_an_update_the_new_packages_need_is_asked_about(self):
+        (self.t / "sim.main").write_text(SIM + "Inst libpulse0 [1:16.1-2ubuntu10] (1:16.1-2ubuntu10.1 Ubuntu [amd64])\n")
+        self.assertEqual(self.run_setup(answers="y\ny\n"), 0, self.out)
+        self.assertIn("the new packages need them newer: libpulse0", self.out)
+        self.assertIn("waydroid", self.installs())
+        (self.t / "log").write_text("")
+        self.assertEqual(self.run_setup(answers="y\nn\n"), 0, self.out)
+        self.assertIn("Nothing was installed.", self.out)
+        self.assertEqual(self.installs(), [])
+
+    def test_an_installed_graphics_library_is_never_updated(self):
+        """Mesa is the AMD and Intel driver's other half; libdrm and the X server sit under every driver."""
+        for name in ("libgl1-mesa-dri", "mesa-libgallium", "libgbm1", "libglx-mesa0", "libegl-mesa0", "mesa-vulkan-drivers",
+                     "libdrm2", "libdrm-amdgpu1", "mesa-va-drivers", "libva2", "xserver-xorg-core", "xwayland", "libllvm20"):
+            with self.subTest(name):
+                (self.t / "log").write_text("")
+                (self.t / "sim.main").write_text(SIM + "Inst {} [24.0.5-1ubuntu1] (25.2.8-0ubuntu0.24.04.5 Ubuntu [amd64])\n".format(name))
+                self.assertEqual(self.run_setup("--yes"), 1)
+                self.assertIn("would update your graphics libraries: " + name, self.out)
+                self.assertEqual(self.installs(), [])
+
+    def test_a_graphics_library_that_is_new_may_come_in(self):
+        (self.t / "sim.main").write_text(SIM + "Inst libva2 (2.20.0-2ubuntu0.2 Ubuntu [amd64])\n"
+                                               "Inst libgbm1 (25.2.8-0ubuntu0.24.04.5 Ubuntu [amd64])\n")
         self.assertEqual(self.run_setup(), 0, self.out)
-        self.assertIn("updated because the new ones need it: libglib2.0-0t64", self.out)
+        self.assertIn("waydroid", self.installs())
 
     def test_the_repository_is_pinned_to_waydroids_packages(self):
         self.assertEqual(self.run_setup(), 0, self.out)

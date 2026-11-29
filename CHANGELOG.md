@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Setup**
+- Ubuntu: setup no longer installs what its packages merely recommend. Mesa's video decoding
+  drivers came in that way, and took the rest of Mesa (the AMD and Intel graphics drivers) and
+  libdrm to their newer version on a system with updates waiting. About a third fewer packages
+  are installed.
+- Ubuntu: setup stops before installing anything if an installed graphics library (Mesa, libdrm,
+  the X server) would be updated, and asks before it updates any other installed package that the
+  new ones need newer.
+
 ## 0.6.1
 
 **Setup**

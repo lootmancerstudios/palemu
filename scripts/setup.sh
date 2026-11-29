@@ -37,6 +37,9 @@ WAYDROID_NAMES="waydroid waydroid-sensors python3-gbinder libgbinder libgbinder-
 # built on this computer (DKMS), firmware and the boot loader. apt may not install or change one
 # of these as a side effect of installing what Palemu needs
 GUARDED='^(linux-(image|headers|modules|generic|signed|firmware|oem|lowlatency)|nvidia-|libnvidia-|xserver-xorg-video-nvidia|dkms$|.*-dkms$|grub|shim|intel-microcode|amd64-microcode)'
+# The graphics drivers' other half: Mesa (AMD, Intel), libdrm, the video decoding drivers and the
+# X server. A new package may come in, but one that is installed is never updated on the side
+GRAPHICS='^(mesa-|libgl1-mesa|libglx-mesa|libegl-mesa|libglapi-mesa|libgbm|libgallium|libosmesa|libxatracker|libdrm|libva|libvdpau|libvulkan|libllvm|va-driver|vdpau-driver|i965-va|intel-media-va|xserver-xorg|xwayland)'
 HWE_KERNEL=linux-generic-hwe-24.04
 BOOT_NEED_MB=500                    # a second kernel and its initramfs in /boot
 NVIDIA_MIN_KERNEL=6.19              # vkms through configfs (gpu.py)
@@ -194,8 +197,10 @@ fi
 
 # The packages, and which of them setup adds (the record keeps those)
 if [ "$FAMILY" = ubuntu ]; then
-    PKGS="waydroid python3-gbinder lxc dnsmasq-base iproute2 iptables openssl
-          python3 python3-dbus python3-gi python3-gi-cairo python3-cairo libepoxy0 libgbm1
+    # Everything Palemu needs is named here: what these packages merely recommend is left out
+    # (apt_sim), which is how the video drivers of Mesa came in, and Mesa's update with them
+    PKGS="waydroid python3-gbinder lxc dnsmasq-base iproute2 iptables openssl ca-certificates
+          librsvg2-common python3 python3-dbus python3-gi python3-gi-cairo python3-cairo libepoxy0 libgbm1
           gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-rsvg-2.0 gir1.2-pango-1.0
           adb wl-clipboard weston xclip ffmpeg pulseaudio-utils gir1.2-shumate-1.0"
     have_pkg() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"; }
@@ -218,12 +223,14 @@ if [ "$FAMILY" = ubuntu ] && ! binder_ok && ! PATH="$PATH:/usr/sbin:/sbin" modin
     BINDER_PKG="linux-modules-extra-$KERNEL"
 fi
 
-apt_sim() {     # apt_sim ALLOWED PKG...: what apt would do, into $sim. Stops if it would remove a
-                # package, or install or change a guarded one whose name doesn't match ALLOWED
+APT_INSTALL="install --no-remove --no-install-recommends"
+apt_sim() {     # apt_sim ALLOWED PKG...: what "apt-get $APT_INSTALL" would do, into $sim. Stops if it
+                # would remove a package, install or change a guarded one whose name doesn't match
+                # ALLOWED, or update an installed graphics library
     allowed="$1"
     shift
     # shellcheck disable=SC2086
-    sim="$($APT -s install "$@" 2>&1)" || die "apt can't install $*:
+    sim="$($APT -s $APT_INSTALL "$@" 2>&1)" || die "apt can't install $*:
 $(echo "$sim" | tail -5)"
     removes="$(echo "$sim" | awk '/^Remv /{print $2}' | tr '\n' ' ')"
     [ -z "$removes" ] || die "installing $* would remove packages ($removes): stopping before installing anything"
@@ -232,6 +239,12 @@ $(echo "$sim" | tail -5)"
     Setup leaves kernels, graphics drivers and the boot loader alone, so it stops here, before
     installing anything. Your system has updates waiting that these need: install them first
     (Software Updater, or: sudo apt update && sudo apt full-upgrade), restart, and run this again"
+    updated="$(echo "$sim" | awk '/^Inst / && $3 ~ /^\[/ {print $2}' | tr '\n' ' ')"
+    graphics="$(echo "$updated" | tr ' ' '\n' | grep -E "$GRAPHICS" | tr '\n' ' ')"
+    [ -z "$graphics" ] || die "installing $* would update your graphics libraries: $graphics
+    Setup leaves them as they are, so it stops here, before installing anything. They have an
+    update waiting from your system: install your system's updates yourself (Software Updater,
+    or: sudo apt update && sudo apt full-upgrade), restart, and run this again"
 }
 fetch() {       # fetch URL FILE, with whichever of curl and wget is here (Ubuntu comes with wget)
     if command -v curl >/dev/null; then curl -fsSL "$1" -o "$2"; else wget -q "$1" -O "$2"; fi
@@ -271,7 +284,7 @@ if [ "$FAMILY" = ubuntu ]; then
                 # shellcheck disable=SC2086
                 apt_sim '^$' $tools
                 # shellcheck disable=SC2086
-                sudo $APT install -y --no-remove $tools
+                sudo $APT $APT_INSTALL -y $tools
                 for p in $tools; do record package "$p"; done
             fi
             TMPKEY="$(mktemp)"
@@ -304,12 +317,19 @@ if [ "$FAMILY" = ubuntu ]; then
         # version it has, unless one of the new packages needs it newer
         # shellcheck disable=SC2086
         apt_sim '^$' $NEW_PKGS
-        updated="$(echo "$sim" | awk '/^Inst / && $3 ~ /^\[/ {print $2}' | tr '\n' ' ')"
-        ok "apt adds $(echo "$sim" | grep -c '^Inst ') packages and removes none"
-        [ -z "$updated" ] || note "already installed, and updated because the new ones need it: $updated"
+        ok "apt adds $(echo "$sim" | grep -c '^Inst ') packages, removes none and leaves your graphics drivers as they are"
+        if [ -n "$updated" ]; then
+            note "these are installed already, and the new packages need them newer: $updated"
+            if ! ask "Update them and go on?"; then
+                finished=1
+                echo "    Nothing was installed. Waydroid's repository was added: sudo sh $HERE/scripts/uninstall.sh --undo-setup"
+                echo "    takes it out again."
+                exit 0
+            fi
+        fi
         LXCNET_BEFORE="$(systemctl is-enabled lxc-net 2>/dev/null || true)"
         # shellcheck disable=SC2086
-        sudo $APT install -y --no-remove $NEW_PKGS
+        sudo $APT $APT_INSTALL -y $NEW_PKGS
         for p in $NEW_PKGS; do record package "$p"; done
         # Ubuntu's lxc turns on a bridge of its own (lxcbr0, 10.0.3.0/24) that Palemu doesn't use
         # and that can clash with a network: off again, as it was before. Masked, since lxc.service
@@ -347,7 +367,8 @@ if ! binder_ok && [ -n "$BINDER_PKG" ]; then
     else
         note "the Android binder driver is in Ubuntu's extra modules for this kernel: installing them"
         apt_sim "^linux-modules-extra-$KERNEL\$" "$BINDER_PKG"      # these modules, and no kernel
-        sudo $APT install -y --no-remove "$BINDER_PKG"
+        # shellcheck disable=SC2086
+        sudo $APT $APT_INSTALL -y "$BINDER_PKG"
         record package "$BINDER_PKG"
         sudo modprobe binder_linux 2>/dev/null && LOADED=1 || true
     fi
