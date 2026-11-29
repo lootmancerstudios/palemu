@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.2
 
 **Setup**
 - Ubuntu: setup no longer installs what its packages merely recommend. Mesa's video decoding
