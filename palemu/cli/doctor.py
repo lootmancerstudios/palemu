@@ -16,17 +16,32 @@ MODULES = (("videodev", "Android 17"), ("squashfs", "Android 15's image"), ("ero
 
 
 class Report:
-    """Prints each check as [ok] or [!!]; ok stays True until one fails."""
+    """Prints each check as [ok] or [!!], and what is worth knowing but no fault as [--]; ok stays
+    True until a check fails."""
 
     def __init__(self):
-        self.ok = True
+        self.failed = 0
+
+    @property
+    def ok(self) -> bool:
+        return not self.failed
 
     def check(self, cond, good: str, bad: str) -> None:
         print(("  [ok]   " + good) if cond else ("  [!!]   " + bad))
-        self.ok &= bool(cond)
+        self.failed += not cond
+
+    def note(self, text: str) -> None:
+        print("  [--]   " + text)
+
+    def summary(self) -> str:
+        if self.ok:
+            return "Everything Palemu needs is here."
+        return "{} to fix: the line{} marked [!!] above.".format(
+            "1 thing" if self.failed == 1 else "{} things".format(self.failed), "" if self.failed == 1 else "s")
 
 
-def cmd_doctor(o) -> None:
+def run_checks() -> Report:
+    """Every check, printed, with what they come to, in plain words, at the end."""
     r = Report()
     _stock(r)
     _host_tools(r)
@@ -34,7 +49,12 @@ def cmd_doctor(o) -> None:
     _graphics(r)
     _kernel(r)
     _daemon(r)
-    sys.exit(0 if r.ok else 1)
+    print("\n" + r.summary())
+    return r
+
+
+def cmd_doctor(o) -> None:
+    sys.exit(0 if run_checks().ok else 1)
 
 
 def _stock(r: Report) -> None:
@@ -99,7 +119,8 @@ def _gamepads(r: Report) -> None:
 
 def _graphics(r: Report) -> None:
     node = gpu.host_gpu()
-    if gpu.nvidia_display() or (not node and any(g.driver == "nvidia" for g in gpu.gpus())):
+    on_nvidia = gpu.nvidia_display() or (not node and any(g.driver == "nvidia" for g in gpu.gpus()))
+    if on_nvidia:
         where = "the desktop is on NVIDIA" if gpu.nvidia_display() else "no GPU shows the desktop"
         on = "NVIDIA" if gpu.vkms_supported() else "the CPU until the kernel is 6.19 or newer"
         r.check(os.path.exists("/dev/nvidiactl"), where + ": devices render on {} (Graphics: auto)".format(on),
@@ -112,8 +133,17 @@ def _graphics(r: Report) -> None:
                 "no usable GPU: devices render in software", "")
     for g in gpu.gpus():
         r.check(True, "{} ({}): config <id> set gpu {}".format(g.label, g.driver, g.pci), "")
-    r.check(gpu.vkms_supported(), "vkms module with configfs (rendering on NVIDIA, Android 14 and 17 in software)",
-            "no vkms module with configfs (Linux 6.19+): no rendering on NVIDIA, nor Android 14 and 17 in software")
+    # the hidden device NVIDIA's path, and Android 14 and 17 without a GPU, draw into: a fault only
+    # where devices would use it
+    if gpu.vkms_supported():
+        r.check(True, "vkms module with configfs (rendering on NVIDIA, Android 14 and 17 in software)", "")
+    elif on_nvidia:
+        r.check(False, "", "no vkms module with configfs (Linux 6.19+): devices can't render on NVIDIA and "
+                           "draw on the CPU; Android 14, 15 and 17 can't start")
+    elif node:
+        r.note("Linux before 6.19: Android 14 and 17 couldn't draw without a GPU. Yours is used, so nothing is missing")
+    else:
+        r.note("Linux before 6.19, and no usable GPU: Android 14, 15 and 17 can't start here; 11, 13 and 16 draw on the CPU")
 
 
 def _kernel(r: Report) -> None:

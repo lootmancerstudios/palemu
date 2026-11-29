@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Setup**
+- `palemu report` writes one file to send when something is off: versions, graphics cards and
+  drivers, devices' settings, the host check and the last lines of the logs, without the user's
+  name or the computer's. The About dialog's troubleshooting page saves the same file.
+- `palemu doctor` ends with what it found in plain words, and a kernel before 6.19 is a fault only
+  where it matters (NVIDIA): on Ubuntu 24.04's first kernel with an AMD or Intel card it used to
+  show a fault where nothing was missing.
+
 ## 0.6.2
 
 **Setup**

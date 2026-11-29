@@ -13,6 +13,7 @@ from .common import daemon, die
 from .controls import cmd_controls, cmd_location, cmd_macros, cmd_record, cmd_sync
 from .mcp import cmd_mcp
 from .transfer import cmd_export, cmd_import
+from .checkup import BOOT_S, cmd_report, cmd_selftest
 from .doctor import cmd_doctor
 from .inside import cmd_adb, cmd_app, cmd_log, cmd_prop, cmd_shell
 from .instances import (cmd_clone, cmd_config, cmd_create, cmd_delete, cmd_devices, cmd_gsf, cmd_images, cmd_list,
@@ -282,6 +283,15 @@ def _host_commands(sub) -> None:
     c.add_argument("members", nargs="*", metavar="ID", help="two devices or more, or 'off'; none: show the group")
     c.set_defaults(fn=cmd_sync)
     sub.add_parser("doctor", help="check the host setup").set_defaults(fn=cmd_doctor)
+    c = sub.add_parser("selftest", help="start a device and check that Android draws its screen")
+    c.add_argument("id", nargs="?", help="the device (the first one by default)")
+    c.add_argument("--background", action="store_true", help="don't open the window")
+    c.add_argument("--keep", action="store_true", help="leave the device running when it works")
+    c.add_argument("--timeout", type=int, default=BOOT_S)
+    c.set_defaults(fn=cmd_selftest)
+    c = sub.add_parser("report", help="write one file with what a problem report needs")
+    c.add_argument("--stdout", action="store_true", help="print it instead")
+    c.set_defaults(fn=cmd_report)
     c = sub.add_parser("firewall", help="whether your firewall blocks devices' network; allow (or deny) adding "
                                          "rules that let them through (needs root)")
     c.add_argument("answer", nargs="?", choices=("allow", "deny"))
