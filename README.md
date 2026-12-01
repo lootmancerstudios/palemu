@@ -20,8 +20,19 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
 
 ## Install
 
-On **Ubuntu 24.04** or **Arch Linux / CachyOS** (and EndeavourOS, Manjaro), open a terminal
-in this folder and run:
+On **Ubuntu 24.04** or **Arch Linux / CachyOS** (and EndeavourOS, Manjaro), paste this into a
+terminal:
+
+```bash
+wget -qO- https://palemu.com/install.sh | sh
+```
+
+(`curl -sSfL https://palemu.com/install.sh | sh` does the same.) It fetches the newest release,
+checks that the download is the file it should be, and runs its setup, which shows what it will
+do and asks before it changes anything.
+
+Or download a release from the [releases page](https://github.com/lootmancerstudios/palemu/releases),
+unpack it, and in its folder run:
 
 ```bash
 sh scripts/setup.sh
@@ -33,7 +44,7 @@ whether Android runs on this computer. Running it again is safe. To see what it 
 changing anything:
 
 ```bash
-sh scripts/setup.sh --check
+wget -qO- https://palemu.com/install.sh | sh -s -- --check    # or: sh scripts/setup.sh --check
 ```
 
 Setup never removes a package, and never installs or changes a kernel, a graphics driver or the
@@ -299,6 +310,10 @@ palemu report      # one file to send with a question: versions, graphics, logs
 
 The report leaves out your name and the computer's; it can name apps that were opened. The same
 file can be saved from the app: About Palemu, Troubleshooting.
+
+Problems and questions go to the [issues](https://github.com/lootmancerstudios/palemu/issues), with
+that file attached. Releases are marked pre-release for now: Palemu is young, and has been run on
+few computers.
 
 ## Uninstall
 
