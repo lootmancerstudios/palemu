@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
 **Clipboard**
 - Text copied on the PC can be pasted into web pages in Android: Google's sign-in, browsers and
