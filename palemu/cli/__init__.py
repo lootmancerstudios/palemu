@@ -33,7 +33,7 @@ def add_settings(p: argparse.ArgumentParser, create: bool = True) -> None:
     p.add_argument("--dpi", type=int, help="screen density")
     p.add_argument("--cpus", help="CPU limit in cores (default 2)")
     p.add_argument("--cpuset", help="pin to host CPUs (e.g. 0-3; all = not pinned)")
-    p.add_argument("--memory", help="memory limit (default 4G)")
+    p.add_argument("--memory", help="memory limit (default: half the PC's RAM, at most 6G)")
     p.add_argument("--device", dest="device_model", help="device model preset (see 'palemu devices')")
     p.add_argument("--zoom", help="window zoom in %% or 'auto'")
     p.add_argument("--close-action", dest="close_action", choices=("stop", "freeze", "none"))

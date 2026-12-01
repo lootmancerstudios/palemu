@@ -56,8 +56,9 @@ def default_cpus() -> str:
 
 
 def default_memory() -> str:
-    """4 GB per instance, but small hosts (<= 6 GB RAM) get 2 GB."""
-    return "4G" if host_memory_bytes() > 6 * 1024 ** 3 else "2G"
+    """A new device's memory limit: half the PC's RAM, 6 GB at most and 2 GB at least. A game can
+    use 2 GB or more by itself, and past the limit Android's memory goes to swap."""
+    return "{}G".format(min(6, max(2, host_memory_bytes() // 1024 ** 3 // 2)))
 
 
 def preset_values(name: str) -> dict:
