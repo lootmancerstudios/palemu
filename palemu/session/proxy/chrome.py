@@ -118,8 +118,9 @@ class ChromeMixin:
         bx, by = (ox, oy) if w.own_vp else (ox + self.frame_inset()[0], oy + self.frame_inset()[1])
         out.append(msg(f["backdrop_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", bx, by))
         out.extend(self.overlay_messages())
-        if self.cfg.nested and f["sizes"].get("title") != HIDDEN:
-            out.extend(self._hide_part(f, "title"))        # the X11 window manager draws one
+        if not self.title_h and f["sizes"].get("title") != HIDDEN:
+            # nested, the X11 window manager draws one; Android 11 on Hyprland has none (title_h)
+            out.extend(self._hide_part(f, "title"))
         if self.fullscreen or not self.cfg.frame:
             self._tip(None)
             for part in INPUT_PARTS:
@@ -131,11 +132,11 @@ class ChromeMixin:
         toolbar, title, border = fr.TOOLBAR_W, self.title_h, fr.BORDER
         ix, iy = self.frame_inset()
         ox, oy = ox + ix, oy + iy               # the picture area's top-left
-        if not self.cfg.nested:
+        if title:
             out.append(msg(f["title_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox, oy - title))
         out.append(msg(f["toolbar_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox + dw, oy))
         out.append(msg(f["border_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", ox - border, oy - title - border))
-        if not self.cfg.nested and self._resized(f, "title", (dw + toolbar, title)):
+        if title and self._resized(f, "title", (dw + toolbar, title)):
             self._draw("title")
         if self._resized(f, "toolbar", (toolbar, dh)):
             self._draw("toolbar")
