@@ -7,6 +7,7 @@ from typing import Optional
 
 from .. import catalog, lxcconfig, paths, stock
 from ..instance import Instance
+from .battery import write_power_supply
 from .cpus import cpu_count, enable_controllers, host_cores, host_cpus, write_cpuinfo
 from .hostdev import device_rules, harden_nodes, load_apparmor_profile, loop_entries, mount_entry, private_nodes
 from .util import log, write_atomic
@@ -79,6 +80,9 @@ def write_lxc_config(inst: Instance, net, cpus_busy=(), render: tuple = ("gpu", 
     nodes.append("lxc.mount.entry = {} proc/cmdline none bind 0 0".format(cmdline))
     for p in HIDDEN_HOST_PATHS:
         nodes.append("lxc.mount.entry = tmpfs {} tmpfs nosuid,nodev,noexec,size=4k,mode=755,optional 0 0".format(p))
+    # over the hidden one: a full battery on mains power (battery.py)
+    nodes.append("lxc.mount.entry = {} sys/class/power_supply none bind,ro,nosuid,nodev,noexec,optional 0 0".format(
+        write_power_supply(inst)))
     if os.path.exists(wallpaper_path(inst)):
         if any((mount_entry(n) or [None, None])[1] == SHARE_IN_ANDROID for n in nodes):
             log.warning("%s: no wallpaper: /%s is stock's here", inst.id, SHARE_IN_ANDROID)

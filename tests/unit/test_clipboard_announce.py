@@ -123,7 +123,8 @@ class HostClipTest(unittest.TestCase):
     def test_each_versions_caller(self):
         for key, items in (("11", [("s16", "com.android.shell"), ("i32", 0)]),
                            ("13", [("s16", "com.android.shell"), ("s16", ""), ("i32", 0)]),
-                           ("16", [("s16", "com.android.shell"), ("s16", ""), ("i32", 0), ("i32", 0)])):
+                           ("16", [("s16", "com.android.shell"), ("s16", ""), ("i32", 0), ("i32", 0)]),
+                           ("17", [("s16", "com.android.shell"), ("s16", ""), ("i32", 0), ("i32", 0)])):
             w = Writer()
             cliphelper.caller(w, cliphelper.CALLS[key])
             self.assertEqual(w.items, items, key)

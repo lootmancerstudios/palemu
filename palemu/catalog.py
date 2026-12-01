@@ -49,6 +49,7 @@ GMS16 = ("https://raw.githubusercontent.com/WayDroid-ATV/android_vendor_gapps/"
 #   experimental shown as such, and only where a version is typed (palemu create --android):
 #                the app's own list is the versions that fully work (shown())
 #   retired      no longer offered for new devices; devices made with it keep running
+#   adb_switch   the image ships USB debugging off: the daemon switches it on after each boot
 #   host_clipboard  the image links its clipboard to the PC's (Waydroid's ClipboardService change);
 #                False: text copied on the PC never reaches Android
 VERSIONS = {
@@ -64,7 +65,7 @@ VERSIONS = {
                     "68019da4e0629d9cb1ba5abb0ec385091a2172e441aec78768f7e473d6f581eb", "20260125"),
                props={"gralloc.override": "0", "ro.hardware.gralloc": "minigbm_gbm_mesa"},
                software_props={"ro.hardware.gralloc": "minigbm_generic"}),
-    # 15/16 omit normal ADB; 16's temporary trade-in ADB stops when setup finishes.
+    # 15 to 17 omit normal ADB; 16 and 17's temporary trade-in ADB (no shell) stops when setup finishes.
     "15": dict(sdk=35, gb=1.2, gapps="mtg14", software=False, nvidia="venus", experimental=True, loop=True,
                community=True, host_clipboard=False,
                zip=("https://huggingface.co/datasets/Minhmc2077/My_Binary_Build/resolve/main/"
@@ -78,11 +79,9 @@ VERSIONS = {
                props={"qemu.hw.mainkeys": "1", "persist.sys.usb.config": "adb",
                       "debug.ffmpeg-codec2.pixel_format": "YUV_420"},
                nvidia_props={"ro.waydroid.override_props": "0"}),
-    # 17's setup wizard stops at "Low battery" (it sees no battery), and its adbd closes every shell.
-    "17": dict(sdk=37, ota=_atv("a17-qpr0") + ("24.0",), gb=1.7, nvidia="venus", experimental=True,
-               community=True,
+    "17": dict(sdk=37, ota=_atv("a17-qpr0") + ("24.0",), gb=1.7, nvidia="venus", community=True,
                gapps="gms_apex", loop=True, videodev=True, software="vkms", webview64=True,
-               props={"qemu.hw.mainkeys": "1"},
+               adb_switch=True, props={"qemu.hw.mainkeys": "1", "persist.sys.usb.config": "adb"},
                nvidia_props={"ro.waydroid.override_props": "0", "debug.hwui.renderer": "skiavk"}),
 }
 DEFAULT = "13"
