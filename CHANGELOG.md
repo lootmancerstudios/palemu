@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.5
+
+**Devices**
+- A new device may use half the PC's memory, up to 6 GB (4 GB before). A game can take 2 GB or
+  more by itself, and past the limit Android's memory goes to swap, where the game stutters. On a
+  PC with 8 GB a device still gets 4 GB. Devices made before keep their limit; raise it in the
+  device's settings or with `palemu config ID set memory 6G`.
+
 ## 0.7.4
 
 **Android versions**

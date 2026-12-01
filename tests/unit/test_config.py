@@ -182,10 +182,9 @@ class InstanceTest(unittest.TestCase):
     def test_resource_defaults_follow_host_memory(self):
         from unittest import mock
         from palemu import schema
-        with mock.patch.object(schema, "host_memory_bytes", return_value=30 * 1024 ** 3):
-            self.assertEqual(schema.default_memory(), "4G")
-        with mock.patch.object(schema, "host_memory_bytes", return_value=4 * 1024 ** 3):
-            self.assertEqual(schema.default_memory(), "2G")
+        for ram_gb, memory in ((30, "6G"), (14.8, "6G"), (8, "4G"), (6, "3G"), (4, "2G"), (2, "2G")):
+            with mock.patch.object(schema, "host_memory_bytes", return_value=int(ram_gb * 1024 ** 3)):
+                self.assertEqual(schema.default_memory(), memory, ram_gb)
         with mock.patch.object(schema.os, "cpu_count", return_value=1):
             self.assertEqual(schema.default_cpus(), "1")
 
