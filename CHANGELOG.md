@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.2
 
 **Devices**
 - A new device is a portrait phone, a Google Pixel 7 at 720 x 1600, like the first device setup
