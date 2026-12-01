@@ -17,7 +17,7 @@ from gi.repository import GLib
 
 from .. import catalog, paths, stock, stockctl
 from ..instance import Instance, validate_id
-from ..schema import ADMIN_SETTINGS, MAX_PER_USER, MAX_PROPS, SETTINGS, validate_prop, validate_setting
+from ..schema import ADMIN_SETTINGS, MAX_PER_USER, MAX_PROPS, NEW_DEVICE, SETTINGS, validate_prop, validate_setting
 from ..registry import allocate_index
 from . import images, rootfs, storage, transfer
 from .wallpaper import wallpaper_path
@@ -149,7 +149,7 @@ class CreateMixin:
         the source's /system changes). A clone starts with its source's; options override them."""
         settings, props, android, copy_system = {}, {}, None, True
         if not clone_from:
-            return settings, props, android, copy_system
+            return dict(NEW_DEVICE), props, android, copy_system
         if clone_from == "default":
             android = rootfs.stock_android()
             if not android:

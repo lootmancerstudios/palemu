@@ -73,6 +73,10 @@ Sign in to Google on one device, then create the next one from the app (*New dev
 a device from its menu. A clone starts signed out with a new device identity: sign in to it with
 the other account. Never sign the same account in on two devices.
 
+A new device is a portrait phone (a Pixel 7, 720 x 1600), as the first one setup makes; the
+toolbar's **portrait / landscape** button turns it for landscape games, and *Display* in its
+settings sets another size.
+
 Both dialogs have **How many**, to make several in one go: they are named after the name given,
 *Farm 1*, *Farm 2* and so on, and made one after another. A clone is quick where the disk can share
 the copy's data with the original (btrfs, XFS); elsewhere each one is a full copy.

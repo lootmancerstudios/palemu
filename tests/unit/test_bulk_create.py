@@ -197,6 +197,15 @@ class DialogTest(unittest.TestCase):
             "id": "3", "name": "T", "android": "13", "width": "720", "height": "1280", "dpi": "320", "state": "STOPPED"})
         self.assertNotIn(dialogs.COUNT, edit.values())
 
+    def test_a_new_device_starts_as_a_portrait_phone(self):
+        v = dialogs.InstanceDialog("create", lambda *a: None).values()
+        self.assertEqual((v["width"], v["height"], v["dpi"], v["device_model"]), ("720", "1600", "320", "pixel_7"))
+        # a device made earlier without a size shows the one it has
+        old = dialogs.InstanceDialog("edit", lambda *a: None, info={"id": "3", "name": "T", "android": "13",
+                                                                   "state": "STOPPED"})
+        self.assertEqual(old._kind(), "tablet")
+        self.assertEqual(old.dev_keys[old.device_row.get_selected()], "waydroid")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,10 @@
 ## Unreleased
 
 **Devices**
+- A new device is a portrait phone, a Google Pixel 7 at 720 x 1600, like the first device setup
+  makes, whatever its Android version. Before, one made in the app or with `palemu create` was a
+  1280 x 720 landscape tablet with Waydroid's generic model. Devices made before keep their size;
+  the toolbar's portrait / landscape button turns any of them.
 - Where an Android version is picked, 13 is marked recommended, and 14 and 16 community builds
   (15 and 17 stay experimental). Picking a community build says what that means: not Waydroid's
   own image, newer and less tried, and on 14 and 15 text copied on the PC can't be pasted.

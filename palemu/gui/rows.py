@@ -15,7 +15,7 @@ from ..schema import host_memory_bytes  # noqa: E402
 
 # Display presets: (width, height, dpi)
 TABLET = [(960, 540, 160), (1280, 720, 240), (1600, 900, 240), (1920, 1080, 280), (2560, 1440, 360)]
-PHONE = [(540, 960, 240), (720, 1280, 320), (900, 1600, 320), (1080, 1920, 440), (1440, 2560, 560)]
+PHONE = [(540, 960, 240), (720, 1280, 320), (720, 1600, 320), (900, 1600, 320), (1080, 1920, 440), (1440, 2560, 560)]
 # Choices: [(value, label)]
 ACTIONS = [("stop", "Stop the instance"), ("freeze", "Freeze (pause)"), ("none", "Keep running")]
 WHEEL_ZOOM = [("ctrl", "Ctrl + wheel"), ("wheel", "Wheel alone"), ("off", "Off")]
