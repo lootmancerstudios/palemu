@@ -108,6 +108,10 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.clips = {}           # selection offer id -> Clip
         self.clip_stats = {"answered": 0, "late": 0}
         self.own_source = None    # the HWC's wl_data_source while it owns the selection
+        self.own_text = b""       # its text, read when it copied (Android pastes it back from us)
+        self.copy_wait = None     # a source the HWC set as selection, its text still being read
+        self.host_clip = None     # the Clip of the PC's latest text Android was offered
+        self.announced = None     # the PC's text last reported to the session ("clipboard")
         self.source_types = {}    # the HWC's wl_data_source id -> mime types it offers
         self.data_device = None   # (wl_data_device_manager, wl_data_device) of the HWC
         self.clip_source = None   # nested: our latest wl_data_source (_offer_x11_clipboard)

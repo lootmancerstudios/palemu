@@ -32,8 +32,8 @@ from ..instance import Instance
 from ..schema import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, preset_of, preset_values, validate_adb_key,
                       validate_prop)
 from ..netconfig import describe_blockers
-from . import (container, cpus, graphics, images, location, nvidia, rootfs, rotation, sharing, storage, streams,
-               wallpaper)
+from . import (clipboard, container, cpus, graphics, images, location, nvidia, rootfs, rotation, sharing, storage,
+               streams, wallpaper)
 from .core import ACTIVE, CoreMixin
 from .creating import MAX_PER_USER, CreateMixin
 from .errors import Error
@@ -118,6 +118,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         self.recordings = {}     # id -> the stop event of its screen recording (RecordScreen)
         self.location_shells = location.Shells()   # SetLocation's shells into Android
         self.shares = sharing.Shares()      # the shared folder in each running device
+        self.clipboards = clipboard.Announcer()     # the PC's text made Android's own copy
         self.picked = set()      # ids starting whose CPUs are picked (see cpus_busy)
         self.known = {}          # id -> last observed state
         self.reboots = {}        # id -> monotonic times of its recent Android reboots
@@ -326,6 +327,13 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         it on the PC then show in galleries and file pickers, and files changed there are read
         whole. False if the folder isn't shared, or a scan that will see this change is waiting."""
         self._owned_async(iid, sender, reply, error, lambda inst: bool(self.shares.scan(inst.id)), lock=False)
+
+    @_async_method("s", "b")
+    def AnnounceClipboard(self, iid, sender, reply, error):
+        """The PC's clipboard text reached Android (the window's "clipboard" event): make it
+        Android's own copy, so apps that go by Android's notice of a copy (web pages) can paste
+        it (clipboard.py). False if there was nothing to announce."""
+        self._owned_async(iid, sender, reply, error, lambda inst: bool(self.clipboards.announce(inst)), lock=False)
 
     @_async_method("s", "")
     def Delete(self, iid, sender, reply, error):

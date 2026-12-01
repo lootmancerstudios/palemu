@@ -120,6 +120,7 @@ class Proxy:
         self.upstream_path = upstream
         self.cfg = cfg
         self.out = out
+        self.out_lock = threading.Lock()    # a clipboard reader thread emits too (Clip.on_text)
         self.sel = selectors.DefaultSelector()
         self.server = None
         self.conns: list = []
@@ -137,8 +138,9 @@ class Proxy:
 
     def emit(self, ev: str) -> None:
         try:
-            self.out.write(ev + "\n")
-            self.out.flush()
+            with self.out_lock:
+                self.out.write(ev + "\n")
+                self.out.flush()
         except (OSError, ValueError):
             pass
 
