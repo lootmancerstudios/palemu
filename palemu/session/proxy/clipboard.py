@@ -17,14 +17,16 @@ announced copy: it stays in Android, and the PC's owner keeps the clipboard.
 import os
 import subprocess
 import threading
+import time
 from typing import Optional
 
 from .. import wlproto as P
 from ..wlproto import msg
-from .common import CLIP_TYPES, FOCUSED, X11_COPY, X11_PASTE, build_message
+from .common import CLIP_MAX, CLIP_TYPES, FOCUSED, X11_COPY, X11_PASTE, build_message
 from .model import Clip
 
 X11_COPY_TIMEOUT_S = 2      # xclip/xsel hand the text over and exit; past this, something is stuck
+COPY_WAIT_S = 2             # an Android copy whose text the HWC hasn't given by then goes on without it
 
 
 def text_type(types) -> Optional[str]:
@@ -106,11 +108,13 @@ class ClipboardMixin:
             self._paste_from_x11(wfd)
         else:
             self.to_server(msg(offer, P.WL_DATA_OFFER_RECEIVE, "s", mime), fds=[wfd])
-        self.host_clip = self.clips[offer] = Clip(rfd, self.clip_stats, on_text=self._host_text)
+        self.clips[offer] = Clip(rfd, self.clip_stats, on_text=self._host_text)
 
     def _host_text(self, data: bytes) -> None:
-        """The PC's text is in (a reader thread): the session has it made Android's own copy,
-        once for each new text; Android's own copies come back without this."""
+        """The PC's text has been read for the HWC (from the reader thread; Clips of Android's own
+        copies are made without on_text): the session has it made Android's own copy, once for
+        each new text. Unlocked: a read finishing as Android copies costs at most one needless
+        announcement, and the daemon announces what Android has then, not this text."""
         if data != self.announced:
             self.announced = data
             self.emit("clipboard")
@@ -162,37 +166,59 @@ class ClipboardMixin:
         if self.cfg.clipboard == "off":
             return []                     # Android's copies stay in Android
         source, serial = r.o() or None, r.u()
+        self._drop_held_copy()
         mime = text_type(self.source_types.get(source, ())) if source else None
         if mime is None:                  # cleared, or nothing we share: as it is
-            self.own_source, self.own_text, self.copy_wait = source, b"", None
+            self.own_source, self.own_text = source, b""
             return None
-        # Held until its text is read from the HWC, whose Wayland thread is free now
+        # Held until its text is read from the HWC, whose Wayland thread is free now, or for
+        # COPY_WAIT_S at most (tick)
         self.copy_wait = source
+        self.copy_due = (time.monotonic() + COPY_WAIT_S, obj, source, serial)
         rfd, wfd = os.pipe()
         self.to_client(msg(source, P.WL_DATA_SOURCE_EV_SEND, "s", mime), fds=[wfd])
         self.watch(rfd, lambda data: self._own_copy(obj, source, serial, data))
         return []
 
+    def _drop_held_copy(self) -> None:
+        """A newer selection replaces a copy still held: its source is cancelled, as the compositor
+        would cancel a replaced selection."""
+        if self.copy_wait and self.copy_wait in self.source_types:
+            self.to_client(msg(self.copy_wait, P.WL_DATA_SOURCE_EV_CANCELLED))
+        self.copy_wait = self.copy_due = None
+
+    def copy_overdue(self) -> None:
+        """The HWC never gave a held copy's text: the selection goes on without it (tick)."""
+        _, device, source, serial = self.copy_due
+        self._own_copy(device, source, serial, b"")
+
     def _own_copy(self, device: int, source: int, serial: int, data: bytes) -> None:
         """Android copied, and its text is read: the selection goes on, or is the echo of an
         announced copy (the PC has this text already) and stays in Android."""
         if self.copy_wait != source:
-            return                        # destroyed meanwhile, or a newer copy came
-        self.copy_wait = None
-        host = self.host_clip
-        if data and host is not None and host.done.is_set() and data == host.data:
+            return                        # destroyed meanwhile, replaced, or overdue and gone on
+        self.copy_wait = self.copy_due = None
+        if data and data == self.announced:
             # not the selection after all: the HWC lets its source go, the PC's owner keeps it
             self.to_client(msg(source, P.WL_DATA_SOURCE_EV_CANCELLED))
             return
+        if len(data) > CLIP_MAX:
+            data = b""                    # read only in part: none, rather than a piece
         self.own_source, self.own_text = source, data
-        self.announced = None             # Android's clipboard differs from the PC's last text now
         self.to_server(msg(device, P.WL_DATA_DEVICE_SET_SELECTION, "ou", source, serial))
-        if self.cfg.nested:
-            self.fresh_copy = True
-            # X11's clipboard is the one shared with the desktop. In "focus" mode only while the
-            # window has focus: a background app can't replace what the user copied on the host
-            if not (self.cfg.clipboard == "focus" and not FOCUSED):
-                threading.Thread(target=_set_x11_clipboard, args=(data,), daemon=True, name="clip-x11").start()
+        if not self.cfg.nested:
+            self.announced = None         # Android's clipboard differs from the PC's last text now
+            return
+        self.fresh_copy = True
+        # X11's clipboard is the one shared with the desktop, and offered back on each focus
+        # (_offer_x11_clipboard): that text is then Android's own, with nothing to announce. In
+        # "focus" mode only while the window has focus: a background app can't replace what the
+        # user copied on the host
+        if data and not (self.cfg.clipboard == "focus" and not FOCUSED):
+            self.announced = data
+            threading.Thread(target=_set_x11_clipboard, args=(data,), daemon=True, name="clip-x11").start()
+        else:
+            self.announced = None
 
 
 def _set_x11_clipboard(data: bytes) -> None:

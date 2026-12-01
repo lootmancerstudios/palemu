@@ -1216,6 +1216,74 @@ class ClipboardTest(unittest.TestCase):
         self.pc_text(b"two", offer=OFFER + 3)
         self.assertEqual(events, ["clipboard"] * 3)
 
+    def test_android_copying_the_pcs_old_text_again_goes_to_the_pc(self):
+        """The PC copies X, Android copies Y, then Android copies X: a copy, not an echo."""
+        self.pc_text(b"X")
+        self.android_copies(b"Y", source=40)
+        self.h.s2c.out.clear()
+        upstream, to_hwc, _ = self.android_copies(b"X", source=41, serial=8)
+        self.assertEqual([(o, op, args(p, "ou")) for o, op, p in upstream],
+                         [(DD, P.WL_DATA_DEVICE_SET_SELECTION, [41, 8])])
+        self.assertNotIn(P.WL_DATA_SOURCE_EV_CANCELLED, [op for o, op, _ in to_hwc])
+        self.assertEqual(self.h.s.own_text, b"X")
+
+    def test_a_replaced_held_copy_is_cancelled(self):
+        """A newer copy before the first's text came: the first's source is let go, as the
+        compositor would, and its text going nowhere."""
+        h, watched = self.h, []
+        h.s.watch = lambda fd, done: watched.append((fd, done))
+        h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", 40),
+              msg(40, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
+              msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", 40, 7))
+        del h.s2c.out[:]
+        h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", 41),
+              msg(41, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
+              msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", 41, 8))
+        self.assertEqual([(o, op) for o, op, _ in parse(bytes(h.s2c.out))],
+                         [(40, P.WL_DATA_SOURCE_EV_CANCELLED), (41, P.WL_DATA_SOURCE_EV_SEND)])
+        for fd in h.s2c.fds:
+            os.close(fd)
+        (fd1, done1), (fd2, done2) = watched
+        os.close(fd1), os.close(fd2)
+        h.server_out()
+        done1(b"first")
+        self.assertEqual(h.server_out(), [])
+        done2(b"second")
+        self.assertEqual([args(p, "ou") for o, op, p in h.server_out()], [[41, 8]])
+
+    def test_a_copy_whose_text_never_comes_goes_on_without_it(self):
+        h, watched = self.h, []
+        h.s.watch = lambda fd, done: watched.append((fd, done))
+        h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", 40),
+              msg(40, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
+              msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", 40, 7))
+        os.close(h.s2c.fds.pop())
+        h.server_out()
+        self.assertFalse(h.s.tick())                        # not yet
+        with mock.patch.object(wp.time, "monotonic", return_value=time.monotonic() + clipboard.COPY_WAIT_S + 1):
+            self.assertTrue(h.s.tick())
+        self.assertEqual([args(p, "ou") for o, op, p in h.server_out()], [[40, 7]])
+        (fd, done), = watched
+        os.close(fd)
+        done(b"too late")                                   # nothing twice
+        self.assertEqual(h.server_out(), [])
+        self.assertEqual(h.s.own_text, b"")
+
+    def test_a_copy_too_large_to_read_whole_is_kept_as_none(self):
+        """The pipe reader stops past CLIP_MAX: what it read is a piece, and no piece is kept."""
+        h, watched = self.h, []
+        h.s.watch = lambda fd, done: watched.append((fd, done))
+        h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", 40),
+              msg(40, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
+              msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", 40, 7))
+        os.close(h.s2c.fds.pop())
+        (fd, done), = watched
+        os.close(fd)
+        h.server_out()
+        done(b"x" * (wp.CLIP_MAX + 2))
+        self.assertEqual([args(p, "ou") for o, op, p in h.server_out()], [[40, 7]])   # still the selection
+        self.assertEqual(h.s.own_text, b"")
+
     def test_nothing_reported_when_the_pc_has_no_text(self):
         events = []
         self.h.s.emit = events.append
@@ -1274,6 +1342,24 @@ class NestedClipboardTest(unittest.TestCase):
                 with open(path, "rb") as f:
                     self.assertEqual(f.read(), "olá".encode())
 
+
+    def test_androids_copy_offered_back_from_x11_is_not_announced(self):
+        """X11 offers Android's own copy back at the next focus: no announcement for it."""
+        events, h = [], self.h
+        h.s.emit = events.append
+        wp.FOCUSED.add(h.s)
+        self.addCleanup(wp.FOCUSED.clear)
+        with mock.patch.object(clipboard, "_set_x11_clipboard"):
+            ClipboardTest.android_copies(self, b"copied in android")
+        h.s.own_source = None                               # Weston cancelled it: X11's text now
+        with mock.patch.object(clipboard, "X11_PASTE", ("printf", "copied in android")):
+            h.ev(msg(DD, P.WL_DATA_DEVICE_EV_DATA_OFFER, "n", OFFER),
+                 msg(OFFER, P.WL_DATA_OFFER_EV_OFFER, "s", "text/plain;charset=utf-8"),
+                 msg(DD, P.WL_DATA_DEVICE_EV_SELECTION, "o", OFFER))
+            clip = h.s.clips[OFFER]
+            self.assertTrue(clip.done.wait(5))
+        time.sleep(0.1)                                     # on_text runs just after done
+        self.assertEqual(events, [])
 
     def test_unfocused_copy_stays_in_android(self):
         """Its text is read (Android pastes it back from us), but X11's clipboard isn't touched."""

@@ -418,7 +418,7 @@ class Proxy:
         """Until the sessions' next delayed action (a tooltip, following the display, a pinch step)."""
         due = [d[0] for c in self.conns
                for d in (c.session.tip_due, c.session.follow_due, c.session.gesture_due,
-                         c.session.controls_due, c.session.macro_due, c.session.fps_due()) if d]
+                         c.session.controls_due, c.session.macro_due, c.session.copy_due, c.session.fps_due()) if d]
         if self.pads.scan_due:
             due.append(self.pads.scan_due[0])
         return max(0.0, min(due) - time.monotonic()) if due else None

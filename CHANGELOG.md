@@ -15,6 +15,13 @@
 - On Hyprland, an Android 11 device in a window larger than its picture (tiled or maximized) showed
   the desktop through the window's bottom part. Its picture now sits at the window's top-left, with
   black over the rest.
+- Copying text in Android that the PC had copied earlier now reaches the PC. Before, it was taken
+  for Android echoing the PC's clipboard back and dropped.
+- A copy in Android whose text never arrives no longer leaves the PC's clipboard waiting on it: after
+  two seconds the copy goes ahead without the text, and a newer copy replaces it at once.
+- Making the PC's text Android's own copy now goes through Android's clipboard service directly,
+  from a short-lived helper running as Android's shell user. The copied text is never put on a
+  command line, where other programs on the PC could read it.
 
 ## 0.7.1
 
