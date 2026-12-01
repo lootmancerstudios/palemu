@@ -110,8 +110,8 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.own_source = None    # the HWC's wl_data_source while it owns the selection
         self.own_text = b""       # its text, read when it copied (Android pastes it back from us)
         self.copy_wait = None     # a source the HWC set as selection, its text still being read
-        self.host_clip = None     # the Clip of the PC's latest text Android was offered
-        self.announced = None     # the PC's text last reported to the session ("clipboard")
+        self.copy_due = None      # (deadline, device, source, serial) of that held selection
+        self.announced = None     # the text Android has as its own copy, as far as we know
         self.source_types = {}    # the HWC's wl_data_source id -> mime types it offers
         self.data_device = None   # (wl_data_device_manager, wl_data_device) of the HWC
         self.clip_source = None   # nested: our latest wl_data_source (_offer_x11_clipboard)
@@ -172,6 +172,9 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         if self.controls_due and now >= self.controls_due[0]:
             self.controls_due = None
             queued = self.controls_step(now) or queued
+        if self.copy_due and now >= self.copy_due[0]:
+            self.copy_overdue()
+            queued = True
         if self.macro_due and now >= self.macro_due[0]:
             self.macro_due = None
             queued = self.macro_step(now) or queued

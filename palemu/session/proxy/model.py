@@ -3,6 +3,8 @@
 import os
 import select
 import threading
+from typing import Callable, Optional
+
 from .common import CLIP_IDLE, CLIP_MAX, CLIP_WAIT
 
 
@@ -14,7 +16,8 @@ class Clip:
     not responding. The proxy fetches the text itself (a thread reads the pipe) and
     answers the HWC's receive, waiting at most CLIP_WAIT."""
 
-    def __init__(self, fd, stats, data: bytes = b"", on_text=None):
+    def __init__(self, fd: Optional[int], stats: dict, data: bytes = b"",
+                 on_text: Optional[Callable[[bytes], None]] = None):
         """fd: the owner's pipe to read, or None when the text is known already (data).
         on_text(data): called once, from the reader thread, when text was read."""
         self.data = data

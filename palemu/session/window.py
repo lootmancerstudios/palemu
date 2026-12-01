@@ -160,7 +160,8 @@ class WindowMixin:
             self.sound_focus(ev == "focus 1")
         elif ev == "clipboard" and getattr(self, "unlocked", False):
             # the PC's text reached Android: the daemon makes it Android's own copy, which web
-            # pages need to paste it (daemon/clipboard.py)
+            # pages need to paste it (daemon/clipboard.py). Before Android's user is unlocked its
+            # clipboard service may not answer: the next copy on the PC is announced
             self._async("AnnounceClipboard", self.iid)
         elif ev in ("macro running 0", "macro running 1"):
             self.eco_macro(ev.endswith("1"))
