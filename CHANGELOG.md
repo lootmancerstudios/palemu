@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.3
 
 **Android versions**
 - The app offers the Android versions that fully work: 13 (recommended, Waydroid's own) and 16.
