@@ -267,6 +267,12 @@ RESTART_SETTINGS = {"width", "height", "dpi", "cpus", "cpuset", "memory", "devic
                     "controls", "performance"}
 
 
+# What a new device is when its creator doesn't say otherwise: a portrait phone, as setup's first
+# device. Written into the device at creation, so it is the device's own and not SETTINGS's
+# defaults, which devices made earlier without a size still follow (a 1280x720 tablet)
+NEW_DEVICE = {"width": "720", "height": "1600", "dpi": "320", "device_model": "pixel_7"}
+
+
 def setting_default(key: str) -> str:
     """A setting's default, worked out now if it depends on the host."""
     d = SETTINGS[key][1]

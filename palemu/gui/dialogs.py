@@ -10,7 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from .. import catalog, devices, sharedfolder  # noqa: E402
-from ..schema import MAX_PER_USER, RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
+from ..schema import MAX_PER_USER, NEW_DEVICE, RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
 from ..session import desktop  # noqa: E402
 from .rows import (ACTIONS, ANDROID, ARM, IDLE, MUTE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
                    gpu_options, memory_options, resolution_presets, select, spin, switch, toggles, with_current,
@@ -18,7 +18,7 @@ from .rows import (ACTIONS, ANDROID, ARM, IDLE, MUTE, PRESETS, WHEEL_ZOOM, chose
 
 DEVICE_PROP = "prop:ro.product.waydroid."   # a custom device model's fields
 COUNT = "count"             # in a create or clone dialog's values: how many to make (not a setting)
-DEFAULT_PRESET = 1          # 1280x720 tablet / 720x1280 phone
+DEFAULT_PRESET = {"tablet": 1, "phone": 2}     # 1280x720 tablet / 720x1600 phone (schema.NEW_DEVICE)
 
 
 class _Dialog(Adw.Dialog):
@@ -217,9 +217,11 @@ class InstanceDialog(_Dialog):
     def _display_page(self) -> None:
         page = self._page("display", "Display", "preferences-desktop-display-symbolic")
         g = self._group(page, description=self._next_start("Takes effect at the next start"))
-        cw = int(self.info.get("width") or setting_default("width"))
-        ch = int(self.info.get("height") or setting_default("height"))
-        cdpi = int(self.info.get("dpi") or setting_default("dpi"))
+        # a new device starts as setup's first one, a portrait phone; an existing one shows its own
+        start = {} if self.editing else NEW_DEVICE
+        cw = int(self.info.get("width") or start.get("width") or setting_default("width"))
+        ch = int(self.info.get("height") or start.get("height") or setting_default("height"))
+        cdpi = int(self.info.get("dpi") or start.get("dpi") or setting_default("dpi"))
         kind, idx = classify(cw, ch, cdpi)
         if kind == "display":       # Custom starts from the default size, not 0
             cw, ch = int(setting_default("width")), int(setting_default("height"))
@@ -243,7 +245,7 @@ class InstanceDialog(_Dialog):
         self.dev_keys = list(devices.PRESETS)
         self.device_row = wrapping(Adw.ComboRow(title="Device model"))
         self.device_row.set_model(Gtk.StringList.new([devices.label(k) for k in self.dev_keys]))
-        cur = self.info.get("device_model", "waydroid")
+        cur = self.info.get("device_model", "waydroid" if self.editing else NEW_DEVICE["device_model"])
         self.device_row.set_selected(self.dev_keys.index(cur) if cur in self.dev_keys else 0)
         g.add(self.device_row)
         self.custom_rows = {}
@@ -358,7 +360,7 @@ class InstanceDialog(_Dialog):
             self.presets = resolution_presets(kind)
             self.res_row.set_model(Gtk.StringList.new([p[0] for p in self.presets]))
             if select is None:
-                select = DEFAULT_PRESET
+                select = DEFAULT_PRESET[kind]
             self.res_row.set_selected(min(select, len(self.presets) - 1))
 
     def _device_changed(self) -> None:

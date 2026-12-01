@@ -255,6 +255,29 @@ class CreateTest(unittest.TestCase):
         self.assertEqual(sorted(alloc.call_args.args[0]), [0, 1])
 
 
+class NewDeviceTest(unittest.TestCase):
+    """A new device is a portrait Pixel 7, as setup's first, unless its creator says otherwise;
+    a clone stays what its source is."""
+
+    def test_a_fresh_device(self):
+        settings, *_ = manager()._from_source("", 1000)
+        self.assertEqual(settings, {"width": "720", "height": "1600", "dpi": "320", "device_model": "pixel_7"})
+        settings["width"] = "1"                     # each create gets its own copy
+        self.assertEqual(creating.NEW_DEVICE["width"], "720")
+
+    def test_the_creators_choices_win(self):
+        settings, props, *_ = manager()._from_source("", 1000)
+        creating._apply_options({"width": "1280", "height": "720", "device_model": "waydroid"}, settings, props, 1000)
+        self.assertEqual((settings["width"], settings["height"], settings["dpi"], settings["device_model"]),
+                         ("1280", "720", "320", "waydroid"))
+
+    def test_a_clone_keeps_its_sources_size(self):
+        src = mock.Mock(cfg={"instance": {"name": "Old", "android": "13"}, "properties": {}})
+        with mock.patch.object(creating.Instance, "load", return_value=src):
+            settings, *_ = manager()._from_source("1", 1000)
+        self.assertNotIn("width", settings)         # as its source: the old default, 1280x720
+
+
 class RotationTest(unittest.TestCase):
     def test_gone_reader_ends_the_watch_without_more_output(self):
         real = subprocess.Popen
