@@ -3,5 +3,5 @@
 
 __version__ = "0.6.2"
 
-HOMEPAGE = ""     # set once the project has a public home
-ISSUES = ""       # where to report a problem, once there is a public repo
+HOMEPAGE = "https://palemu.com"
+ISSUES = "https://github.com/lootmancerstudios/palemu/issues"     # where to report a problem
