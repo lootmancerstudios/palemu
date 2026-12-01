@@ -2,8 +2,16 @@
 """The clipboard, both ways, as the device's clipboard setting allows.
 
 Host to Android: the HWC reads a new selection on its only Wayland thread and would block on a slow
-owner, so the proxy fetches the text itself and answers the HWC's receive (model.Clip). Android to
-host: the HWC's selection goes upstream as it is, or, nested in Weston on X11, into X11's clipboard.
+owner, so the proxy fetches the text itself and answers the HWC's receive (model.Clip). New text from
+the PC is also reported to the session ("clipboard"), which has the daemon make it Android's own
+copy (daemon/clipboard.py): Waydroid's Android hands the PC's text to an app that asks, but web
+pages go by Android's notice of a new copy, which only a copy in Android gives.
+
+Android to host: when the HWC sets a selection, the proxy first reads its text from the HWC, then
+passes the selection upstream, or, nested in Weston on X11, puts the text in X11's clipboard. The
+text is kept: when Android reads its own copy back, the HWC can't answer its own receive (it is the
+one waiting), so the proxy does. A copy whose text is what the PC has already is the echo of an
+announced copy: it stays in Android, and the PC's owner keeps the clipboard.
 "off" keeps the two apart; "focus" lets Android replace the host's copy only while it has focus.
 """
 import os
@@ -88,16 +96,24 @@ class ClipboardMixin:
         if not offer or mime is None:
             return
         if self.own_source and (self.fresh_copy or not self.cfg.nested):
-            # the HWC's own text: fetching it would wait on the HWC, which is busy reading
+            # the HWC's own text: fetching it would wait on the HWC, which is busy reading. We read
+            # it when it copied (_own_copy)
             self.fresh_copy = False
-            self.clips[offer] = Clip(None, self.clip_stats)
+            self.clips[offer] = Clip(None, self.clip_stats, data=self.own_text)
             return
         rfd, wfd = os.pipe()
         if self.cfg.nested:
             self._paste_from_x11(wfd)
         else:
             self.to_server(msg(offer, P.WL_DATA_OFFER_RECEIVE, "s", mime), fds=[wfd])
-        self.clips[offer] = Clip(rfd, self.clip_stats)
+        self.host_clip = self.clips[offer] = Clip(rfd, self.clip_stats, on_text=self._host_text)
+
+    def _host_text(self, data: bytes) -> None:
+        """The PC's text is in (a reader thread): the session has it made Android's own copy,
+        once for each new text; Android's own copies come back without this."""
+        if data != self.announced:
+            self.announced = data
+            self.emit("clipboard")
 
     @staticmethod
     def _paste_from_x11(wfd: int) -> None:
@@ -129,6 +145,10 @@ class ClipboardMixin:
     def _data_source_request(self, obj: int, op: int, r) -> None:
         if op == P.WL_DATA_SOURCE_OFFER and obj in self.source_types:
             self.source_types[obj].append(r.s())
+        elif op == P.WL_DATA_SOURCE_DESTROY:
+            self.source_types.pop(obj, None)
+            if self.copy_wait == obj:
+                self.copy_wait = None       # its held selection is never passed on (_own_copy)
         return None
 
     def _data_source_event(self, obj: int, op: int, r, payload: bytes) -> None:
@@ -141,25 +161,38 @@ class ClipboardMixin:
             return None
         if self.cfg.clipboard == "off":
             return []                     # Android's copies stay in Android
-        self.own_source = r.o() or None
-        if self.cfg.nested and self.own_source:
-            self.fresh_copy = True
-            self._copy_to_x11(self.own_source)
-        return None
-
-    def _copy_to_x11(self, source: int) -> None:
-        """Nested: Android copied: ask the HWC's source for the text and put it in X11's clipboard.
-        In "focus" mode only while the window has focus: a background app can't replace what the
-        user copied on the host (an address, a command)."""
-        if self.cfg.clipboard == "focus" and not FOCUSED:
-            return
-        mime = text_type(self.source_types.get(source, ()))
-        if mime is None:
-            return
+        source, serial = r.o() or None, r.u()
+        mime = text_type(self.source_types.get(source, ())) if source else None
+        if mime is None:                  # cleared, or nothing we share: as it is
+            self.own_source, self.own_text, self.copy_wait = source, b"", None
+            return None
+        # Held until its text is read from the HWC, whose Wayland thread is free now
+        self.copy_wait = source
         rfd, wfd = os.pipe()
         self.to_client(msg(source, P.WL_DATA_SOURCE_EV_SEND, "s", mime), fds=[wfd])
-        self.watch(rfd, lambda data: threading.Thread(
-            target=_set_x11_clipboard, args=(data,), daemon=True, name="clip-x11").start())
+        self.watch(rfd, lambda data: self._own_copy(obj, source, serial, data))
+        return []
+
+    def _own_copy(self, device: int, source: int, serial: int, data: bytes) -> None:
+        """Android copied, and its text is read: the selection goes on, or is the echo of an
+        announced copy (the PC has this text already) and stays in Android."""
+        if self.copy_wait != source:
+            return                        # destroyed meanwhile, or a newer copy came
+        self.copy_wait = None
+        host = self.host_clip
+        if data and host is not None and host.done.is_set() and data == host.data:
+            # not the selection after all: the HWC lets its source go, the PC's owner keeps it
+            self.to_client(msg(source, P.WL_DATA_SOURCE_EV_CANCELLED))
+            return
+        self.own_source, self.own_text = source, data
+        self.announced = None             # Android's clipboard differs from the PC's last text now
+        self.to_server(msg(device, P.WL_DATA_DEVICE_SET_SELECTION, "ou", source, serial))
+        if self.cfg.nested:
+            self.fresh_copy = True
+            # X11's clipboard is the one shared with the desktop. In "focus" mode only while the
+            # window has focus: a background app can't replace what the user copied on the host
+            if not (self.cfg.clipboard == "focus" and not FOCUSED):
+                threading.Thread(target=_set_x11_clipboard, args=(data,), daemon=True, name="clip-x11").start()
 
 
 def _set_x11_clipboard(data: bytes) -> None:

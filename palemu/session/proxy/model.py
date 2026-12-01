@@ -14,10 +14,13 @@ class Clip:
     not responding. The proxy fetches the text itself (a thread reads the pipe) and
     answers the HWC's receive, waiting at most CLIP_WAIT."""
 
-    def __init__(self, fd, stats):
-        self.data = b""
+    def __init__(self, fd, stats, data: bytes = b"", on_text=None):
+        """fd: the owner's pipe to read, or None when the text is known already (data).
+        on_text(data): called once, from the reader thread, when text was read."""
+        self.data = data
         self.done = threading.Event()
         self.stats = stats
+        self.on_text = on_text
         if fd is None:
             self.done.set()
         else:
@@ -42,6 +45,8 @@ class Clip:
         finally:
             os.close(fd)
             self.done.set()
+        if self.data and self.on_text:
+            self.on_text(self.data)
 
     def answer(self, fd):
         """Write the text to the HWC's pipe once fetched (nothing if it takes too long)."""

@@ -158,6 +158,10 @@ class WindowMixin:
         elif ev in ("focus 0", "focus 1"):
             self.eco_focus(ev == "focus 1")
             self.sound_focus(ev == "focus 1")
+        elif ev == "clipboard" and getattr(self, "unlocked", False):
+            # the PC's text reached Android: the daemon makes it Android's own copy, which web
+            # pages need to paste it (daemon/clipboard.py)
+            self._async("AnnounceClipboard", self.iid)
         elif ev in ("macro running 0", "macro running 1"):
             self.eco_macro(ev.endswith("1"))
         elif ev.startswith("error "):

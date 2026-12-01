@@ -1097,6 +1097,100 @@ class ClipboardTest(unittest.TestCase):
         self.assertEqual(h.server_out(), [])
         self.assertEqual(self.hwc_reads()[0], b"")
 
+    # -- Android's copies, and the PC's text made Android's own --------------------------------
+
+    def pc_text(self, text: bytes, offer=OFFER):
+        """The PC's clipboard offered to the HWC, its owner answering with text; waits for the
+        proxy to have read it."""
+        self.offer_selection(offer)
+        self.h.server_out()
+        owner = self.sent_fd()
+        os.write(owner, text)
+        os.close(owner)
+        clip = self.h.s.clips[offer]
+        self.assertTrue(clip.done.wait(5))
+        deadline = time.monotonic() + 5                     # on_text runs just after done
+        while time.monotonic() < deadline and clip.on_text and self.h.s.announced != text:
+            time.sleep(0.01)
+
+    def android_copies(self, text: bytes, source=40, serial=7):
+        """The HWC sets a selection of its own; returns (what reached the compositor, what the
+        HWC was sent) once the proxy has read its text."""
+        h, watched = self.h, []
+        h.s.watch = lambda fd, done: watched.append((fd, done))
+        held = h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", source),
+                     msg(source, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
+                     msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", source, serial))
+        self.assertNotIn(P.WL_DATA_DEVICE_SET_SELECTION, [op for o, op, _ in parse(bytes(h.c2s.out))
+                                                          if o == DD])  # held while its text is read
+        (o, op, p), = parse(bytes(h.s2c.out))                 # we ask the HWC's source for its text
+        self.assertEqual((o, op, args(p, "s")), (source, P.WL_DATA_SOURCE_EV_SEND, ["text/plain;charset=utf-8"]))
+        del h.s2c.out[:]
+        hwc = h.s2c.fds.pop()
+        os.write(hwc, text)
+        os.close(hwc)
+        (fd, done), = watched
+        data = os.read(fd, 1 << 16)
+        os.close(fd)
+        h.server_out()
+        done(data)
+        return h.server_out(), parse(bytes(h.s2c.out)), held
+
+    def test_android_copy_goes_on_once_its_text_is_read(self):
+        upstream, to_hwc, _ = self.android_copies(b"from android")
+        (o, op, p), = upstream
+        self.assertEqual((o, op, args(p, "ou")), (DD, P.WL_DATA_DEVICE_SET_SELECTION, [40, 7]))
+        self.assertEqual(to_hwc, [])
+        self.assertEqual(self.h.s.own_source, 40)
+
+    def test_android_pastes_its_own_copy(self):
+        """The HWC can't answer its own receive (it is the one waiting): we do, with its text."""
+        self.android_copies(b"copied in android")
+        self.offer_selection()                              # the compositor offers the HWC's own source
+        self.assertEqual(self.h.server_out(), [])           # nobody upstream is asked
+        self.assertEqual(self.hwc_reads()[0], b"copied in android")
+
+    def test_echo_of_the_pcs_text_stays_in_android(self):
+        """Android copying what the PC has (an announced copy): the PC's owner keeps the clipboard."""
+        self.pc_text(b"from the pc")
+        upstream, to_hwc, _ = self.android_copies(b"from the pc")
+        self.assertEqual(upstream, [])
+        self.assertEqual([(o, op) for o, op, _ in to_hwc], [(40, P.WL_DATA_SOURCE_EV_CANCELLED)])
+        self.assertIsNone(self.h.s.own_source)
+
+    def test_a_copy_destroyed_before_its_text_is_read_goes_nowhere(self):
+        h, watched = self.h, []
+        h.s.watch = lambda fd, done: watched.append((fd, done))
+        h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", 40),
+              msg(40, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
+              msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", 40, 7),
+              msg(40, P.WL_DATA_SOURCE_DESTROY))
+        os.close(h.s2c.fds.pop())
+        (fd, done), = watched
+        os.close(fd)
+        h.server_out()
+        done(b"late")
+        self.assertEqual(h.server_out(), [])                # a set_selection of a gone source would be fatal
+
+    def test_new_pc_text_is_reported_once(self):
+        events = []
+        self.h.s.emit = events.append
+        self.pc_text(b"one", offer=OFFER)
+        self.pc_text(b"one", offer=OFFER + 1)               # the same text offered again (a refocus)
+        self.assertEqual(events, ["clipboard"])
+        self.pc_text(b"two", offer=OFFER + 2)
+        self.assertEqual(events, ["clipboard", "clipboard"])
+        self.android_copies(b"three")                       # Android's clipboard differs now
+        self.h.ev(msg(40, P.WL_DATA_SOURCE_EV_CANCELLED))   # the PC copies again: Android's copy is replaced
+        self.pc_text(b"two", offer=OFFER + 3)
+        self.assertEqual(events, ["clipboard"] * 3)
+
+    def test_nothing_reported_when_the_pc_has_no_text(self):
+        events = []
+        self.h.s.emit = events.append
+        self.pc_text(b"")
+        self.assertEqual(events, [])
+
 
 class NestedClipboardTest(unittest.TestCase):
     """In the session's Weston on X11, whose clipboard isn't the desktop's: the HWC gets X11's text
@@ -1151,12 +1245,13 @@ class NestedClipboardTest(unittest.TestCase):
 
 
     def test_unfocused_copy_stays_in_android(self):
+        """Its text is read (Android pastes it back from us), but X11's clipboard isn't touched."""
         h = self.h
         wp.FOCUSED.clear()
-        h.req(msg(DDM, P.WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, "n", 40),
-              msg(40, P.WL_DATA_SOURCE_OFFER, "s", "text/plain;charset=utf-8"),
-              msg(DD, P.WL_DATA_DEVICE_SET_SELECTION, "ou", 40, 7))
-        self.assertEqual(parse(bytes(h.s2c.out)), [])        # the HWC's text is never asked for
+        with mock.patch.object(clipboard, "_set_x11_clipboard") as x11:
+            upstream, _, _ = ClipboardTest.android_copies(self, b"secret")
+        x11.assert_not_called()
+        self.assertEqual([op for _, op, _ in upstream], [P.WL_DATA_DEVICE_SET_SELECTION])   # to Weston only
 
     def test_off_shares_nothing(self):
         h = self.h

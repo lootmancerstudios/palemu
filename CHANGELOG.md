@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**Clipboard**
+- Text copied on the PC can be pasted into web pages in Android: Google's sign-in, browsers and
+  apps' web views. Waydroid's Android hands the PC's text to an app that asks, but never tells
+  apps the clipboard changed, and web pages go by that: they showed no Paste, or pasted what they
+  had copied themselves. Now the PC's text is made Android's own copy when it reaches Android, the
+  way a copy on a phone is. Android 13 shows its "copied" preview for it, as for any copy. On
+  Android 11, 13 and 16; the Android 14 and 15 images don't take the PC's clipboard at all.
+- Text copied in Android can be pasted in Android again. Before, while Android's own copy was on
+  the clipboard, apps were told the clipboard was empty.
+
 ## 0.7.0
 
 **Setup**
