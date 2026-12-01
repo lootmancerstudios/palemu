@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import pathlib
 import shutil
 import sqlite3
 import tarfile
@@ -19,18 +20,33 @@ from palemu.instance import Instance
 from palemu.schema import CREATE_ONLY, validate_setting
 
 
+class FinishBootTest(unittest.TestCase):
+    def test_usb_debugging_switched_on_where_the_image_ships_it_off(self):
+        for android, switched in (("17", True), ("13", False)):
+            inst = Instance.new("6", 6, 1000, "", {}, {})
+            inst.set("android", android)
+            with mock.patch.object(container, "attach") as attach, \
+                    mock.patch.object(container, "wait_boot", return_value=True), \
+                    mock.patch.object(container, "hide_emulator_props"):
+                container.finish_boot(inst)
+            calls = [c.args[1] for c in attach.call_args_list]
+            self.assertEqual(["/system/bin/cmd", "settings", "put", "global", "adb_enabled", "1"] in calls,
+                             switched, android)
+
+
 class CatalogTest(unittest.TestCase):
     def test_versions(self):
         self.assertEqual(list(catalog.VERSIONS), ["11", "13", "14", "15", "16", "17"])
         self.assertEqual(catalog.key_for_sdk(33), "13")
         self.assertIsNone(catalog.key_for_sdk(29))      # stock Waydroid on Android 10
-        self.assertEqual(catalog.label("17"), "Android 17 (experimental)")
+        self.assertEqual(catalog.label("17"), "Android 17 (community build)")
+        self.assertEqual(catalog.label("15"), "Android 15 (experimental)")
         self.assertEqual(catalog.label("13"), "Android 13 (recommended)")
         self.assertEqual(catalog.label("16"), "Android 16 (community build)")
         self.assertEqual(catalog.label("11"), "Android 11")
         # 11 runs the devices made with it, but makes no new ones; the app lists what fully works
         self.assertEqual(catalog.offered(), ["13", "14", "15", "16", "17"])
-        self.assertEqual(catalog.shown(), ["13", "16"])
+        self.assertEqual(catalog.shown(), ["13", "16", "17"])
         self.assertEqual(catalog.about("13"), "About 1.4 GB to download the first time")
         self.assertEqual(catalog.about("16"), "A community build, not Waydroid's own: newer, and less tried. "
                                               "About 1.6 GB to download the first time")
@@ -742,12 +758,21 @@ class EmulatorStealthTest(unittest.TestCase):
                 cmdline = f.read()
             with open(os.path.join(d, "config_nodes")) as f:
                 nodes = f.read()
+            supplies = os.path.join(d, "power_supply")
+            battery = {a: pathlib.Path(supplies, "battery", a).read_text() for a in ("type", "capacity", "status")}
+            online = pathlib.Path(supplies, "ac", "online").read_text()
+            mode = os.stat(os.path.join(supplies, "battery", "type")).st_mode & 0o777
         for arg in ("verifiedbootstate=green", "flash.locked=1", "vbmeta.device_state=locked"):
             self.assertIn("androidboot." + arg, cmdline)
         self.assertNotIn("BOOT_IMAGE", cmdline)
         self.assertIn("{}/cmdline proc/cmdline none bind".format(d), nodes)
         for p in ("sys/class/power_supply", "sys/class/thermal"):
             self.assertIn("tmpfs {} tmpfs".format(p), nodes)
+        # the PC's supplies hidden, a full battery on mains power in their place, mounted after
+        self.assertIn("{} sys/class/power_supply none bind,ro".format(supplies), nodes)
+        self.assertLess(nodes.index("tmpfs sys/class/power_supply"), nodes.index(supplies + " sys/class"))
+        self.assertEqual(battery, {"type": "Battery\n", "capacity": "100\n", "status": "Full\n"})
+        self.assertEqual((online, mode), ("1\n", 0o444))
 
     def test_identity_props_derive_from_the_image_and_keep_the_instances_own(self):
         with tempfile.TemporaryDirectory() as d:

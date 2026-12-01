@@ -86,13 +86,13 @@ palemu create --name Farm --count 4           # Farm 1 to Farm 4
 palemu clone 1 --name Alt --count 3           # three copies of device 1, each signed out
 ```
 
-A new device runs **Android 13**, Waydroid's own image, unless you pick **Android 16**, a community
-build of a newer LineageOS for Waydroid: worth it for an app that needs a newer Android. Those two
-are the ones that fully work, and the only ones the app offers.
+A new device runs **Android 13**, Waydroid's own image, unless you pick **Android 16** or **17**,
+community builds of newer LineageOS for Waydroid: worth it for an app that needs a newer Android.
+Those three are the ones that fully work, and the only ones the app offers.
 
-14, 15 and 17 are experimental, picked only with `palemu create --android 14` (or 15, 17): on 14 and
-15 text copied on the PC can't be pasted in Android, and 17's setup doesn't finish yet. Android 11
-is no longer offered for new devices; a device made with it keeps running.
+14 and 15 are experimental, picked only with `palemu create --android 14` (or 15): on them text
+copied on the PC can't be pasted in Android. Android 11 is no longer offered for new devices; a
+device made with it keeps running.
 
 ### Game controls
 

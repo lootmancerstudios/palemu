@@ -164,8 +164,16 @@ def finish_boot(inst: Instance) -> None:
                          "tmpfs", "/proc/sys/dev"], check=False)
         if wait_boot(inst):
             hide_emulator_props(inst)
+            if catalog.get(inst.get("android"), "adb_switch"):
+                switch_adb_on(inst)
     except Exception:  # noqa: BLE001
         log.exception("%s: post-boot property scrub failed", inst.id)
+
+
+def switch_adb_on(inst: Instance) -> None:
+    """USB debugging on, as the other images ship it: Android stops adbd without it once setup is
+    done, and adb is how Palemu installs apps, reads the screen's elements and types for agents."""
+    attach(inst.id, ["/system/bin/cmd", "settings", "put", "global", "adb_enabled", "1"], check=False)
 
 
 def finish_setup(inst: Instance) -> None:

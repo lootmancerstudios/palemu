@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**Android versions**
+- Android 17 joins 13 and 16 in the app's list: its setup finishes, adb works after it, and text
+  copied on the PC can be pasted in it (Google's sign-in included), and Android's copies reach the PC.
+
+**Fixes**
+- Android sees a battery: full, on mains power, in place of none. Its status bar showed an unknown
+  battery, and Android 17's setup stopped at "Low battery". The PC's own battery and chargers stay
+  hidden from Android.
+- Android 17 switches USB debugging on after each boot, as the other versions ship it: without it
+  adb stopped working once setup was done.
+
 ## 0.7.3
 
 **Android versions**

@@ -39,6 +39,7 @@ CALLS = {
     "11": Calls(get=3, tag=False, device=False),    # (pkg, user)
     "13": Calls(get=4, tag=True, device=False),     # (pkg, attributionTag, user)
     "16": Calls(get=4, tag=True, device=True),      # (pkg, attributionTag, user, deviceId)
+    "17": Calls(get=4, tag=True, device=True),
 }
 SET = 1
 
