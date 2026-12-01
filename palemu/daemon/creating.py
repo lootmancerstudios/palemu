@@ -98,6 +98,9 @@ class CreateMixin:
         # the copy of the source's data must run the source's Android
         if android and settings.setdefault("android", android) != android:
             raise Error("a copy runs its source's Android ({})".format(android), "InvalidArgs")
+        if not clone_from and catalog.get(settings.get("android", catalog.DEFAULT), "retired"):
+            raise Error("Android {} is no longer offered for new devices: pick one of {}".format(
+                settings["android"], ", ".join(catalog.offered())), "InvalidArgs")
         fill = (lambda inst: _fill_clone(inst, uid, clone_from, src_data, copy_system, reset_ids)) if src_data else None
         return self._new_instance(uid, settings, props, "CLONING", fill)
 

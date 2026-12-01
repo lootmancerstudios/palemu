@@ -254,6 +254,18 @@ class CreateTest(unittest.TestCase):
                 m._create_from(1000, {}, "", None, True)
         self.assertEqual(sorted(alloc.call_args.args[0]), [0, 1])
 
+    def test_a_retired_android_makes_no_new_device(self):
+        m = manager()
+        with mock.patch.object(m, "_new_instance") as new:
+            with self.assertRaises(creating.Error) as e:
+                m._create_from(1000, {"android": "11"}, "", None, True)
+            self.assertIn("no longer offered", str(e.exception))
+            new.assert_not_called()
+            # a copy of a device that runs it still runs it
+            with mock.patch.object(m, "_from_source", return_value=({}, {}, "11", True)):
+                m._create_from(1000, {}, "1", "/src", True)
+            new.assert_called_once()
+
 
 class NewDeviceTest(unittest.TestCase):
     """A new device is a portrait Pixel 7, as setup's first, unless its creator says otherwise;

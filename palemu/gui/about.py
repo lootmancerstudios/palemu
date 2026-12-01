@@ -20,7 +20,7 @@ from .. import HOMEPAGE, ISSUES, __version__, paths, report  # noqa: E402
 
 TAGLINE = "Several Android devices on your desktop, side by side"
 DETAILS = ("Palemu runs Android devices on Linux with Waydroid, each in a window of its own, with its own "
-           "Google account, apps and data. Devices start from Android 11 to 17 with Google Play, draw on "
+           "Google account, apps and data. Devices start from Android 13 to 17 with Google Play, draw on "
            "your GPU (NVIDIA too), and run ARM-only apps and games.")
 BUILT_ON = [
     "Waydroid https://waydro.id",

@@ -46,17 +46,19 @@ GMS16 = ("https://raw.githubusercontent.com/WayDroid-ATV/android_vendor_gapps/"
 #   webview64    the image's 32-bit-preferred WebView runs 64-bit (daemon/webview.py): its 32-bit
 #                renderers die on this Android's bionic
 #   community    not Waydroid's own image: a community build of a newer LineageOS (label())
-#   experimental shown as such: a single maintainer's build or a pre-release
+#   experimental shown as such, and only where a version is typed (palemu create --android):
+#                the app's own list is the versions that fully work (shown())
+#   retired      no longer offered for new devices; devices made with it keep running
 #   host_clipboard  the image links its clipboard to the PC's (Waydroid's ClipboardService change);
 #                False: text copied on the PC never reaches Android
 VERSIONS = {
     # 11 needs minigbm's buffer modifiers and the timestamp property before ANGLE initializes.
-    "11": dict(sdk=30, ota=_OFFICIAL + ("18.1",), gb=1.1, nvidia="full13",
+    "11": dict(sdk=30, ota=_OFFICIAL + ("18.1",), gb=1.1, nvidia="full13", retired=True,
                nvidia_props={"service.sf.present_timestamp": "0", "ro.hardware.gralloc": "minigbm_gbm_mesa"}),
     # qemu.hw.mainkeys: no navigation bar (the toolbar has Back, Home and Recents)
     "13": dict(sdk=33, ota=_OFFICIAL + ("20.0",), gb=1.4, nvidia="full13", props={"qemu.hw.mainkeys": "1"}),
     "14": dict(sdk=34, gb=1.1, gapps="mtg14", provision=True, software="vkms", nvidia="venus", loop=True,
-               community=True, host_clipboard=False,
+               community=True, experimental=True, host_clipboard=False,
                zip=("https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260125/"
                     "lineage-21.0-20260125-UNOFFICIAL-waydroid_x86_64.zip",
                     "68019da4e0629d9cb1ba5abb0ec385091a2172e441aec78768f7e473d6f581eb", "20260125"),
@@ -76,6 +78,7 @@ VERSIONS = {
                props={"qemu.hw.mainkeys": "1", "persist.sys.usb.config": "adb",
                       "debug.ffmpeg-codec2.pixel_format": "YUV_420"},
                nvidia_props={"ro.waydroid.override_props": "0"}),
+    # 17's setup wizard stops at "Low battery" (it sees no battery), and its adbd closes every shell.
     "17": dict(sdk=37, ota=_atv("a17-qpr0") + ("24.0",), gb=1.7, nvidia="venus", experimental=True,
                community=True,
                gapps="gms_apex", loop=True, videodev=True, software="vkms", webview64=True,
@@ -97,6 +100,16 @@ def key_for_sdk(sdk: int):
         if v["sdk"] == sdk:
             return k
     return None
+
+
+def offered() -> list:
+    """The versions a new device can run."""
+    return [k for k in VERSIONS if not get(k, "retired")]
+
+
+def shown() -> list:
+    """The versions the app offers: those that fully work."""
+    return [k for k in offered() if not get(k, "experimental")]
 
 
 def label(key: str) -> str:

@@ -26,7 +26,7 @@ BOOT_TIMEOUT_S = 180
 def add_settings(p: argparse.ArgumentParser, create: bool = True) -> None:
     p.add_argument("--name", help="display name")
     if create:
-        p.add_argument("--android", choices=tuple(catalog.VERSIONS),
+        p.add_argument("--android", choices=tuple(catalog.offered()),
                        help="Android version (default {}; a new version is downloaded first)".format(catalog.DEFAULT))
     p.add_argument("--width", type=int, help="Android's screen width in px (0 with --height 0: match the display)")
     p.add_argument("--height", type=int, help="Android's screen height in px")
@@ -48,7 +48,7 @@ def add_settings(p: argparse.ArgumentParser, create: bool = True) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="palemu",
-                                description="Create and run Android devices with Waydroid (Android 11 to 17).")
+                                description="Create and run Android devices with Waydroid (Android 13 to 17).")
     p.add_argument("-V", "--version", action="version", version="palemu " + __version__)
     sub = p.add_subparsers(dest="cmd", metavar="COMMAND")
     _instance_commands(sub)
