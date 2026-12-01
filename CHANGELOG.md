@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 **Setup**
 - At the end, setup starts the first device and says whether Android runs on this computer: it
