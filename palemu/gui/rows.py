@@ -23,7 +23,7 @@ PRESETS = [("low", "Low"), ("balanced", "Balanced"), ("high", "High"), ("custom"
 IDLE = [("freeze", "Freeze (pause)"), ("none", "Keep running"), ("stop", "Stop the instance")]
 MUTE = [("off", "Always plays"), ("background", "Silent in the background"), ("on", "Always silent")]
 ARM = [("houdini", "Houdini"), ("libndk", "libndk"), ("none", "Off")]
-ANDROID = [(k, catalog.label(k)) for k in catalog.VERSIONS]
+ANDROID = [(k, catalog.label(k)) for k in catalog.shown()]
 CPU_CHOICES = (1, 2, 3, 4, 6, 8)
 MEMORY_CHOICES = [("1G", 1), ("1536M", 1.5), ("2G", 2), ("3G", 3), ("4G", 4), ("6G", 6), ("8G", 8), ("12G", 12),
                   ("16G", 16)]

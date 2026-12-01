@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Android versions**
+- The app offers the Android versions that fully work: 13 (recommended, Waydroid's own) and 16.
+  14, 15 and 17 are experimental and picked only with `palemu create --android`: on 14 and 15 text
+  copied on the PC can't be pasted in Android, and Android 17's setup stops at a low battery warning.
+- Android 11 is no longer offered for new devices. Devices made with it keep running, and can still
+  be cloned, exported and imported.
+
 ## 0.7.2
 
 **Devices**

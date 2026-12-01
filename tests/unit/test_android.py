@@ -28,6 +28,9 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(catalog.label("13"), "Android 13 (recommended)")
         self.assertEqual(catalog.label("16"), "Android 16 (community build)")
         self.assertEqual(catalog.label("11"), "Android 11")
+        # 11 runs the devices made with it, but makes no new ones; the app lists what fully works
+        self.assertEqual(catalog.offered(), ["13", "14", "15", "16", "17"])
+        self.assertEqual(catalog.shown(), ["13", "16"])
         self.assertEqual(catalog.about("13"), "About 1.4 GB to download the first time")
         self.assertEqual(catalog.about("16"), "A community build, not Waydroid's own: newer, and less tried. "
                                               "About 1.6 GB to download the first time")
