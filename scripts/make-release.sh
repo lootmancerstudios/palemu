@@ -18,7 +18,7 @@ mkdir -p dist
 git archive --format=tar --prefix="$NAME/" HEAD \
     palemu data scripts README.md LICENSE NOTICE CHANGELOG.md | gzip -9n > "dist/$NAME.tar.gz"
 ( cd dist && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
-# the one-line installer for this release: the website serves it as /install.sh, beside the archive
+# the one-line installer for this release, published with it beside the archive
 SUM="$(cut -d' ' -f1 "dist/$NAME.tar.gz.sha256")"
 sed -e "s/@VERSION@/$VERSION/" -e "s/@SHA256@/$SUM/" scripts/web-install.sh > dist/install.sh
 echo "dist/$NAME.tar.gz ($(du -h "dist/$NAME.tar.gz" | cut -f1)), built from $(git rev-parse --short HEAD)"

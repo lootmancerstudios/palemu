@@ -5,15 +5,17 @@
 # unpacks it and runs its setup (scripts/setup.sh, which shows what it will do and asks first).
 #   wget -qO- https://palemu.com/install.sh | sh          (Ubuntu comes with wget)
 #   curl -sSfL https://palemu.com/install.sh | sh
+# (the website passes that address on to the newest release's install.sh)
 #   ... | sh -s -- --check                                 options go to setup: --check changes nothing
 #
 # scripts/make-release.sh fills in the version and the archive's checksum below and writes the
-# result to dist/install.sh, the file the website serves.
+# result to dist/install.sh, which is published with the release beside the archive.
 set -eu
 
 VERSION="@VERSION@"
 SHA256="@SHA256@"
-BASE="${PALEMU_BASE:-https://palemu.com/download}"
+# the release's own files, where they are published
+BASE="${PALEMU_BASE:-https://github.com/lootmancerstudios/palemu/releases/download/v$VERSION}"
 
 die() { printf '\nPalemu was not installed: %s\n' "$*" >&2; exit 1; }
 
