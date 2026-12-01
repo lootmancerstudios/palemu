@@ -374,7 +374,7 @@ class InstanceDialog(_Dialog):
         if catalog.get(key, "software", True) is False and chosen(self.gpu_row, self.gpu_opts) == "software":
             select(self.gpu_row, self.gpu_opts, "auto")     # it can't render in software
         if not self.editing:
-            self.android_row.set_subtitle("About {:.1f} GB to download the first time".format(catalog.get(key, "gb")))
+            self.android_row.set_subtitle(catalog.about(key))
 
     # -- what it gives ------------------------------------------------------------------------
 

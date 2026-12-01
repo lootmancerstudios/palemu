@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Devices**
+- Where an Android version is picked, 13 is marked recommended, and 14 and 16 community builds
+  (15 and 17 stay experimental). Picking a community build says what that means: not Waydroid's
+  own image, newer and less tried, and on 14 and 15 text copied on the PC can't be pasted.
+
 ## 0.7.1
 
 **Clipboard**

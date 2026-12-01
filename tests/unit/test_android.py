@@ -25,6 +25,15 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(catalog.key_for_sdk(33), "13")
         self.assertIsNone(catalog.key_for_sdk(29))      # stock Waydroid on Android 10
         self.assertEqual(catalog.label("17"), "Android 17 (experimental)")
+        self.assertEqual(catalog.label("13"), "Android 13 (recommended)")
+        self.assertEqual(catalog.label("16"), "Android 16 (community build)")
+        self.assertEqual(catalog.label("11"), "Android 11")
+        self.assertEqual(catalog.about("13"), "About 1.4 GB to download the first time")
+        self.assertEqual(catalog.about("16"), "A community build, not Waydroid's own: newer, and less tried. "
+                                              "About 1.6 GB to download the first time")
+        self.assertIn("Text copied on the PC can't be pasted in it.", catalog.about("14"))
+        # Waydroid itself offers 11 and 13; everything newer comes from community builds
+        self.assertEqual([k for k in catalog.VERSIONS if catalog.get(k, "community")], ["14", "15", "16", "17"])
         for key, v in catalog.VERSIONS.items():
             self.assertTrue(("ota" in v) != ("zip" in v), key)    # exactly one source
             self.assertIn(v.get("gapps", "image"), ("image", "mtg14", "gms_apex"), key)
