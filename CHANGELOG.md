@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.4
 
 **Android versions**
 - Android 17 joins 13 and 16 in the app's list: its setup finishes, adb works after it, and text
