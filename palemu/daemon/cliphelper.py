@@ -20,7 +20,8 @@ import struct
 import sys
 from typing import Optional
 
-ANNOUNCED, NOTHING, FAILED = 0, 1, 2
+# exit statuses: 1 is Python's own for an uncaught exception, so none of these
+ANNOUNCED, NOTHING, FAILED = 0, 3, 4
 
 SERVICE = "clipboard"
 INTERFACE = "android.content.IClipboard"
@@ -91,7 +92,7 @@ def set_clip(client, calls: Calls, clip: bytes) -> bool:
     """setPrimaryClip with that ClipData; True if Android took it (a reply with no exception)."""
     request = client.new_request()
     writer = request.init_writer()
-    writer.append_bytes(clip)
+    writer.append_bytes(clip, len(clip))
     caller(writer, calls)
     reply, status = client.transact_sync_reply(SET, request)
     if status or reply is None:

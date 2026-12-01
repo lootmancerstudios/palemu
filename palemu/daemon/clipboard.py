@@ -23,7 +23,7 @@ import threading
 
 from .. import paths
 from ..instance import Instance
-from .cliphelper import ANNOUNCED, CALLS, FAILED
+from .cliphelper import ANNOUNCED, CALLS, FAILED, NOTHING
 from .rootfs import android_of
 from .util import log, lxc_state
 
@@ -50,6 +50,8 @@ def announce(inst: Instance) -> bool:
         return False
     if r.returncode == FAILED:
         log.warning("%s: Android refused the PC's clipboard as its own copy", inst.id)
+    elif r.returncode not in (ANNOUNCED, NOTHING):
+        log.warning("%s: announcing the PC's clipboard: helper exited %d", inst.id, r.returncode)
     return r.returncode == ANNOUNCED
 
 

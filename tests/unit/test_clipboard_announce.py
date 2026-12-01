@@ -40,8 +40,9 @@ class Writer:
     def append_int32(self, v):
         self.items.append(("i32", v))
 
-    def append_bytes(self, b):
-        self.items.append(("bytes", b))
+    def append_bytes(self, data, size):     # gbinder's: the data and its length
+        assert size == len(data)
+        self.items.append(("bytes", data))
 
 
 class Request:
@@ -185,6 +186,11 @@ class AnnounceTest(unittest.TestCase):
         self.assertFalse(self.run_helper(cliphelper.NOTHING)[0])
         with self.assertLogs("palemu", "WARNING"):
             self.assertFalse(self.run_helper(cliphelper.FAILED)[0])
+
+    def test_a_helper_that_crashed(self):
+        with self.assertLogs("palemu", "WARNING") as logs:
+            self.assertFalse(self.run_helper(1)[0])
+        self.assertIn("exited 1", logs.output[0])
 
     def test_a_helper_that_hangs(self):
         with self.assertLogs("palemu", "WARNING") as logs:
