@@ -7,6 +7,11 @@
   (15 and 17 stay experimental). Picking a community build says what that means: not Waydroid's
   own image, newer and less tried, and on 14 and 15 text copied on the PC can't be pasted.
 
+**Fixes**
+- On Hyprland, an Android 11 device in a window larger than its picture (tiled or maximized) showed
+  the desktop through the window's bottom part. Its picture now sits at the window's top-left, with
+  black over the rest.
+
 ## 0.7.1
 
 **Clipboard**

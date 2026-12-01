@@ -82,6 +82,12 @@ class Config:
         # as GNOME does. Hyprland resizes windows itself, and blurs what is behind transparent
         # surfaces: there the strips would show, and leave faint trails as the window moves.
         self.resize_edges = not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+        # Android 11 draws its picture on the toplevel surface, which can't move: it is centred by
+        # moving the window geometry around it, and its title bar sits above it (geometry.area_origin).
+        # Hyprland puts the surface at the window's top-left whatever the geometry's origin, and
+        # shows nothing above it: there the picture stays at the top-left, on black, with no title
+        # bar (Hyprland has none of ours on its windows anyway)
+        self.centre_by_geometry = not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
 
 
 class ControlSocket:

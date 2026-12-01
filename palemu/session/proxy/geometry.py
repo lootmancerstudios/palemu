@@ -50,8 +50,11 @@ class GeometryMixin:
 
     @property
     def title_h(self) -> int:
-        # nested, the X11 window manager draws the title bar
-        return 0 if self.cfg.nested else fr.TITLE_H
+        # nested, the X11 window manager draws the title bar. Android 11's title bar sits above its
+        # picture, outside the toplevel surface, where Hyprland shows nothing (centre_by_geometry)
+        if self.cfg.nested or (self.window and self.window.own_vp and not getattr(self.cfg, "centre_by_geometry", True)):
+            return 0
+        return fr.TITLE_H
 
     def frame_extent(self) -> Size:
         """What the frame adds to the picture: the toolbar's width and the title bar's height."""
@@ -133,7 +136,7 @@ class GeometryMixin:
         surfaces on black itself, and would centre our offset backdrop rather than the picture.
         """
         w = self.window
-        if not w or not w.own_vp or w.fullscreen:
+        if not w or not w.own_vp or w.fullscreen or not getattr(self.cfg, "centre_by_geometry", True):
             return 0, 0
         cx, cy = self.centre_offset()
         return -cx, -cy

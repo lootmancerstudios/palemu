@@ -44,6 +44,7 @@ class Harness:
         self.events = []
         cfg = wp.Config("3", "Game", width, height, zoom, frame, "dark", close_action)
         cfg.resize_edges = True        # as on GNOME, whatever desktop runs the tests
+        cfg.centre_by_geometry = True
         self.s = wp.Session(cfg, self.events.append)
         self.c2s = wp.Stream(self.s.on_request, self.s.post_feed_c2s)
         self.s2c = wp.Stream(self.s.on_event)
@@ -849,6 +850,36 @@ class NestedWindowTest(unittest.TestCase):
 
 
 class Android11BackdropTest(unittest.TestCase):
+    def maximized_android11(self, centre_by_geometry=True):
+        """An Android 11 window (the HWC draws on its toplevel) maximized to 1366x736: the
+        requests that followed, and its frame."""
+        h = Harness(zoom="50", frame=True)
+        h.s.cfg.centre_by_geometry = centre_by_geometry
+        h.setup_globals(frame_globals=True)
+        h.req(msg(COMP, P.WL_COMPOSITOR_CREATE_SURFACE, "n", S),
+              msg(WM, P.XDG_WM_BASE_GET_XDG_SURFACE, "no", XS, S),
+              msg(XS, P.XDG_SURFACE_GET_TOPLEVEL, "n", TL),
+              msg(TL, P.XDG_TOPLEVEL_SET_APP_ID, "s", "Waydroid"),
+              msg(XS, P.XDG_SURFACE_SET_WINDOW_GEOMETRY, "iiii", 0, 0, 1280, 720))
+        h.req(msg(S, P.WL_SURFACE_COMMIT))
+        h.server_out()
+        h.ev(msg(TL, P.XDG_TOPLEVEL_EV_CONFIGURE, "iia", 1366, 736, struct.pack("=I", P.XDG_TOPLEVEL_STATE_MAXIMIZED)),
+             msg(XS, P.XDG_SURFACE_EV_CONFIGURE, "u", 5))
+        return h, h.req(msg(XS, P.XDG_SURFACE_ACK_CONFIGURE, "u", 5)), h.s.window.frame
+
+    def test_on_hyprland_the_picture_stays_top_left_on_black(self):
+        """Hyprland puts the surface at the window's top-left whatever the geometry's origin, and
+        shows nothing above or left of it: no offset, no title bar, the backdrop over the rest."""
+        h, out, f = self.maximized_android11(centre_by_geometry=False)
+        geo = [args(p, "iiii") for o, op, p in out if o == XS and op == P.XDG_SURFACE_SET_WINDOW_GEOMETRY]
+        self.assertEqual(geo[-1], [0, 0, 1366, 736])
+        self.assertEqual([args(p, "ii") for o, op, p in out if o == f["backdrop_vp"]], [[1366 - 40, 736]])
+        pos = {o: args(p, "ii") for o, op, p in out if o in (f["backdrop_sub"], f["toolbar_sub"])
+               and op == P.WL_SUBSURFACE_SET_POSITION}
+        self.assertEqual(pos[f["backdrop_sub"]], [0, 0])
+        self.assertEqual(pos[f["toolbar_sub"]], [1366 - 40, 0])
+        self.assertEqual(f["sizes"]["title"], chrome.HIDDEN)
+
     def test_black_behind_the_picture_when_maximized(self):
         """Android 11 draws on the toplevel itself: the rest of a maximized window gets a backdrop."""
         h = Harness(zoom="50", frame=True)
