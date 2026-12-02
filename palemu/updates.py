@@ -68,8 +68,9 @@ def newest(releases: list) -> Optional[str]:
     return ".".join(map(str, best)) if best else None
 
 
-def is_newer(version: Optional[str], than: str = __version__) -> bool:
-    a, b = version_key(version or ""), version_key(than)
+def is_newer(version: Optional[str], than: Optional[str] = None) -> bool:
+    """Whether version is past than (this Palemu's own by default)."""
+    a, b = version_key(version or ""), version_key(than or __version__)
     return bool(a and b and a > b)
 
 
