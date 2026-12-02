@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+**Updates**
+- Palemu says when a new version is out: a bar at the top of the app's window, whose **Update…**
+  opens a terminal that installs it the same way as the first time. `palemu update` does the same
+  from a terminal, `palemu update --check` only looks, and `palemu doctor` mentions it. To know,
+  Palemu asks GitHub for its list of releases at most once a day; `palemu update --notify off`
+  (or the app's menu) stops that.
+
+**Devices**
+- The performance presets follow the new memory default: **Balanced** gives a device what a new
+  one gets (half the PC's memory, up to 6 GB), and **High** up to 8 GB.
+
+**Fixes**
+- Right after a device starts, Android's media index may not answer yet, so the first look at the
+  shared folder could fail. It is now tried again a few seconds later.
+
+**Project**
+- CONTRIBUTING.md (how to report a problem and work on the code) and SECURITY.md (how to report a
+  vulnerability privately).
+
 ## 0.7.5
 
 **Devices**

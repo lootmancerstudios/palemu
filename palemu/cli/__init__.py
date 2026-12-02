@@ -15,6 +15,7 @@ from .mcp import cmd_mcp
 from .transfer import cmd_export, cmd_import
 from .checkup import BOOT_S, cmd_report, cmd_selftest
 from .doctor import cmd_doctor
+from .update import cmd_update
 from .inside import cmd_adb, cmd_app, cmd_log, cmd_prop, cmd_shell
 from .instances import (cmd_clone, cmd_config, cmd_create, cmd_delete, cmd_devices, cmd_gsf, cmd_images, cmd_list,
                         cmd_wallpaper)
@@ -283,6 +284,11 @@ def _host_commands(sub) -> None:
     c.add_argument("members", nargs="*", metavar="ID", help="two devices or more, or 'off'; none: show the group")
     c.set_defaults(fn=cmd_sync)
     sub.add_parser("doctor", help="check the host setup").set_defaults(fn=cmd_doctor)
+    c = sub.add_parser("update", help="install a newer Palemu, if there is one")
+    c.add_argument("--check", action="store_true", help="only say whether there is one")
+    c.add_argument("--notify", choices=("on", "off"),
+                   help="whether Palemu looks for new versions by itself, once a day (on by default)")
+    c.set_defaults(fn=cmd_update)
     c = sub.add_parser("selftest", help="start a device and check that Android draws its screen")
     c.add_argument("id", nargs="?", help="the device (the first one by default)")
     c.add_argument("--background", action="store_true", help="don't open the window")

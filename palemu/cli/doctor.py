@@ -43,6 +43,7 @@ class Report:
 def run_checks() -> Report:
     """Every check, printed, with what they come to, in plain words, at the end."""
     r = Report()
+    _palemu(r)
     _stock(r)
     _host_tools(r)
     _desktop(r)
@@ -55,6 +56,12 @@ def run_checks() -> Report:
 
 def cmd_doctor(o) -> None:
     sys.exit(0 if run_checks().ok else 1)
+
+
+def _palemu(r: Report) -> None:
+    from .. import __version__, updates
+    newer = updates.known()
+    r.note("Palemu {}".format(__version__) + ("; {} is out: palemu update".format(newer) if newer else ""))
 
 
 def _stock(r: Report) -> None:

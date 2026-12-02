@@ -19,6 +19,7 @@ from .backend import Backend  # noqa: E402
 from .listrows import ACTIVE, STATE_STYLE, InstanceRow  # noqa: E402
 from .rootcmd import pkexec  # noqa: E402
 from .uninstall import UNINSTALL_SCRIPT, UninstallMixin  # noqa: E402
+from .updatebar import UpdateMixin  # noqa: E402
 
 # The instance list's rows scroll inside a card; plain lists would draw the view's colour over it
 CSS = ".instances list { background: none; }"
@@ -29,7 +30,7 @@ TICK_S = 5
 LIST_TIMEOUT_S = 30
 
 
-class MainWindow(ActionsMixin, UninstallMixin, Adw.ApplicationWindow):
+class MainWindow(ActionsMixin, UninstallMixin, UpdateMixin, Adw.ApplicationWindow):
     """The device list, kept current from the daemon."""
 
     def __init__(self, app):
@@ -49,6 +50,7 @@ class MainWindow(ActionsMixin, UninstallMixin, Adw.ApplicationWindow):
         self.toasts.set_child(self.stack)
         view = Adw.ToolbarView()
         view.add_top_bar(self._header())
+        view.add_top_bar(self.update_banner())
         view.set_content(self.toasts)
         self.set_content(view)
         self.refresh()
@@ -65,6 +67,8 @@ class MainWindow(ActionsMixin, UninstallMixin, Adw.ApplicationWindow):
         menu.append("Check for Android updates", "app.update-images")
         menu.append("Import a device…", "app.import")
         about = Gio.Menu()
+        about.append("Check for Palemu updates", "app.check-updates")
+        about.append("Notify me of new versions", "app.update-checks")
         about.append("About", "app.about")
         if os.path.exists(UNINSTALL_SCRIPT):
             about.append("Uninstall Palemu…", "app.uninstall")
