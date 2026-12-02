@@ -54,6 +54,8 @@ RETRY_S = 30                        # after a failure
 SCAN_EVERY_S = 5
 HELPER_TIMEOUT_S = 30
 SCAN_TIMEOUT_S = 300
+SCAN_TRIES = 3                      # a scan Android refuses (its media provider not up yet) is tried again
+SCAN_RETRY_S = 10
 UNCACHED_SDK = 33                   # Android 13: the first whose media provider can leave a folder uncached
 OVERLAY = "vendor/overlay/" + os.path.basename(paths.SHARED_OVERLAY)    # in a device's root
 FILES = "content://media/external/file"
@@ -311,16 +313,33 @@ class Shares:
                 if not self._shared(iid):
                     return False
         self.scanned[iid] = time.monotonic()
-        try:
-            r = attach(iid, ["/system/bin/content", "call", "--uri", "content://media", "--method", "scan_file",
-                             "--arg", sharedfolder.VIEW], check=False, timeout=SCAN_TIMEOUT_S)
-        except CommandError as e:
-            log.warning("%s: scanning the shared folder: %s", iid, e)
+        ok = self._scan_file(iid)
+        if ok is None:
             return False
-        if r.returncode != 0:
-            log.warning("%s: scanning the shared folder: %s", iid, (r.stderr or r.stdout).strip()[-200:])
         self.refresh(iid)
-        return r.returncode == 0
+        return ok
+
+    def _scan_file(self, iid: str):
+        """Android's media scan of the folder, tried again SCAN_RETRY_S later when Android refuses
+        it: right after a start its media provider may not answer yet. True once done; False if
+        Android refused every try; None if the scan couldn't run or the folder is no longer shared."""
+        why = ""
+        for n in range(SCAN_TRIES):
+            if n:
+                time.sleep(SCAN_RETRY_S)
+                if not self._shared(iid):
+                    return None
+            try:
+                r = attach(iid, ["/system/bin/content", "call", "--uri", "content://media", "--method", "scan_file",
+                                 "--arg", sharedfolder.VIEW], check=False, timeout=SCAN_TIMEOUT_S)
+            except CommandError as e:
+                log.warning("%s: scanning the shared folder: %s", iid, e)
+                return None
+            if r.returncode == 0:
+                return True
+            why = (r.stderr or r.stdout).strip()[-200:]
+        log.warning("%s: scanning the shared folder: %s", iid, why)
+        return False
 
     def refresh(self, iid: str, look: int = 0) -> None:
         """Have Android's storage see the files in the folder as they are now: those changed on
