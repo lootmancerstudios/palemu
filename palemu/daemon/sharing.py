@@ -319,7 +319,7 @@ class Shares:
         self.refresh(iid)
         return ok
 
-    def _scan_file(self, iid: str):
+    def _scan_file(self, iid: str) -> Optional[bool]:
         """Android's media scan of the folder, tried again SCAN_RETRY_S later when Android refuses
         it: right after a start its media provider may not answer yet. True once done; False if
         Android refused every try; None if the scan couldn't run or the folder is no longer shared."""

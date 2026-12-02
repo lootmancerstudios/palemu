@@ -16,7 +16,7 @@ mkdir -p dist
 # what an install needs, plus the license and the assembly sources of the binary patches
 # (scripts/patches: the source of bytes the daemon writes into Android's libraries)
 git archive --format=tar --prefix="$NAME/" HEAD \
-    palemu data scripts README.md LICENSE NOTICE CHANGELOG.md | gzip -9n > "dist/$NAME.tar.gz"
+    palemu data scripts README.md LICENSE NOTICE CHANGELOG.md CONTRIBUTING.md SECURITY.md | gzip -9n > "dist/$NAME.tar.gz"
 ( cd dist && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
 # the one-line installer for this release, published with it beside the archive
 SUM="$(cut -d' ' -f1 "dist/$NAME.tar.gz.sha256")"

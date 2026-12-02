@@ -345,7 +345,8 @@ file can be saved from the app: About Palemu, Troubleshooting.
 
 Problems and questions go to the [issues](https://github.com/lootmancerstudios/palemu/issues), with
 that file attached. Releases are marked pre-release for now: Palemu is young, and has been run on
-few computers.
+few computers. To work on Palemu, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security
+problem privately, [SECURITY.md](SECURITY.md).
 
 ## Uninstall
 
