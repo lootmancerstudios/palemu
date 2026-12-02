@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.6
 
 **Updates**
 - Palemu says when a new version is out: a bar at the top of the app's window, whose **Update…**
