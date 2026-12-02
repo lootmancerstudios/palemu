@@ -22,25 +22,29 @@ class PresetTest(unittest.TestCase):
         a, b = self.sized(16, 32)
         with a, b:
             self.assertEqual(schema.preset_values("low"), {"cpus": "2", "memory": "3G"})
-            self.assertEqual(schema.preset_values("balanced"), {"cpus": "4", "memory": "4G"})
-            self.assertEqual(schema.preset_values("high"), {"cpus": "8", "memory": "6G"})
+            self.assertEqual(schema.preset_values("balanced"), {"cpus": "4", "memory": "6G"})
+            self.assertEqual(schema.preset_values("high"), {"cpus": "8", "memory": "8G"})
             self.assertEqual(schema.preset_values("custom"), {})
-            self.assertEqual(schema.preset_of("4", "4G"), "balanced")
-            self.assertEqual(schema.preset_of("3", "4G"), "custom")
+            self.assertEqual(schema.preset_of("4", "6G"), "balanced")
+            self.assertEqual(schema.preset_of("4", "4G"), "custom")
         a, b = self.sized(4, 6)
         with a, b:
             self.assertEqual(schema.preset_values("high"), {"cpus": "4", "memory": "3G"})
             self.assertEqual(schema.preset_values("low"), {"cpus": "2", "memory": "2G"})
+        a, b = self.sized(8, 8)         # an 8 GB PC: Balanced is a new device's 4 GB
+        with a, b:
+            self.assertEqual(schema.preset_values("balanced"), {"cpus": "4", "memory": "4G"})
+            self.assertEqual(schema.preset_values("high"), {"cpus": "8", "memory": "4G"})
 
     def test_the_daemon_expands_a_preset_and_spots_custom_limits(self):
         from palemu.daemon import main
-        cur = mock.Mock(get=lambda k: {"cpus": "4", "memory": "4G"}[k])
+        cur = mock.Mock(get=lambda k: {"cpus": "4", "memory": "6G"}[k])
         a, b = self.sized(16, 32)
         with a, b:
             self.assertEqual(main._with_preset({"performance": "low"}, cur),
                              {"performance": "low", "cpus": "2", "memory": "3G"})
             self.assertEqual(main._with_preset({"cpus": "3"}, cur)["performance"], "custom")
-            self.assertEqual(main._with_preset({"memory": "4G"}, cur)["performance"], "balanced")
+            self.assertEqual(main._with_preset({"memory": "6G"}, cur)["performance"], "balanced")
             self.assertEqual(main._with_preset({"zoom": "50"}, cur), {"zoom": "50"})
 
 

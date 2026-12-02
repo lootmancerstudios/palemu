@@ -62,15 +62,16 @@ def default_memory() -> str:
 
 
 def preset_values(name: str) -> dict:
-    """The CPU and memory a performance preset stands for, sized to this PC; {} for custom."""
+    """The CPU and memory a performance preset stands for, sized to this PC; {} for custom.
+    Balanced has a new device's memory (default_memory); High allows more, up to 8 GB."""
     cores = os.cpu_count() or 2
     ram_g = max(1, host_memory_bytes() // 1024 ** 3)
     if name == "low":
         return {"cpus": str(min(2, cores)), "memory": "3G" if ram_g > 6 else "2G"}
     if name == "balanced":
-        return {"cpus": str(min(4, cores)), "memory": "{}G".format(min(4, max(2, ram_g // 2)))}
+        return {"cpus": str(min(4, cores)), "memory": default_memory()}
     if name == "high":
-        return {"cpus": str(min(8, cores)), "memory": "{}G".format(min(6, max(2, ram_g // 2)))}
+        return {"cpus": str(min(8, cores)), "memory": "{}G".format(min(8, max(2, ram_g // 2)))}
     return {}
 
 
