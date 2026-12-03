@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""scripts/setup.sh on a pretend Ubuntu 24.04.
+"""scripts/setup.sh on a pretend Ubuntu 24.04 (and 25.10 and 26.04).
 
 The script itself runs, in a sandbox (bwrap) where the system's name, its GPU and its kernel are
 stand-ins, and every command that would change something only writes down what it was asked. What
@@ -45,7 +45,7 @@ STAND_INS = {
 [ "$1" != env ] || { shift; while [ "${1#*=}" != "$1" ]; do shift; done; }
 echo "$*" >> "$T/log"
 case "$1" in
-    tee) cat > /dev/null ;;
+    tee) cat >> "$T/written" ;;
     apt-get) shift; exec apt-get "$@" ;;
     modprobe) [ -f "$T/modules-extra" ] || exit 1
               printf 'nodev\tbinder\n' >> /proc/filesystems ;;
@@ -55,7 +55,7 @@ exit 0''',
 for a in "$@"; do [ "$a" = -s ] && sim=1; done
 case " $* " in
     *" update "*) exit 0 ;;
-    *" linux-generic-hwe-24.04 "*) kind=kernel ;;
+    *" linux-generic-hwe-"*) kind=kernel ;;
     *" linux-modules-extra-"*) kind=extra ;;
     *) kind=main ;;
 esac
@@ -150,6 +150,10 @@ class SetupBase(unittest.TestCase):
         for hidden in ("/var/lib/waydroid", "/var/lib/palemu", "/etc/apt", "/etc/timeshift", "/etc/snapper"):
             if os.path.isdir(hidden):
                 cmd += ["--tmpfs", hidden]
+        if (t / "apt").is_dir():                # an apt set up already, in place of none
+            if not os.path.isdir("/etc/apt"):   # (a PC without apt has nowhere to put it)
+                cmd[4:4] = ["--overlay-src", "/etc", "--tmp-overlay", "/etc"]
+            cmd += ["--ro-bind", str(t / "apt"), "/etc/apt"]
         env = {"PATH": "{}/bin:/usr/bin:/bin".format(t), "T": str(t), "HOME": str(t / "home"),
                "XDG_SESSION_TYPE": "wayland"}
         r = subprocess.run(cmd + ["sh", str(SETUP)] + list(args), input=answers, env=env, capture_output=True,
@@ -446,3 +450,81 @@ class NvidiaKernelTest(SetupBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UbuntuReleasesTest(SetupBase):
+    RELEASES = {"noble": "24.04.4 LTS", "questing": "25.10", "resolute": "26.04.1 LTS"}
+
+    def on(self, codename: str, extra: str = "") -> None:
+        (self.t / "os-release").write_text('ID=ubuntu\nVERSION_CODENAME={0}\nUBUNTU_CODENAME={0}\n{1}'
+                                           'PRETTY_NAME="Ubuntu {2}"\n'.format(codename, extra,
+                                                                              self.RELEASES.get(codename, "22.04 LTS")))
+
+    def written(self) -> str:
+        """The apt sources setup wrote (the install record goes through tee too)."""
+        f = self.t / "written"
+        return "".join(l for l in f.read_text().splitlines(True) if "repo.waydro.id" in l) if f.exists() else ""
+
+    def test_each_release_gets_waydroids_packages_for_it(self):
+        for codename in self.RELEASES:
+            with self.subTest(codename):
+                (self.t / "written").write_text("")
+                self.on(codename)
+                self.assertEqual(self.run_setup(), 0, self.out)
+                self.assertIn("https://repo.waydro.id/ {} main\n".format(codename), self.written())
+                self.assertIn("waydroid", self.installs())
+
+    def test_a_derivative_goes_by_ubuntus_codename(self):
+        """Linux Mint 23 calls itself something else and names the Ubuntu it is built on."""
+        (self.t / "os-release").write_text('ID=linuxmint\nID_LIKE="ubuntu debian"\nVERSION_CODENAME=zena\n'
+                                           'UBUNTU_CODENAME=resolute\nPRETTY_NAME="Linux Mint 23"\n')
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("https://repo.waydro.id/ resolute main", self.written())
+
+    def test_an_older_ubuntu_is_turned_away(self):
+        self.on("jammy")
+        self.assertEqual(self.run_setup(), 1)
+        self.assertIn("needs Ubuntu 24.04, 25.10 or 26.04", self.out)
+        self.assertEqual(self.installs(), [])
+
+    def test_a_repository_from_before_an_upgrade_is_moved(self):
+        """Upgrading Ubuntu switches other repositories off; setup points Waydroid's at the new one."""
+        lists = self.t / "apt" / "sources.list.d"
+        lists.mkdir(parents=True)
+        (lists / "waydroid.list").write_text(
+            "# deb [signed-by=/usr/share/keyrings/waydroid.gpg] https://repo.waydro.id/ noble main"
+            " # disabled on upgrade to resolute\n")
+        self.on("resolute")
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("moved to Ubuntu 26.04's packages", self.out)
+        self.assertIn("install -Dm644", self.log)      # with Waydroid's key, checked, where it was missing
+        self.assertEqual(self.written().strip(),
+                         "deb [signed-by=/usr/share/keyrings/waydroid.gpg] https://repo.waydro.id/ resolute main")
+
+    def test_a_repository_already_right_is_left(self):
+        """However it was written: Waydroid's own instructions name the architecture too."""
+        for line in ("deb [signed-by=/usr/share/keyrings/waydroid.gpg] https://repo.waydro.id/ resolute main",
+                     "deb [arch=amd64 signed-by=/etc/apt/keyrings/waydroid.gpg] https://repo.waydro.id resolute main"):
+            with self.subTest(line):
+                lists = self.t / "apt" / "sources.list.d"
+                lists.mkdir(parents=True, exist_ok=True)
+                (lists / "waydroid.list").write_text(line + "\n")
+                self.on("resolute")
+                self.assertEqual(self.run_setup(), 0, self.out)
+                self.assertIn("Waydroid repository already set up", self.out)
+                self.assertEqual(self.written(), "")
+
+    def test_nvidia_on_2604_needs_no_other_kernel(self):
+        self.on("resolute")
+        self.assertEqual(self.run_setup(gpu="nvidia", kernel="7.0.0-14-generic", installed=NvidiaKernelTest.READY),
+                         0, self.out)
+        self.assertIn("kernel 7.0.0-14-generic", self.out)
+        self.assertNotIn("--with-kernel", self.out)
+
+    def test_nvidia_on_2510_is_told_about_2604(self):
+        """25.10 has 6.17 and no newer kernel line: Android draws on the CPU there."""
+        self.on("questing")
+        self.assertEqual(self.run_setup("--with-kernel", gpu="nvidia", kernel="6.17.0-5-generic",
+                                        installed=NvidiaKernelTest.READY), 0, self.out)
+        self.assertIn("Ubuntu 25.10 has no newer kernel; Ubuntu 26.04 comes with one new enough", self.out)
+        self.assertFalse([p for p in self.installs() if p.startswith("linux-")], self.installs())
