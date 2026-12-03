@@ -239,6 +239,34 @@ class SharesTest(unittest.TestCase):
         self.assertFalse(self.s.scan("1"))
         self.assertEqual(len(self.ran("scan_file")), 1)
 
+    def test_a_scan_android_refuses_at_first_is_tried_again(self):
+        self.s.apply(Inst())
+        sharing.attach.reset_mock()
+        refusals = [1]                                  # the media provider isn't up yet, once
+
+        def answer(iid, argv, **kw):
+            if "scan_file" in argv and refusals:
+                refusals.pop()
+                return mock.Mock(returncode=1, stdout="", stderr="Unknown authority media")
+            return self.answer(iid, argv, **kw)
+        sharing.attach.side_effect = answer
+        self.clock[0] += sharing.SCAN_EVERY_S + 1
+        start = self.clock[0]
+        with self.assertNoLogs("palemu", "WARNING"):
+            self.assertTrue(self.s.scan("1"))
+        self.assertEqual(len(self.ran("scan_file")), 2)
+        self.assertEqual(self.clock[0] - start, sharing.SCAN_RETRY_S)
+
+    def test_a_scan_android_keeps_refusing_is_reported_once(self):
+        self.s.apply(Inst())
+        sharing.attach.reset_mock()
+        sharing.attach.side_effect = lambda iid, argv, **kw: mock.Mock(returncode=1, stdout="", stderr="no media")
+        self.clock[0] += sharing.SCAN_EVERY_S + 1
+        with self.assertLogs("palemu", "WARNING") as logs:
+            self.assertFalse(self.s.scan("1"))
+        self.assertEqual(len(self.ran("scan_file")), sharing.SCAN_TRIES)
+        self.assertEqual(len(logs.output), 1)
+
     def test_a_scan_that_waited_for_a_folder_since_taken_out_does_nothing(self):
         self.s.apply(Inst())
         sharing.attach.reset_mock()

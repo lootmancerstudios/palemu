@@ -7,7 +7,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import dbus.mainloop.glib  # noqa: E402
-from gi.repository import Adw, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 
 APP_ID = "com.palemu.Palemu"
@@ -30,11 +30,22 @@ class Application(Adw.Application):
                 a = Gio.SimpleAction.new(name, None)
                 a.connect("activate", lambda _a, _p, cb=cb: cb())
                 self.add_action(a)
+            check = Gio.SimpleAction.new("check-updates", None)
+            check.connect("activate", lambda *_: self.win.check_updates(force=True))
+            self.add_action(check)
+            from .. import updates
+            auto = Gio.SimpleAction.new_stateful("update-checks", None, GLib.Variant.new_boolean(updates.checking()))
+            auto.connect("change-state", self._update_checks)
+            self.add_action(auto)
             self.set_accels_for_action("app.quit", ["<Ctrl>q"])
             q = Gio.SimpleAction.new("quit", None)
             q.connect("activate", lambda *_: self.quit())
             self.add_action(q)
         self.win.present()
+
+    def _update_checks(self, action: Gio.SimpleAction, value: GLib.Variant) -> None:
+        action.set_state(value)
+        self.win.set_update_checks(value.get_boolean())
 
     def about(self) -> None:
         from .about import about_dialog

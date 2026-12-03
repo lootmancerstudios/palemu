@@ -53,6 +53,21 @@ devices draw on the CPU (slower), and setup says how to get the newer one. On Ub
 `sh scripts/setup.sh --with-kernel` installs Ubuntu's own newer kernel beside yours, once it has
 checked that NVIDIA's driver exists for it.
 
+### Updating
+
+When a new version is out, the app says so at the top of its window: **Update…** opens a terminal
+that installs it the same way, asking for your password there. Devices that are running stop
+while Palemu restarts. From a terminal:
+
+```bash
+palemu update            # install the newest version, if there is a newer one
+palemu update --check    # only say whether there is
+```
+
+To know, Palemu asks GitHub for its list of releases, at most once a day: that request carries
+nothing but Palemu's version (and, as any connection does, your address). To stop it:
+`palemu update --notify off`, or untick **Notify me of new versions** in the app's menu.
+
 ## Using it
 
 Open **Palemu** from your app grid, or from a terminal:
@@ -345,7 +360,8 @@ file can be saved from the app: About Palemu, Troubleshooting.
 
 Problems and questions go to the [issues](https://github.com/lootmancerstudios/palemu/issues), with
 that file attached. Releases are marked pre-release for now: Palemu is young, and has been run on
-few computers.
+few computers. To work on Palemu, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security
+problem privately, [SECURITY.md](SECURITY.md).
 
 ## Uninstall
 
