@@ -20,8 +20,8 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
 
 ## Install
 
-On **Ubuntu 24.04** or **Arch Linux / CachyOS** (and EndeavourOS, Manjaro), paste this into a
-terminal:
+On **Ubuntu 24.04, 25.10 or 26.04** (and flavours such as Kubuntu, Linux Mint and Pop!_OS built
+on them) or **Arch Linux / CachyOS** (and EndeavourOS, Manjaro), paste this into a terminal:
 
 ```bash
 wget -qO- https://palemu.com/install.sh | sh
@@ -49,9 +49,10 @@ wget -qO- https://palemu.com/install.sh | sh -s -- --check    # or: sh scripts/s
 
 Setup never removes a package, and never installs or changes a kernel, a graphics driver or the
 boot loader. With an NVIDIA card, Android's graphics need Linux 6.19 or newer: on an older kernel
-devices draw on the CPU (slower), and setup says how to get the newer one. On Ubuntu,
-`sh scripts/setup.sh --with-kernel` installs Ubuntu's own newer kernel beside yours, once it has
-checked that NVIDIA's driver exists for it.
+devices draw on the CPU (slower), and setup says how to get the newer one. Ubuntu 26.04 comes with
+a new enough kernel, and so does Ubuntu 24.04 once its updates are in. On a 24.04 still on its
+first kernel, `sh scripts/setup.sh --with-kernel` installs Ubuntu's own newer kernel beside yours,
+once it has checked that NVIDIA's driver exists for it. Ubuntu 25.10 has no kernel new enough.
 
 ### Updating
 

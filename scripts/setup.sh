@@ -10,8 +10,8 @@
 #   sh scripts/setup.sh --verbose       show what the package manager prints (it goes to a log)
 #   sh scripts/setup.sh --no-test       don't start a device at the end to see that Android runs
 #
-# Supported: Ubuntu 24.04 (and its flavours), Arch Linux and its derivatives (CachyOS,
-# EndeavourOS, Manjaro). GPUs: AMD, Intel and NVIDIA (proprietary driver).
+# Supported: Ubuntu 24.04, 25.10 and 26.04 (and their flavours), Arch Linux and its derivatives
+# (CachyOS, EndeavourOS, Manjaro). GPUs: AMD, Intel and NVIDIA (proprietary driver).
 #
 # Safe to run again: every step checks first and skips what is already done. Before changing
 # anything it checks free space and the package manager's health, shows what it will do and
@@ -44,7 +44,6 @@ GUARDED='^(linux-(image|headers|modules|generic|signed|firmware|oem|lowlatency)|
 # The graphics drivers' other half: Mesa (AMD, Intel), libdrm, the video decoding drivers and the
 # X server. A new package may come in, but one that is installed is never updated on the side
 GRAPHICS='^(mesa-|libgl1-mesa|libglx-mesa|libegl-mesa|libglapi-mesa|libgbm|libgallium|libosmesa|libxatracker|libdrm|libva|libvdpau|libvulkan|libllvm|va-driver|vdpau-driver|i965-va|intel-media-va|xserver-xorg|xwayland)'
-HWE_KERNEL=linux-generic-hwe-24.04
 BOOT_NEED_MB=500                    # a second kernel and its initramfs in /boot
 NVIDIA_MIN_KERNEL=6.19              # vkms through configfs (gpu.py)
 NEED_GB=12                          # Android's download and images, the store's copy, a device
@@ -147,11 +146,19 @@ step "Checking this computer"
 case " ${ID:-} ${ID_LIKE:-} " in
     *" ubuntu "*) FAMILY=ubuntu ;;
     *" arch "*) FAMILY=arch ;;
-    *) die "${PRETTY_NAME:-this system} isn't supported yet (Ubuntu 24.04 or Arch/CachyOS)" ;;
+    *) die "${PRETTY_NAME:-this system} isn't supported yet (Ubuntu 24.04, 25.10, 26.04 or Arch/CachyOS)" ;;
 esac
 if [ "$FAMILY" = ubuntu ]; then
     CODENAME="${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}"
-    [ "$CODENAME" = noble ] || die "${PRETTY_NAME:-this Ubuntu} isn't supported yet: $APP needs Ubuntu 24.04"
+    # by codename, which Ubuntu's flavours and derivatives (Mint, Pop!_OS) carry too
+    case "$CODENAME" in
+        noble) UBUNTU=24.04 ;;
+        questing) UBUNTU=25.10 ;;
+        resolute) UBUNTU=26.04 ;;
+        *) die "${PRETTY_NAME:-this Ubuntu} isn't supported yet: $APP needs Ubuntu 24.04, 25.10 or 26.04" ;;
+    esac
+    HWE_KERNEL="linux-generic-hwe-$UBUNTU"     # Ubuntu's newer kernel line, where it has one
+    WAYDROID_SOURCE="deb [signed-by=$WAYDROID_KEYRING] https://repo.waydro.id/ $CODENAME main"
 fi
 ok "${PRETTY_NAME:-$ID}"
 [ "$(uname -m)" = x86_64 ] || die "$APP needs a 64-bit Intel or AMD processor (this is $(uname -m))"
@@ -319,40 +326,56 @@ fi
 
 # --- packages -------------------------------------------------------------------------------
 step "Installing what $APP needs"
+# Waydroid's signing key, fetched and checked against the one expected, where apt looks for it
+waydroid_key() {
+    tools=""
+    command -v gpg >/dev/null || tools="gpg"
+    command -v curl >/dev/null || command -v wget >/dev/null || tools="$tools wget"
+    if [ -n "$tools" ]; then    # to fetch and check the key with
+        # shellcheck disable=SC2086
+        quiet "refreshing the package lists" $APT_ENV $APT update
+        # shellcheck disable=SC2086
+        apt_sim '^$' $tools
+        # shellcheck disable=SC2086
+        quiet "installing$tools" $APT_ENV $APT $APT_INSTALL -y $tools
+        for p in $tools; do record package "$p"; done
+    fi
+    TMPKEY="$(mktemp)"
+    fetch "$WAYDROID_KEY_URL" "$TMPKEY" || { rm -f "$TMPKEY"; die "couldn't download Waydroid's signing key"; }
+    FPR="$(gpg --show-keys --with-colons "$TMPKEY" 2>/dev/null | awk -F: '$1 == "fpr" {print $10; exit}')"
+    [ "$FPR" = "$WAYDROID_KEY_FPR" ] || { rm -f "$TMPKEY"; die "Waydroid's signing key isn't the expected one
+    (got ${FPR:-nothing}, expected $WAYDROID_KEY_FPR): not adding the repository"; }
+    sudo install -Dm644 "$TMPKEY" "$WAYDROID_KEYRING"
+    rm -f "$TMPKEY"
+}
 if [ "$FAMILY" = ubuntu ]; then
     if [ ! -f "$WAYDROID_LIST" ]; then
         if [ "$CHECK" = 0 ]; then
-            tools=""
-            command -v gpg >/dev/null || tools="gpg"
-            command -v curl >/dev/null || command -v wget >/dev/null || tools="$tools wget"
-            if [ -n "$tools" ]; then    # to fetch and check the key with
-                # shellcheck disable=SC2086
-                quiet "refreshing the package lists" $APT_ENV $APT update
-                # shellcheck disable=SC2086
-                apt_sim '^$' $tools
-                # shellcheck disable=SC2086
-                quiet "installing$tools" $APT_ENV $APT $APT_INSTALL -y $tools
-                for p in $tools; do record package "$p"; done
-            fi
-            TMPKEY="$(mktemp)"
-            fetch "$WAYDROID_KEY_URL" "$TMPKEY" || { rm -f "$TMPKEY"; die "couldn't download Waydroid's signing key"; }
-            FPR="$(gpg --show-keys --with-colons "$TMPKEY" 2>/dev/null | awk -F: '$1 == "fpr" {print $10; exit}')"
-            [ "$FPR" = "$WAYDROID_KEY_FPR" ] || { rm -f "$TMPKEY"; die "Waydroid's signing key isn't the expected one
-    (got ${FPR:-nothing}, expected $WAYDROID_KEY_FPR): not adding the repository"; }
-            sudo install -Dm644 "$TMPKEY" "$WAYDROID_KEYRING"
-            rm -f "$TMPKEY"
+            waydroid_key
             # only Waydroid's own packages come from it: nothing there can ever take the place of
             # one of Ubuntu's
             printf 'Package: *\nPin: origin repo.waydro.id\nPin-Priority: -1\n\nPackage: %s\nPin: origin repo.waydro.id\nPin-Priority: 500\n' \
                 "$WAYDROID_NAMES" | sudo tee "$WAYDROID_PIN" >/dev/null
             record file "$WAYDROID_PIN"
-            echo "deb [signed-by=$WAYDROID_KEYRING] https://repo.waydro.id/ noble main" |
-                sudo tee "$WAYDROID_LIST" >/dev/null
+            echo "$WAYDROID_SOURCE" | sudo tee "$WAYDROID_LIST" >/dev/null
             record repo "$WAYDROID_LIST"
             record key "$WAYDROID_KEYRING"
             ok "Waydroid repository added (key $WAYDROID_KEY_FPR checked)"
         else
-            printf '    would add https://repo.waydro.id/ noble, key %s\n' "$WAYDROID_KEY_FPR"
+            printf '    would add https://repo.waydro.id/ %s, key %s\n' "$CODENAME" "$WAYDROID_KEY_FPR"
+        fi
+    elif ! grep -Eq "^[[:space:]]*deb[[:space:]].*repo\.waydro\.id/?[[:space:]]+$CODENAME[[:space:]]" "$WAYDROID_LIST"; then
+        # Waydroid's packages for another Ubuntu: this one was upgraded since, which also switched
+        # them off. A file that names this Ubuntu, however it is written, is left as it is
+        if [ "$CHECK" = 0 ]; then
+            if [ ! -f "$WAYDROID_KEYRING" ]; then
+                waydroid_key
+                record key "$WAYDROID_KEYRING"
+            fi
+            echo "$WAYDROID_SOURCE" | sudo tee "$WAYDROID_LIST" >/dev/null
+            ok "Waydroid repository moved to Ubuntu $UBUNTU's packages"
+        else
+            printf '    would move the Waydroid repository to https://repo.waydro.id/ %s\n' "$CODENAME"
         fi
     else
         ok "Waydroid repository already set up"
@@ -458,12 +481,16 @@ back_hint() {
 #   - /boot has room for a second kernel
 # The kernel in use stays installed, and stays in the boot menu.
 ubuntu_nvidia_kernel() {
-    cand="$(candidate linux-image-generic-hwe-24.04)"
+    cand="$(candidate "linux-image-generic-hwe-$UBUNTU")"
     if [ -z "$cand" ] || [ "$cand" = "(none)" ] || ! version_at_least "$cand" "$NVIDIA_MIN_KERNEL"; then
-        note "Ubuntu doesn't offer a kernel that new yet"
+        if [ "$UBUNTU" = 25.10 ]; then
+            note "Ubuntu 25.10 has no newer kernel; Ubuntu 26.04 comes with one new enough"
+        else
+            note "Ubuntu doesn't offer a kernel that new yet"
+        fi
         return 0
     fi
-    if have_pkg linux-image-generic-hwe-24.04; then
+    if have_pkg "linux-image-generic-hwe-$UBUNTU"; then
         note "that kernel ($(kernel_build "$cand")) comes with your system's own updates, with NVIDIA's driver for
       it: install them (Software Updater, or: sudo apt update && sudo apt full-upgrade), restart,
       and run this again"
@@ -489,13 +516,13 @@ ubuntu_nvidia_kernel() {
     fi
     extra=""
     for m in $mine; do
-        have="$(candidate "$m-hwe-24.04")"
+        have="$(candidate "$m-hwe-$UBUNTU")"
         if [ "$(kernel_build "${have:-none}")" != "$(kernel_build "$cand")" ]; then
             note "Ubuntu has no NVIDIA driver for its newer kernel that matches yours ($m): the new kernel
       would start without one. Leaving the kernel alone"
             return 0
         fi
-        extra="$extra $m-hwe-24.04"
+        extra="$extra $m-hwe-$UBUNTU"
     done
     boot_kb="$(df -Pk /boot 2>/dev/null | awk 'NR == 2 {print $4}')"
     if [ "${boot_kb:-0}" -lt $((BOOT_NEED_MB * 1024)) ]; then

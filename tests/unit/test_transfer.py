@@ -85,7 +85,8 @@ class RoundTripTest(TempDirs):
         return src
 
     def test_a_device_survives_the_trip(self):
-        for compressor in (True, False):
+        # zstd itself where it is installed; gzip in any case
+        for compressor in (True, False) if shutil.which("zstd") else (False,):
             with self.subTest(zstd=compressor), \
                     mock.patch.object(tr.shutil, "which", lambda name, c=compressor: "/usr/bin/zstd" if c else None):
                 src = self.make_tree()

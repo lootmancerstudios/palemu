@@ -21,8 +21,9 @@ except (ImportError, ValueError):     # no GLib typelibs
 
 try:
     from palemu.gui import dialogs
-    from gi.repository import Gtk
-    DISPLAY = Gtk.init_check()
+    from gi.repository import Gdk, Gtk
+    # GTK 4.20 and newer start without a screen too: a widget made then crashes
+    DISPLAY = Gtk.init_check() and Gdk.Display.get_default() is not None
 except (ImportError, ValueError):     # no GTK 4 / libadwaita typelibs (CI)
     DISPLAY = False
 

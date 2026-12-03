@@ -10,8 +10,9 @@ from palemu import macrostore as ms
 
 try:
     from palemu.gui import macros as gm
-    from gi.repository import Adw, Gtk
-    DISPLAY = Gtk.init_check()
+    from gi.repository import Adw, Gdk, Gtk
+    # GTK 4.20 and newer start without a screen too: a widget made then crashes
+    DISPLAY = Gtk.init_check() and Gdk.Display.get_default() is not None
 except (ImportError, ValueError):
     gm, DISPLAY = None, False
 

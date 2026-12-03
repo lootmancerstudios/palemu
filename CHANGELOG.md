@@ -2,6 +2,13 @@
 
 ## 0.7.6
 
+**Systems**
+- Ubuntu 25.10 and 26.04 are supported, along with 24.04, and so are flavours built on them (by
+  the Ubuntu they name). Setup takes Waydroid's packages for the Ubuntu it runs on, and moves
+  Waydroid's repository along after an upgrade from an earlier Ubuntu.
+- With NVIDIA, Ubuntu 26.04's own kernel is new enough for Android's graphics; on 25.10 Android
+  draws on the CPU.
+
 **Updates**
 - Palemu says when a new version is out: a bar at the top of the app's window, whose **Update…**
   opens a terminal that installs it the same way as the first time. `palemu update` does the same
