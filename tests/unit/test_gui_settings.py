@@ -52,5 +52,39 @@ class MatchDisplayTest(unittest.TestCase):
         self.assertNotEqual(dialogs.InstanceDialog("create", lambda *a: None)._kind(), "display")
 
 
+@unittest.skipUnless(DISPLAY, "needs GTK 4, libadwaita and a display")
+class AboutPageTest(unittest.TestCase):
+    """The settings a device's toolbar opens end in an About page that updates Palemu."""
+    INFO = MatchDisplayTest.INFO
+
+    def dialog(self, known=None, **kw):
+        with mock.patch.object(dialogs.updates, "checking", return_value=False), \
+                mock.patch.object(dialogs.updates, "known", return_value=known):
+            return dialogs.InstanceDialog("edit", lambda *a: None, info=dict(self.INFO), **kw)
+
+    def test_only_with_a_count_of_running_devices(self):
+        self.assertNotIn("about", self.dialog().nav_boxes)
+        self.assertIn("about", self.dialog(count_running=lambda then: then(0)).nav_boxes)
+
+    def test_a_newer_version_marks_the_page_and_asks_before_installing(self):
+        d = self.dialog(known="99.0", count_running=lambda then: then(2))
+        self.assertTrue(d.update_dot.get_visible())
+        self.assertEqual(d.update_row.get_title(), "Palemu 99.0 is out")
+        with mock.patch.object(dialogs.updating, "confirm") as confirm:
+            d._update_clicked()
+        confirm.assert_called_once_with(d, "99.0", 2)
+
+    def test_up_to_date_and_check_now(self):
+        d = self.dialog(count_running=lambda then: then(0))
+        d._show_update(dialogs.__version__, looked=True)
+        self.assertFalse(d.update_dot.get_visible())
+        self.assertEqual(d.update_row.get_title(), "Palemu is up to date")
+        with mock.patch.object(dialogs.updating, "look") as look:
+            d._update_clicked()
+        self.assertTrue(look.call_args.args[0])           # asked: GitHub, not the day's answer
+        d._show_update(None, looked=True, asked=True)
+        self.assertEqual(d.update_row.get_subtitle(), "Couldn't reach GitHub")
+
+
 if __name__ == "__main__":
     unittest.main()
