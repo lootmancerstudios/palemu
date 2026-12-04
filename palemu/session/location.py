@@ -16,7 +16,7 @@ import time
 import dbus
 from gi.repository import GLib
 
-from .. import geo, location, paths
+from .. import files, geo, location, paths
 from ..client import error_text
 
 log = logging.getLogger("palemu.session")
@@ -262,6 +262,6 @@ class LocationMixin:
         elif "lat" in self.loc_saved:
             d.update(lat=self.loc_saved["lat"], lon=self.loc_saved["lon"])
         try:
-            location.write_json(os.path.join(folder, location.STATE), d)
+            files.write_json(os.path.join(folder, location.STATE), d, 0o600)
         except OSError:
             pass

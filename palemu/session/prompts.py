@@ -8,7 +8,6 @@ import logging
 import os
 import shutil
 import subprocess
-import time
 from typing import Callable, Optional
 
 import dbus
@@ -17,6 +16,7 @@ from gi.repository import Gio, GLib
 from .. import paths
 from ..client import DaemonError, error_text
 from ..instance import Instance
+from . import media
 from .notices import notify
 
 log = logging.getLogger("palemu.session")
@@ -35,11 +35,9 @@ class PromptsMixin:
         on_error runs instead when the process fails (no display, a missing library)."""
         if getattr(self, attr, None) and getattr(self, attr).poll() is None:
             return                     # already asking
-        env = dict(os.environ)
-        env["PYTHONPATH"] = os.path.dirname(paths.PKG_DIR) + os.pathsep + env.get("PYTHONPATH", "")
         proc = subprocess.Popen(
             paths.python_module("palemu.gui." + module) + ["--name", Instance.load(self.iid).name] + list(args),
-            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env)
+            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, env=paths.module_env())
         setattr(self, attr, proc)
         out = []
 
@@ -154,12 +152,8 @@ class PromptsMixin:
 
     def screenshot(self) -> None:
         """Into ~/Pictures/Palemu/<device name>/Screenshot_<date>-<time>.png."""
-        pics = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~/Pictures")
         name = Instance.load(self.iid).name           # reload: the instance may have been renamed
-        safe = "".join(c if c.isalnum() or c in "-_ ." else "_" for c in name).strip(" .") or "Instance " + self.iid
-        folder = os.path.join(pics, "Palemu", safe)
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, "Screenshot_{}.png".format(time.strftime("%Y%m%d-%H%M%S")))
+        path = media.new_file(GLib.UserDirectory.DIRECTORY_PICTURES, "~/Pictures", name, self.iid, "Screenshot", "png")
         f = open(path, "wb")
 
         def done(*_):

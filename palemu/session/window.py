@@ -73,8 +73,7 @@ class WindowMixin:
         """Start the proxy between the HWC and upstream (the desktop's socket, or Weston's);
         returns the socket it listens on for the HWC."""
         listen = os.path.join(paths.user_runtime_dir(self.iid), "wayland-0")
-        env = dict(os.environ)
-        env["PYTHONPATH"] = os.path.dirname(paths.PKG_DIR) + os.pathsep + env.get("PYTHONPATH", "")
+        env = paths.module_env()
         os.makedirs(paths.user_runtime_dir(self.iid), mode=0o700, exist_ok=True)
         # Android's display rotation reaches the proxy on its stdin, written by the daemon (watch_rotation)
         rot_r, self.rotation_w = os.pipe()
