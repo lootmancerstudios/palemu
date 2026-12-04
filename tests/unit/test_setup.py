@@ -54,7 +54,7 @@ exit 0''',
     "apt-get": r'''sim=0
 for a in "$@"; do [ "$a" = -s ] && sim=1; done
 case " $* " in
-    *" update "*) exit 0 ;;
+    *" update "*) [ ! -f "$T/fail.update" ] || exit 100; exit 0 ;;
     *" linux-generic-hwe-"*) kind=kernel ;;
     *" linux-modules-extra-"*) kind=extra ;;
     *) kind=main ;;
@@ -89,6 +89,8 @@ esac''',
     "curl": r'''echo key > "$4"''',
     "gpg": r'''echo "fpr:::::::::7CE0331F71E0A238BB1002D70E406D181DCEE19C:"''',
     "waydroid": r'''echo "waydroid $*" >> "$T/log"''',
+    "pacman": r'''case "$1" in -Qu|-Qq) exit 1 ;; esac
+echo "pacman $*" >> "$T/log"''',
     "palemu": r'''case "$1" in
     selftest) echo "palemu $*" >> "$T/log"
               rc="$(cat "$T/selftest" 2>/dev/null || echo 0)"
@@ -132,7 +134,9 @@ class SetupBase(unittest.TestCase):
         (self.t / "candidates").write_text("".join("{} {}\n".format(*c) for c in CANDIDATES.items()))
 
     def run_setup(self, *args, gpu="amdgpu", kernel=GA, installed="", desktop=DESKTOP, binder=True, boot_mb=2000,
-                  answers="y\n"):
+                  answers="y\n", drm=(), nvidiactl=True):
+        """drm: more of /sys/class/drm, as (name, driver) for a card or render node, or
+        (card-connector, "connected" or "disconnected") for a screen's port."""
         t = self.t
         (t / "installed").write_text("\n".join((desktop + " " + installed).split()) + "\n")
         (t / "kernel").write_text(kernel + "\n")
@@ -145,7 +149,15 @@ class SetupBase(unittest.TestCase):
                "--bind", str(t / "filesystems"), "/proc/filesystems",
                "--tmpfs", "/sys/class/drm", "--dir", "/sys/class/drm/card0/device",
                "--symlink", str(driver), "/sys/class/drm/card0/device/driver"]
-        if gpu == "nvidia":
+        for name, what in drm:
+            if "-" in name:
+                (t / name).write_text(what + "\n")
+                cmd += ["--dir", "/sys/class/drm/" + name, "--ro-bind", str(t / name), "/sys/class/drm/{}/status".format(name)]
+            else:
+                (t / "drivers" / what).mkdir(parents=True, exist_ok=True)
+                cmd += ["--dir", "/sys/class/drm/{}/device".format(name),
+                        "--symlink", str(t / "drivers" / what), "/sys/class/drm/{}/device/driver".format(name)]
+        if gpu == "nvidia" and nvidiactl:
             cmd += ["--ro-bind", "/dev/null", "/dev/nvidiactl"]
         for hidden in ("/var/lib/waydroid", "/var/lib/palemu", "/etc/apt", "/etc/timeshift", "/etc/snapper"):
             if os.path.isdir(hidden):
@@ -357,6 +369,65 @@ class BinderTest(SetupBase):
         self.assertFalse([p for p in self.installs() if p.startswith("linux-")])
 
 
+class EarlyBinderTest(SetupBase):
+    """A kernel that can't have Android's binder driver stops setup before it installs anything."""
+
+    def test_ubuntu_without_extra_modules_for_this_kernel(self):
+        """A kernel not from Ubuntu, or one updates have replaced in Ubuntu's lists since the last start."""
+        (self.t / "candidates").write_text("linux-image-generic-hwe-24.04 " + HWE + "\n")
+        self.assertEqual(self.run_setup(binder=False, desktop=BinderTest.BARE), 1)
+        self.assertIn("Ubuntu has no\n    extra modules for it", self.out)
+        self.assertIn("Nothing was changed", self.out)
+        self.assertNotIn("What setup will do", self.out)
+        self.assertEqual(self.log, "")
+
+    def test_arch_kernel_without_binder(self):
+        """Arch's linux-lts has none; its linux and linux-zen do, as CachyOS's kernels do."""
+        (self.t / "os-release").write_text('ID=arch\nPRETTY_NAME="Arch Linux"\n')
+        self.assertEqual(self.run_setup(binder=False, kernel="6.18.9-1-lts"), 1)
+        self.assertIn("this kernel (6.18.9-1-lts) has no Android binder driver", self.out)
+        self.assertIn("linux-lts doesn't", self.out)
+        self.assertNotIn("What setup will do", self.out)
+        self.assertEqual(self.log, "")
+
+    def test_arch_kernel_with_binder_goes_on(self):
+        (self.t / "os-release").write_text('ID=cachyos\nID_LIKE=arch\nPRETTY_NAME="CachyOS"\n')
+        self.assertEqual(self.run_setup("--check", kernel="7.3.6-3-cachyos"), 0, self.out)
+        self.assertIn("Android binder driver", self.out)
+        self.assertIn("What setup will do", self.out)
+
+
+class HybridGraphicsTest(SetupBase):
+    """A laptop's built-in graphics show the screen, NVIDIA's card sits beside them: Android draws
+    with the built-in one (gpu.mode), which needs no newer kernel."""
+    LAPTOP = (("card1", "i915"), ("renderD128", "i915"), ("renderD129", "nvidia"),
+              ("card1-eDP-1", "connected"), ("card0-HDMI-A-1", "disconnected"))
+
+    def test_no_kernel_is_suggested(self):
+        self.assertEqual(self.run_setup("--with-kernel", "--yes", gpu="nvidia", drm=self.LAPTOP,
+                                        installed=NvidiaKernelTest.READY), 0, self.out)
+        self.assertIn("Android draws with i915, which shows your desktop", self.out)
+        self.assertNotIn("Android draws on the CPU here", self.out)
+        self.assertNotIn("Setup leaves your kernel alone", self.out)
+        self.assertIn("a screen plugged into the NVIDIA card would move Android onto it", self.out)
+        self.assertFalse([p for p in self.installs() if p.startswith("linux-")], self.installs())
+        self.assertIn("Done", self.out)
+
+    def test_nvidias_driver_not_loaded_is_no_reason_to_stop(self):
+        self.assertEqual(self.run_setup(gpu="nvidia", drm=self.LAPTOP, nvidiactl=False), 0, self.out)
+
+    def test_nvidia_showing_the_screen_is_nvidias(self):
+        """An outside screen on the NVIDIA card's port: Android moves onto it."""
+        drm = tuple(d for d in self.LAPTOP if d[0] != "card0-HDMI-A-1") + (("card0-HDMI-A-1", "connected"),)
+        self.assertEqual(self.run_setup(gpu="nvidia", drm=drm, installed=NvidiaKernelTest.READY), 0, self.out)
+        self.assertIn("Android draws on the CPU here", self.out)
+        self.assertIn("Setup leaves your kernel alone unless", self.out)
+
+    def test_new_enough_kernel_says_nothing_more(self):
+        self.assertEqual(self.run_setup(gpu="nvidia", drm=self.LAPTOP, kernel="7.0.0-44-generic"), 0, self.out)
+        self.assertNotIn("a screen plugged into the NVIDIA card", self.out)
+
+
 class NvidiaKernelTest(SetupBase):
     """NVIDIA on Ubuntu's 6.8: Android's graphics need a newer kernel."""
     READY = "linux-modules-nvidia-580-generic"      # Ubuntu's ready-made driver for its kernels
@@ -517,6 +588,27 @@ class UbuntuReleasesTest(SetupBase):
                          0, self.out)
         self.assertIn("kernel 7.0.0-14-generic", self.out)
         self.assertNotIn("--with-kernel", self.out)
+
+    def test_2510_is_told_it_is_past_support(self):
+        self.on("questing")
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("Ubuntu stopped updating 25.10 in July 2026", self.out)
+        self.assertIn("waydroid", self.installs())
+        self.on("resolute")
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertNotIn("Ubuntu stopped updating", self.out)
+
+    def test_2510_whose_packages_are_gone(self):
+        """Ubuntu moves a release's packages to old-releases some time after its support ends."""
+        self.on("questing")
+        (self.t / "fail.update").write_text("")
+        self.assertEqual(self.run_setup(), 1)
+        self.assertIn("Ubuntu may have taken its packages off its servers: upgrade to Ubuntu 26.04", self.out)
+        self.assertEqual(self.installs(), [])
+        self.on("noble")
+        self.assertEqual(self.run_setup(), 1)
+        self.assertIn("the package lists couldn't be refreshed (above)", self.out)
+        self.assertNotIn("upgrade to Ubuntu 26.04", self.out)
 
     def test_nvidia_on_2510_is_told_about_2604(self):
         """25.10 has 6.17 and no newer kernel line: Android draws on the CPU there."""

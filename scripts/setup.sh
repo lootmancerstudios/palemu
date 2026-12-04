@@ -161,6 +161,14 @@ if [ "$FAMILY" = ubuntu ]; then
     WAYDROID_SOURCE="deb [signed-by=$WAYDROID_KEYRING] https://repo.waydro.id/ $CODENAME main"
 fi
 ok "${PRETTY_NAME:-$ID}"
+# Ubuntu's releases past their support: their packages stay on Ubuntu's servers for a while,
+# then move to old-releases.ubuntu.com, and apt can't refresh its lists until the system upgrades
+UPGRADE_HINT=""
+if [ "$FAMILY" = ubuntu ] && [ "$UBUNTU" = 25.10 ]; then
+    UPGRADE_HINT="upgrade to Ubuntu 26.04 (Software Updater offers it, or: sudo do-release-upgrade)"
+    note "Ubuntu stopped updating 25.10 in July 2026: it gets no more security fixes. $APP works
+      on it while Ubuntu still has its packages, but it's better to $UPGRADE_HINT"
+fi
 [ "$(uname -m)" = x86_64 ] || die "$APP needs a 64-bit Intel or AMD processor (this is $(uname -m))"
 
 KERNEL="$(uname -r)"
@@ -177,6 +185,25 @@ for d in /sys/class/drm/card[0-9]*/device/driver; do
 done
 NVIDIA=0
 case "$GPUS" in *nvidia*) NVIDIA=1 ;; esac
+# Which card Android draws on, decided as Palemu decides it (gpu.py, mode): NVIDIA's when it shows
+# the desktop or no other card can draw. A laptop's built-in graphics showing the screen beside an
+# NVIDIA card (hybrid graphics) draws with the built-in one, which needs no newer kernel
+drm_driver() { basename "$(readlink -f "/sys/class/drm/$1/device/driver")"; }
+NVIDIA_SHOWS=0
+for s in /sys/class/drm/card*-*/status; do
+    [ -e "$s" ] || continue
+    c="${s%/status}"
+    c="${c##*/}"
+    if [ "$(cat "$s" 2>/dev/null)" = connected ] && [ "$(drm_driver "${c%%-*}")" = nvidia ]; then NVIDIA_SHOWS=1; fi
+done
+OTHER_GPU=""
+for n in /sys/class/drm/renderD*; do
+    [ -e "$n/device/driver" ] || continue
+    d="$(drm_driver "${n##*/}")"
+    case "$d" in nvidia|faux_driver) ;; *) OTHER_GPU="${OTHER_GPU:-$d}" ;; esac
+done
+NVIDIA_USED=0
+if [ "$NVIDIA" = 1 ] && { [ "$NVIDIA_SHOWS" = 1 ] || [ -z "$OTHER_GPU" ]; }; then NVIDIA_USED=1; fi
 case "$GPUS" in
     *amdgpu*|*i915*|*xe*) ok "graphics:$GPUS" ;;
     *nvidia*) ok "graphics: NVIDIA (proprietary driver)" ;;
@@ -184,7 +211,10 @@ case "$GPUS" in
     (Ubuntu: Software & Updates > Additional Drivers), restart, then run this again" ;;
     *) note "no GPU driver found ($GPUS): Android will draw on the CPU and games will be slow" ;;
 esac
-if [ "$NVIDIA" = 1 ] && [ ! -e /dev/nvidiactl ]; then
+if [ "$NVIDIA" = 1 ] && [ "$NVIDIA_USED" = 0 ]; then
+    ok "Android draws with $OTHER_GPU, which shows your desktop (NVIDIA's card is used when it does)"
+fi
+if [ "$NVIDIA_USED" = 1 ] && [ ! -e /dev/nvidiactl ]; then
     die "an NVIDIA card is present but its driver isn't loaded: restart after installing it, then run this again"
 fi
 
@@ -261,10 +291,25 @@ for p in $PKGS; do have_pkg "$p" || NEW_PKGS="$NEW_PKGS $p"; done
 # Android's binder driver: in the kernel, a module at hand, or (Ubuntu) in the extra modules of
 # the kernel that is running, which setup then adds. Never another kernel
 binder_ok() { grep -q binder /proc/filesystems 2>/dev/null || [ -e /dev/binderfs/binder-control ]; }
+binder_module() { PATH="$PATH:/usr/sbin:/sbin" modinfo binder_linux >/dev/null 2>&1; }
 BINDER_PKG=""
-if [ "$FAMILY" = ubuntu ] && ! binder_ok && ! PATH="$PATH:/usr/sbin:/sbin" modinfo binder_linux >/dev/null 2>&1 &&
-   ! have_pkg "linux-modules-extra-$KERNEL"; then
+if [ "$FAMILY" = ubuntu ] && ! binder_ok && ! binder_module && ! have_pkg "linux-modules-extra-$KERNEL"; then
     BINDER_PKG="linux-modules-extra-$KERNEL"
+fi
+# A kernel that can't get the driver is found here, before anything is installed
+ARCH_KERNELS="Arch's own kernels (linux, linux-zen) and CachyOS's have it, linux-lts doesn't"
+if binder_ok || binder_module; then
+    ok "Android binder driver"
+elif [ "$FAMILY" = arch ]; then
+    die "this kernel ($KERNEL) has no Android binder driver, which Android needs. $ARCH_KERNELS:
+    install one, restart into it, and run this again. Nothing was changed"
+elif [ -z "$BINDER_PKG" ] || ! apt-cache show "$BINDER_PKG" >/dev/null 2>&1; then
+    die "this kernel ($KERNEL) has no Android binder driver, which Android needs, and Ubuntu has no
+    extra modules for it. If updates were installed since the computer last started, restart and
+    run this again. If it's a kernel not made by Ubuntu, start Ubuntu's own (hold Shift or tap Esc
+    while the computer starts: Advanced options for Ubuntu). Nothing was changed"
+else
+    ok "Android binder driver: in Ubuntu's extra modules for this kernel"
 fi
 
 APT_INSTALL="install --no-remove --no-install-recommends"
@@ -289,6 +334,14 @@ $(echo "$sim" | tail -5)"
     Setup leaves them as they are, so it stops here, before installing anything. They have an
     update waiting from your system: install your system's updates yourself (Software Updater,
     or: sudo apt update && sudo apt full-upgrade), restart, and run this again"
+}
+refresh() {     # apt's package lists, brought up to date
+    # shellcheck disable=SC2086
+    quiet "refreshing the package lists" $APT_ENV $APT update && return 0
+    [ -z "$UPGRADE_HINT" ] || die "the package lists couldn't be refreshed (above). Ubuntu $UBUNTU is past its
+    support, and Ubuntu may have taken its packages off its servers: $UPGRADE_HINT,
+    then run this again"
+    die "the package lists couldn't be refreshed (above)"
 }
 fetch() {       # fetch URL FILE, with whichever of curl and wget is here (Ubuntu comes with wget)
     if command -v curl >/dev/null; then curl -fsSL "$1" -o "$2"; else wget -q "$1" -O "$2"; fi
@@ -332,8 +385,7 @@ waydroid_key() {
     command -v gpg >/dev/null || tools="gpg"
     command -v curl >/dev/null || command -v wget >/dev/null || tools="$tools wget"
     if [ -n "$tools" ]; then    # to fetch and check the key with
-        # shellcheck disable=SC2086
-        quiet "refreshing the package lists" $APT_ENV $APT update
+        refresh
         # shellcheck disable=SC2086
         apt_sim '^$' $tools
         # shellcheck disable=SC2086
@@ -380,8 +432,7 @@ if [ "$FAMILY" = ubuntu ]; then
     else
         ok "Waydroid repository already set up"
     fi
-    # shellcheck disable=SC2086
-    quiet "refreshing the package lists" $APT_ENV $APT update || die "the package lists couldn't be refreshed (above)"
+    refresh
     if [ -n "$NEW_PKGS" ] && [ "$CHECK" = 0 ]; then
         # A dry run first: setup never lets apt remove a package, or bring in or change a kernel
         # or a graphics driver. Only what is missing is named: what is installed stays at the
@@ -447,7 +498,7 @@ if ! binder_ok && [ -n "$BINDER_PKG" ]; then
     fi
 fi
 if binder_ok; then
-    ok "Android binder driver"
+    [ "$LOADED" = 0 ] || ok "Android binder driver loaded"
     # a module we had to load: load it at every boot too (built-in drivers need nothing)
     if [ "$LOADED" = 1 ] && [ ! -f /etc/modules-load.d/palemu.conf ]; then
         if [ "$CHECK" = 1 ]; then echo "    would load binder_linux at boot"
@@ -458,8 +509,8 @@ if binder_ok; then
     fi
 elif [ "$CHECK" = 0 ]; then
     if [ "$FAMILY" = arch ]; then
-        die "this kernel ($KERNEL) has no Android binder driver: install linux-zen (or CachyOS's kernel), restart,
-    and run this again"
+        die "this kernel's Android binder driver ($KERNEL) didn't load. $ARCH_KERNELS:
+    install one, restart into it, and run this again"
     fi
     die "this kernel ($KERNEL) has no Android binder driver. Nothing about your kernel was changed"
 fi
@@ -570,7 +621,11 @@ ubuntu_nvidia_kernel() {
     REBOOT=1
 }
 
-if [ "$NVIDIA" = 1 ] && ! version_at_least "$KERNEL" "$NVIDIA_MIN_KERNEL"; then
+if [ "$NVIDIA" = 1 ] && [ "$NVIDIA_USED" = 0 ] && ! version_at_least "$KERNEL" "$NVIDIA_MIN_KERNEL"; then
+    ok "kernel $KERNEL"
+    note "a screen plugged into the NVIDIA card would move Android onto it, which needs Linux
+      $NVIDIA_MIN_KERNEL or newer for its graphics: there Android would draw on the CPU"
+elif [ "$NVIDIA_USED" = 1 ] && ! version_at_least "$KERNEL" "$NVIDIA_MIN_KERNEL"; then
     note "NVIDIA needs Linux $NVIDIA_MIN_KERNEL or newer for Android's graphics; this is $KERNEL.
       Until then Android draws on the CPU here: everything works, but games are slow"
     if [ "$FAMILY" = ubuntu ]; then
