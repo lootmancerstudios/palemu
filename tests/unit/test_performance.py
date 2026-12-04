@@ -114,15 +114,16 @@ class FpsCounterTest(unittest.TestCase):
 class EcoDecisionTest(unittest.TestCase):
     def session(self, eco="on", members=()):
         from palemu.session.eco import EcoMixin
-        s = type("S", (EcoMixin,), {})()
+        from palemu.session.window import WindowMixin
+        s = type("S", (WindowMixin, EcoMixin), {"sound_apply": lambda self: False})()
         s.iid, s.focused, s.calls = "3", True, []
         s._async = lambda method, iid, flag: s.calls.append((method, bool(flag)))
         s.eco_init()
         inst = mock.Mock(get=lambda k: eco)
         self.patches = [mock.patch("palemu.session.eco.Instance.load", lambda iid: inst),
                         mock.patch("palemu.session.eco.syncgroup.read", lambda: list(members)),
-                        mock.patch("palemu.session.eco.GLib.timeout_add", lambda ms, cb: (cb(), 7)[1]),
-                        mock.patch("palemu.session.eco.GLib.source_remove", lambda t: None)]
+                        mock.patch("palemu.session.window.GLib.timeout_add", lambda ms, cb: (cb(), 7)[1]),
+                        mock.patch("palemu.session.window.GLib.source_remove", lambda t: None)]
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
@@ -130,23 +131,23 @@ class EcoDecisionTest(unittest.TestCase):
 
     def test_background_after_focus_goes_and_back(self):
         s = self.session()
-        s.eco_focus(False)
+        s.window_focus(False)
         self.assertEqual(s.calls, [("SetBackground", True)])
-        s.eco_focus(True)
+        s.window_focus(True)
         self.assertEqual(s.calls[-1], ("SetBackground", False))
 
     def test_macros_sync_and_the_setting_keep_full_speed(self):
         s = self.session()
         s.eco_macro(True)
-        s.eco_focus(False)
+        s.window_focus(False)
         self.assertEqual(s.calls, [])                          # a macro plays: full speed
         s.eco_macro(False)
         self.assertEqual(s.calls, [("SetBackground", True)])
         synced = self.session(members=("3", "4"))
-        synced.eco_focus(False)
+        synced.window_focus(False)
         self.assertEqual(synced.calls, [])                     # in an input-sync group: full speed
         off = self.session(eco="off")
-        off.eco_focus(False)
+        off.window_focus(False)
         self.assertEqual(off.calls, [])
 
 

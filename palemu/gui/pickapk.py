@@ -3,17 +3,16 @@
 
 Run by the instance session; prints the chosen path on stdout, nothing if cancelled.
 """
-import argparse
 import sys
 
 import gi
-from typing import Optional
+from typing import Callable, Optional
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-from .confirm import APP_ID  # noqa: E402
+from .widgets import run_prompt  # noqa: E402
 
 
 def apk_dialog(title: str) -> Gtk.FileDialog:
@@ -27,28 +26,18 @@ def apk_dialog(title: str) -> Gtk.FileDialog:
     return Gtk.FileDialog(title=title, filters=filters)
 
 
+def ask(o, answer: Callable[[str], None]) -> None:
+    def picked(dialog, res):
+        try:
+            path = dialog.open_finish(res).get_path() or ""
+        except GLib.Error:
+            path = ""                  # cancelled
+        answer(path)
+    apk_dialog("Install APK in “{}”".format(o.name)).open(None, None, picked)
+
+
 def main(argv: Optional[list] = None) -> int:
-    p = argparse.ArgumentParser(prog="palemu-pickapk")
-    p.add_argument("--name", default="this instance")
-    o = p.parse_args(argv)
-    chosen = [""]
-    app = Adw.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
-
-    def activate(app):
-        app.hold()
-
-        def picked(dialog, res):
-            try:
-                chosen[0] = dialog.open_finish(res).get_path() or ""
-            except GLib.Error:
-                pass                   # cancelled
-            app.quit()
-        apk_dialog("Install APK in “{}”".format(o.name)).open(None, None, picked)
-
-    app.connect("activate", activate)
-    app.run(sys.argv[:1])
-    print(chosen[0], flush=True)
-    return 0
+    return run_prompt("palemu-pickapk", argv, ask, "", manager_icon=False)
 
 
 if __name__ == "__main__":

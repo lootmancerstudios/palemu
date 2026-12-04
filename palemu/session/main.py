@@ -36,14 +36,13 @@ from .notices import notify
 from .prompts import PromptsMixin
 from .renderer import RendererMixin
 from .shared import SharedMixin
-from .window import WindowMixin
+from .window import RESTART_TIMEOUT_S, WindowMixin
 
 log = logging.getLogger("palemu.session")
 
 # Android is normally up in 10-20 s; a first boot that compiles apps takes a few minutes at most
 BOOT_TIMEOUT = 180
 BOOT_RESTARTS = 1
-RESTART_TIMEOUT_S = 300     # a start may fetch images: as Start
 DAEMON_CALL_TIMEOUT_S = 120
 CHILD_STOP_S = 3
 
@@ -264,6 +263,9 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
             self.stop_recording()       # the file is finished, not cut off
         self.location_cleanup()
         self.shared_cleanup()
+        if getattr(self, "_focus_timer", None):
+            GLib.source_remove(self._focus_timer)      # window_focus's wait
+            self._focus_timer = None
         self.sound_cleanup()
         syncgroup.drop_alone(self.iid)
         self.stop_renderer()

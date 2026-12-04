@@ -9,10 +9,9 @@ import sys
 import time
 
 from .. import paths
-from ..client import DaemonError, platform_service
+from ..client import DaemonError, platform_service, session_unit
 from .common import ACTIVE, BOOT_TIMEOUT_S, SETTINGS_GLOBAL, daemon, die, ensure_running, show_full_ui, wait_booted
 
-ADB_PORT = 5555
 WINDOW_LOG_LINES = 400      # a state dump is about this long
 
 
@@ -83,7 +82,7 @@ def cmd_adb(o) -> None:
         die("adb is not installed")
     ip = daemon().get(o.id)["ip"]
     sub = "connect" if o.subaction == "connect" else "disconnect"
-    subprocess.run(["adb", sub, "{}:{}".format(ip, ADB_PORT)])
+    subprocess.run(["adb", sub, "{}:{}".format(ip, paths.ADB_PORT)])
 
 
 # -- as root ----------------------------------------------------------------------------------
@@ -164,10 +163,10 @@ def cmd_log(o) -> None:
         _window_log(o)
     follow = ["-f"] if o.follow else []
     if not paths.systemd_booted():      # no journal: the session's log (client.run_unit) or the daemon's
-        path = os.path.join(paths.user_cache_dir(), "session-{}.log".format(o.id)) if o.id else paths.DAEMON_LOG
+        path = paths.session_log_path(o.id) if o.id else paths.DAEMON_LOG
         os.execvp("tail", ["tail", "-n", str(o.lines)] + follow + [path])
     if o.id:
-        os.execvp("journalctl", ["journalctl", "--user", "-u", "palemu-session-{}".format(o.id),
+        os.execvp("journalctl", ["journalctl", "--user", "-u", session_unit(o.id),
                                  "-n", str(o.lines)] + follow)
     os.execvp("journalctl", ["journalctl", "-u", "palemu", "-n", str(o.lines)] + follow)
 
@@ -179,7 +178,7 @@ def _window_log(o) -> None:
     for pid in pids:
         os.kill(int(pid), signal.SIGUSR1)
     time.sleep(0.5)
-    path = os.path.join(paths.user_cache_dir(), "proxy-{}.log".format(o.id))
+    path = paths.window_log_path(o.id)
     if not os.path.exists(path):
         die("no window log for #{} (has it been started?)".format(o.id))
     os.execvp("tail", ["tail", "-n", str(max(o.lines, WINDOW_LOG_LINES)), path])

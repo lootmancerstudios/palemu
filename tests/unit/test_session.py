@@ -238,5 +238,44 @@ class RotateTest(unittest.TestCase):
         self.assertEqual(os.read(r, 100), b"size 1600 720\n")
 
 
+class FocusTest(unittest.TestCase):
+    """Eco mode and the sound follow the window's focus on one wait."""
+
+    def make(self):
+        from unittest import mock
+        s = main.Session.__new__(main.Session)
+        s.applied, self.timers = [], {}
+
+        def add(ms, cb):
+            self.timers[len(self.timers) + 1] = (ms, cb)
+            return len(self.timers)
+        s.eco_apply = lambda: s.applied.append(("eco", s.focused))
+        s.sound_apply = lambda: s.applied.append(("sound", s.focused))
+        for p in (mock.patch.object(window.GLib, "timeout_add", add),
+                  mock.patch.object(window.GLib, "source_remove", lambda src: self.timers.pop(src))):
+            p.start()
+            self.addCleanup(p.stop)
+        return s
+
+    def test_both_at_once_when_it_comes_after_the_wait_when_it_goes(self):
+        s = self.make()
+        s.handle_proxy_event("focus 1")
+        self.assertEqual(s.applied, [("eco", True), ("sound", True)])
+        self.assertEqual(self.timers, {})
+        s.applied.clear()
+        s.handle_proxy_event("focus 0")
+        self.assertEqual(s.applied, [])                         # not before the focus has settled
+        self.assertEqual([ms for ms, _ in self.timers.values()], [window.FOCUS_SETTLE_MS])
+        self.timers.popitem()[1][1]()
+        self.assertEqual(s.applied, [("eco", False), ("sound", False)])
+
+    def test_coming_back_within_the_wait_cancels_it(self):
+        s = self.make()
+        s.handle_proxy_event("focus 0")
+        s.handle_proxy_event("focus 1")
+        self.assertEqual(self.timers, {})
+        self.assertEqual(s.applied, [("eco", True), ("sound", True)])
+
+
 if __name__ == "__main__":
     unittest.main()

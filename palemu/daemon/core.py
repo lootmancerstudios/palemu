@@ -12,7 +12,7 @@ from gi.repository import GLib
 
 from .. import catalog, gpu, paths
 from ..instance import ACTIVE, Instance, list_ids, validate_id
-from .errors import Error
+from .errors import Error, not_running
 from .util import log, lxc_state
 
 
@@ -55,6 +55,11 @@ class CoreMixin:
             raise Error("Android {} can't render in software".format(android), "InvalidArgs")
 
     # -- states -------------------------------------------------------------------------------
+
+    def require_active(self, inst: Instance) -> None:
+        """NotRunning unless the instance's Android runs (or is paused)."""
+        if lxc_state(inst.id) not in ACTIVE:
+            raise not_running(inst.id)
 
     def state(self, iid: str) -> str:
         """The watcher's view (at most 3 s old): List and Get run on the main loop."""

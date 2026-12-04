@@ -11,16 +11,10 @@ import math
 from typing import Optional
 
 from .. import wlproto as P
-from ..wlproto import msg
+from ..wlproto import KEY_ESC, fixed_to_float, msg
 from .common import FOCUSED, POINTER_AXIS_EVENTS, TRACE, WHEEL_PINCH_PER_UNIT, trace
 
-KEY_ESC, KEY_F11 = 1, 87                  # evdev codes
-KEYBOARD_LEAVE, KEYBOARD_MODIFIERS = 2, 4
-VERTICAL = 0                              # wl_pointer axis
-
-
-def to_float(fixed: int) -> float:
-    return P.fixed_to_float(fixed)
+KEY_F11 = 87                              # evdev code
 
 
 class InputMixin:
@@ -31,11 +25,11 @@ class InputMixin:
     def _keyboard_event(self, kid: int, op: int, r, _payload: bytes) -> Optional[list]:
         if op == P.WL_KEYBOARD_EV_ENTER:
             return self._keyboard_enter(kid, op, r)
-        if op == KEYBOARD_LEAVE:
+        if op == P.WL_KEYBOARD_EV_LEAVE:
             return self._keyboard_leave(kid, op, r)
         if self.kbd_held:
             return []                     # the HWC was never told it has focus
-        if op == KEYBOARD_MODIFIERS:
+        if op == P.WL_KEYBOARD_EV_MODIFIERS:
             self.last_serial = r.u()
             depressed, latched = r.u(), r.u()
             self.mods = depressed | latched
@@ -145,19 +139,19 @@ class InputMixin:
         elif op == P.WL_POINTER_EV_MOTION and focus and focus[0] == "tree":
             t, x, y = r.u(), r.f(), r.f()
             ux, uy = self.unscale_point(focus[1], x, y, pointer=True)
-            last, self.ptr_android = self.ptr_android, (focus[1], to_float(ux), to_float(uy))
-            self.ptr_view = self.view_point(focus[1], to_float(x), to_float(y))
+            last, self.ptr_android = self.ptr_android, (focus[1], fixed_to_float(ux), fixed_to_float(uy))
+            self.ptr_view = self.view_point(focus[1], fixed_to_float(x), fixed_to_float(y))
             self.controls_pointer_at()
             if self.ctl_aim:
                 # aiming with the pointer free (no pointer lock here): its moves turn the look
                 if last and last[0] == focus[1] and not self.ctl_lock:
                     z = self.zoom or 1.0
-                    self.controls_pointer_motion((to_float(x) - self.ptr_raw[0]) / z,
-                                                 (to_float(y) - self.ptr_raw[1]) / z)
-                self.ptr_raw = (to_float(x), to_float(y))
+                    self.controls_pointer_motion((fixed_to_float(x) - self.ptr_raw[0]) / z,
+                                                 (fixed_to_float(y) - self.ptr_raw[1]) / z)
+                self.ptr_raw = (fixed_to_float(x), fixed_to_float(y))
                 self.ptr_group_dropped = True
                 return []
-            self.ptr_raw = (to_float(x), to_float(y))
+            self.ptr_raw = (fixed_to_float(x), fixed_to_float(y))
             self.ptr_group_forwarded = True
             if self.sync_ptr:
                 self.capture_touch("move", "p", *self.ptr_android[1:])
@@ -170,11 +164,12 @@ class InputMixin:
         self.last_serial = serial
         if TRACE:
             where = self.mine.get(sid) or ("android" if self.in_tree(sid) else "other")
-            trace("<<", sid, 0, "pointer enters", "{} at {:.0f},{:.0f}".format(where, to_float(x), to_float(y)))
+            trace("<<", sid, 0, "pointer enters",
+                  "{} at {:.0f},{:.0f}".format(where, fixed_to_float(x), fixed_to_float(y)))
         if sid in self.mine:
             self.ptr_focus = ("mine", sid)
             self.enter_serial = serial
-            self.ptr_pos = (to_float(x), to_float(y))
+            self.ptr_pos = (fixed_to_float(x), fixed_to_float(y))
             self._frame_hover(sid, *self.ptr_pos, entered=True)
             self.ptr_group_dropped = True
             return []
@@ -184,8 +179,8 @@ class InputMixin:
             return None
         self.ptr_focus = ("tree", sid)
         ux, uy = self.unscale_point(sid, x, y, pointer=True)
-        self.ptr_android = (sid, to_float(ux), to_float(uy))
-        self.ptr_raw = (to_float(x), to_float(y))
+        self.ptr_android = (sid, fixed_to_float(ux), fixed_to_float(uy))
+        self.ptr_raw = (fixed_to_float(x), fixed_to_float(y))
         self.ptr_view = self.view_point(sid, *self.ptr_raw)
         return [msg(pid, op, "uoff", serial, sid, ux, uy)]
 
@@ -204,7 +199,7 @@ class InputMixin:
             return
         if op == P.WL_POINTER_EV_MOTION:
             r.u()
-            self.ptr_pos = (to_float(r.f()), to_float(r.f()))
+            self.ptr_pos = (fixed_to_float(r.f()), fixed_to_float(r.f()))
             self._frame_hover(sid, *self.ptr_pos)
         elif op == P.WL_POINTER_EV_BUTTON:
             serial, _time, button, state = r.u(), r.u(), r.u(), r.u()
@@ -213,14 +208,14 @@ class InputMixin:
                 self._frame_button(sid, *self.ptr_pos, pressed=state == 1, serial=serial)
         elif op == P.WL_POINTER_EV_AXIS:
             r.u()
-            if r.u() == VERTICAL:
-                self._scroll_toolbar(sid, to_float(r.f()))
+            if r.u() == P.WL_POINTER_AXIS_VERTICAL_SCROLL:
+                self._scroll_toolbar(sid, fixed_to_float(r.f()))
 
     def _wheel_pinch(self, r) -> None:
         """The wheel over Android pinches it: down zooms out, as on a map."""
         r.u()
-        if r.u() == VERTICAL:
-            self.pinch_by(math.exp(-to_float(r.f()) * WHEEL_PINCH_PER_UNIT), at=self.ptr_android)
+        if r.u() == P.WL_POINTER_AXIS_VERTICAL_SCROLL:
+            self.pinch_by(math.exp(-fixed_to_float(r.f()) * WHEEL_PINCH_PER_UNIT), at=self.ptr_android)
 
     # -- touch --------------------------------------------------------------------------------
     # As with the pointer, a touch frame whose events were all ours is dropped, unless other
@@ -249,8 +244,8 @@ class InputMixin:
         self.last_serial = serial
         if sid in self.mine:
             # a tap on the frame is a click there
-            self.touches[point] = ("mine", sid, to_float(x), to_float(y))
-            self._frame_button(sid, to_float(x), to_float(y), pressed=True, serial=serial)
+            self.touches[point] = ("mine", sid, fixed_to_float(x), fixed_to_float(y))
+            self._frame_button(sid, fixed_to_float(x), fixed_to_float(y), pressed=True, serial=serial)
             self.touch_group[1] = True
             return []
         on_android = self.in_tree(sid)
@@ -259,7 +254,7 @@ class InputMixin:
         if not on_android:
             return None
         ux, uy = self.unscale_point(sid, x, y)
-        self.capture_touch("down", "t{}".format(point), to_float(ux), to_float(uy))
+        self.capture_touch("down", "t{}".format(point), fixed_to_float(ux), fixed_to_float(uy))
         return [msg(tid, op, "uuoiff", serial, t, sid, point, ux, uy)]
 
     def _touch_up(self, r) -> Optional[list]:
@@ -283,6 +278,6 @@ class InputMixin:
         self.touch_group[0] = True
         if touch and touch[0] == "tree":
             ux, uy = self.unscale_point(touch[1], x, y)
-            self.capture_touch("move", "t{}".format(point), to_float(ux), to_float(uy))
+            self.capture_touch("move", "t{}".format(point), fixed_to_float(ux), fixed_to_float(uy))
             return [msg(tid, op, "uiff", t, point, ux, uy)]
         return None

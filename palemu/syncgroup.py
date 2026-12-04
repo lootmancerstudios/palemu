@@ -10,7 +10,7 @@ import os
 import socket
 from typing import Iterable
 
-from . import paths
+from . import files, paths
 from .windowcontrol import control_path
 
 GROUP_FILE = "sync"
@@ -53,11 +53,7 @@ def write(ids: Iterable[str]) -> list:
         ids = []
     else:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        tmp = path + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="ascii") as f:
-            f.write(" ".join(ids) + "\n")
-        os.replace(tmp, path)
+        files.write_atomic(path, " ".join(ids) + "\n", 0o600)
     notify(set(before) | set(ids), b"sync reload\n")
     return ids
 

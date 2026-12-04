@@ -7,6 +7,7 @@ import subprocess
 import time
 
 from .. import paths
+from ..controlmap import PACKAGE_RE
 from ..instance import ACTIVE, Instance
 from .util import lxc_state
 
@@ -57,8 +58,8 @@ done
 
 
 # What Android's loop may say to the window: anything else (a loop someone with root inside
-# Android tampered with) never reaches it
-LINE_RE = re.compile(rb"[0-3]|ime [01]|app [A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
+# Android tampered with) never reaches it. Matched on bytes, as they come.
+LINE_RE = re.compile(rb"[0-3]|ime [01]|app " + PACKAGE_RE.pattern.encode())
 MAX_LINE = 300
 
 

@@ -13,6 +13,7 @@ switches at its next start, and sets no device runs or switches to are removed (
 reused when it is that very build) and the zip's hash for zip builds.
 """
 import configparser
+import io
 import json
 import os
 import shutil
@@ -23,6 +24,7 @@ import zipfile
 from typing import Optional
 
 from .. import catalog, paths, stock
+from ..files import write_atomic
 from . import gapps
 from .util import download, log, mount_image, run, umount_tree
 
@@ -71,9 +73,9 @@ def read_cfg(image_id: str) -> dict:
 def _write_cfg(d: str, **fields) -> None:
     cfg = configparser.ConfigParser(interpolation=None)
     cfg["image"] = {k: str(v) for k, v in fields.items()}
-    with open(os.path.join(d, "image.cfg.tmp"), "w") as f:
-        cfg.write(f)
-    os.replace(os.path.join(d, "image.cfg.tmp"), os.path.join(d, "image.cfg"))
+    text = io.StringIO()
+    cfg.write(text)
+    write_atomic(os.path.join(d, "image.cfg"), text.getvalue())
 
 
 def probe(d: str, gms_layer: Optional[str] = None) -> tuple:

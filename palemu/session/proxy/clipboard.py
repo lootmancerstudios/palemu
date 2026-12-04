@@ -21,8 +21,8 @@ import time
 from typing import Optional
 
 from .. import wlproto as P
-from ..wlproto import msg
-from .common import CLIP_MAX, CLIP_TYPES, FOCUSED, X11_COPY, X11_PASTE, build_message
+from ..wlproto import build_message, msg
+from .common import CLIP_MAX, CLIP_TYPES, FOCUSED, X11_COPY, X11_PASTE
 from .model import Clip
 
 X11_COPY_TIMEOUT_S = 2      # xclip/xsel hand the text over and exit; past this, something is stuck

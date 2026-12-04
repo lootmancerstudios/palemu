@@ -15,6 +15,7 @@ import time
 from typing import Callable, Optional
 
 from .. import paths
+from ..files import write_atomic
 from ..netconfig import (NetConfig, dhcp_hosts_text, etc_hosts_text, firewall_blockers, opening_rules,
                          write_auto_subnet)
 from .util import log, run
@@ -56,11 +57,7 @@ def firewall_consent() -> str:
 
 
 def set_firewall_consent(answer: str) -> None:
-    os.makedirs(paths.STATE_DIR, exist_ok=True)
-    tmp = paths.FIREWALL_CONSENT_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(answer + "\n")
-    os.replace(tmp, paths.FIREWALL_CONSENT_FILE)
+    write_atomic(paths.FIREWALL_CONSENT_FILE, answer + "\n", makedirs=True)
 
 
 def nft_ruleset() -> Optional[dict]:
@@ -127,11 +124,7 @@ class Network:
 
     def write_hosts(self, entries: list) -> None:
         """dnsmasq's DHCP hosts: each instance's MAC and fixed address."""
-        os.makedirs(paths.RUN_DIR, exist_ok=True)
-        tmp = paths.DHCP_HOSTS_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(dhcp_hosts_text(entries))
-        os.replace(tmp, paths.DHCP_HOSTS_FILE)
+        write_atomic(paths.DHCP_HOSTS_FILE, dhcp_hosts_text(entries), makedirs=True)
 
     def ensure_up(self, hosts: list) -> None:
         """hosts: iterable of (mac, ip) for every known instance."""

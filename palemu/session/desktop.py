@@ -17,7 +17,8 @@ import shlex
 import shutil
 import stat
 
-from .. import paths
+from .. import files, paths
+from ..controlmap import valid_package
 
 APP_ICON = "palemu"         # our icon in the icon theme (data/icons): devices, and apps without one
 
@@ -32,14 +33,7 @@ def _exec_prefix() -> list:
     return ["env", "PYTHONPATH=" + pp] + paths.python_module("palemu")
 
 
-# Android's package name format. Names come from the guest, which may be compromised: anything
-# else could break out of a file name or an Exec= line, so such apps get no entry.
-PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-
-
-def valid_package(pkg) -> bool:
-    return isinstance(pkg, str) and len(pkg) <= 255 and bool(PACKAGE_RE.match(pkg))
 
 
 def _cmd(*args: str) -> str:
@@ -62,10 +56,7 @@ def _write_entry(p: str, text: str, since: float = 0) -> None:
                 return
     except FileNotFoundError:
         pass
-    tmp = p + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(text)
-    os.replace(tmp, p)
+    files.write_atomic(p, text)
 
 
 def launcher_path(iid: str) -> str:
@@ -161,6 +152,8 @@ def write_app_entry(iid: str, inst_name: str, app: dict, icons_dir: str) -> None
     """An app menu entry for one of Android's apps, with its icon."""
     pkg = app.get("packageName")
     if not valid_package(pkg):
+        # the name comes from the guest, which may be compromised: anything else could break out
+        # of the file name or the Exec= line, so such an app gets no entry
         return
     if not any(c.strip() == "android.intent.category.LAUNCHER" for c in app.get("categories", [])):
         remove_app_entry(iid, pkg)
@@ -186,8 +179,7 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 def icons_dir(iid: str) -> str:
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "palemu", "icons", str(iid))
+    return os.path.join(paths.user_data_dir(), "icons", str(iid))
 
 
 def own_icon(iid: str, pkg: str, android_icons: str) -> tuple:

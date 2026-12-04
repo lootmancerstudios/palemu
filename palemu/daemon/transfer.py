@@ -384,7 +384,7 @@ class Extractor:
         data = tf.extractfile(m).read(WALLPAPER_MAX + 1)
         if data.startswith(IMAGE_MAGIC):
             os.makedirs(os.path.dirname(self.wallpaper), mode=0o755, exist_ok=True)
-            from .util import write_atomic
+            from ..files import write_atomic
             write_atomic(self.wallpaper, data, 0o644)
 
     def _extra(self, tf: tarfile.TarFile, m: tarfile.TarInfo) -> None:

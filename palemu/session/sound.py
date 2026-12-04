@@ -38,7 +38,6 @@ from ..instance import Instance, sound_name
 
 log = logging.getLogger("palemu.session")
 
-MUTE_DELAY_MS = 1000        # clicking from window to window doesn't flap the sound
 LOOK_MS = (60, 400, 1500)   # after a new stream is announced, or one's mute was changed: once the
                             # server has given a new one what it remembers (15 ms, measured), and
                             # again until things have settled (see _sound_sync)
@@ -90,7 +89,6 @@ class SoundMixin:
         self.sound_setting = "off"      # its mute setting, as last read
         self.sound_watch = None         # `pactl subscribe`, while new streams matter
         self._sound_watch_src = None
-        self._sound_timer = None        # the wait after the focus went
         self._sound_looks = []          # the looks to come at streams just announced
         self._sound_warned = False      # pactl can't be run: said
         self._sound_unnamed = False     # the device's sound has no name of its own: said
@@ -118,24 +116,9 @@ class SoundMixin:
 
     # -- when ---------------------------------------------------------------------------------
 
-    def sound_focus(self, focused: bool) -> None:
-        """The window got or lost the keyboard focus (self.focused says which)."""
-        if self._sound_timer:
-            GLib.source_remove(self._sound_timer)
-            self._sound_timer = None
-        if focused:
-            self.sound_apply()
-        else:
-            self._sound_timer = GLib.timeout_add(MUTE_DELAY_MS, self._sound_settled)
-
-    def _sound_settled(self) -> bool:
-        self._sound_timer = None
-        self.sound_apply()
-        return False
-
     def sound_apply(self) -> bool:
-        """Silent or not, by the setting and the window's focus; the streams follow. (False: it
-        is also a timer's callback.)"""
+        """Silent or not, by the setting and the window's focus (window_focus); the streams
+        follow. (False: it is also a timer's callback.)"""
         try:
             setting = Instance.load(self.iid).get("mute") or "off"
         except (OSError, ValueError):
@@ -148,10 +131,9 @@ class SoundMixin:
     def sound_cleanup(self) -> None:
         """The session ends: nothing is left running. The streams stay as they are: the mute goes
         with the device's setting, and the next session takes it from there (sound_held)."""
-        for src in [self._sound_timer] + self._sound_looks:
-            if src:
-                GLib.source_remove(src)
-        self._sound_timer, self._sound_looks = None, []
+        for src in self._sound_looks:
+            GLib.source_remove(src)
+        self._sound_looks = []
         self._sound_watching(False)
 
     def _sound_sync(self, settled: bool = True) -> bool:

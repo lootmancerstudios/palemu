@@ -12,6 +12,7 @@ import tempfile
 
 from .. import controlmap as cm
 from .. import macrostore as ms
+from .. import paths
 from ..client import DaemonError, stop_session
 from .common import daemon, die
 
@@ -156,8 +157,7 @@ def cmd_import(o) -> None:
 
 
 def _file_name(name: str) -> str:
-    safe = "".join(c if c.isalnum() or c in "-_ ." else "_" for c in name).strip(" .") or "device"
-    return safe + EXT
+    return paths.safe_name(name, "device") + EXT
 
 
 def _human(n: int) -> str:

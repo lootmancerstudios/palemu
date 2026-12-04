@@ -113,7 +113,7 @@ def chosen(row: Adw.ComboRow, options: list) -> str:
 def toggles(options: list, active: str, changed: Callable[[], None], on: Callable) -> tuple:
     """Toggle buttons for [(name, label)], returned with a function giving the active name. They are an
     Adw.ToggleGroup on libadwaita 1.7+, and linked GTK toggle buttons before that (Ubuntu 24.04 has 1.5).
-    on(obj, signal, handler) connects their handlers (dialogs._Dialog._on)."""
+    on(obj, signal, handler) connects their handlers (widgets.Dialog._on)."""
     if hasattr(Adw, "ToggleGroup"):
         group = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
         for name, label in options:

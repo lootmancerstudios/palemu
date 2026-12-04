@@ -7,6 +7,7 @@ from typing import NoReturn
 from ..client import (Daemon, DaemonError, daemon_command, platform_service, session_active, start_session,
                       statusbar_service)
 from ..instance import ACTIVE
+from ..schema import SETTINGS
 
 FIREWALL_HINT = "To let devices through, run: sudo palemu firewall allow"
 START_TIMEOUT_S = 120
@@ -35,10 +36,10 @@ def print_table(rows: list) -> None:
 
 
 def settings_from_args(o) -> dict:
-    """The device settings given as options, and --prop KEY=VALUE as "prop:KEY"."""
+    """The device settings given as options (add_settings names each after its setting), and
+    --prop KEY=VALUE as "prop:KEY"."""
     s = {}
-    for key in ("name", "width", "height", "dpi", "cpus", "cpuset", "memory", "close_action", "idle_action",
-                "device_model", "zoom", "android", "shared_folder"):
+    for key in SETTINGS:
         v = getattr(o, key, None)
         if v is not None:
             s[key] = str(v)
@@ -53,7 +54,7 @@ def settings_from_args(o) -> dict:
 def stop_stock() -> None:
     """#0 runs on stock Waydroid's data: stock Waydroid itself must not run alongside it."""
     from .. import stockctl
-    if stockctl.status()["session"] == "RUNNING" or stockctl.state() != "STOPPED":
+    if stockctl.status()["session"] == "RUNNING" or stockctl.container_state() != "STOPPED":
         print("Stopping stock Waydroid (waydroid session stop)...")
         stockctl.stop()
 

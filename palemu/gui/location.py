@@ -28,7 +28,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 from .. import __version__, geo  # noqa: E402
 from .. import location as loc  # noqa: E402
 from .whereami import find_me  # noqa: E402
-from .widgets import toast  # noqa: E402
+from .widgets import flat_button, toast  # noqa: E402
 
 try:
     gi.require_version("Shumate", "1.0")
@@ -290,16 +290,11 @@ class LocationWindow(Adw.Window):
         self.findme_btn.connect("clicked", self.on_findme)
         where.set_header_suffix(self.findme_btn)
         self.pos_row = Adw.ActionRow(title="Position", subtitle="Not set", subtitle_selectable=True)
-        self.star_btn = Gtk.Button(icon_name="non-starred-symbolic", valign=Gtk.Align.CENTER,
-                                   tooltip_text="Save this place")
-        self.star_btn.add_css_class("flat")
-        self.star_btn.connect("clicked", lambda *_: self.save_place((self.state["lat"], self.state["lon"])))
+        self.star_btn = flat_button("non-starred-symbolic", "Save this place",
+                                    lambda: self.save_place((self.state["lat"], self.state["lon"])))
         self.pos_row.add_suffix(self.star_btn)
         self.move_row = Adw.ActionRow(title="Moving", subtitle="Standing")
-        self.stop_btn = Gtk.Button(icon_name="media-playback-stop-symbolic", valign=Gtk.Align.CENTER,
-                                   tooltip_text="Stop here")
-        self.stop_btn.add_css_class("flat")
-        self.stop_btn.connect("clicked", lambda *_: self.send("stop"))
+        self.stop_btn = flat_button("media-playback-stop-symbolic", "Stop here", lambda: self.send("stop"))
         self.move_row.add_suffix(self.stop_btn)
         where.add(self.pos_row)
         where.add(self.move_row)
@@ -584,10 +579,8 @@ class LocationWindow(Adw.Window):
         self.route_list.remove_all()
         for n, (lat, lon) in enumerate(self.route):
             row = Adw.ActionRow(title="{}. {:.5f}, {:.5f}".format(n + 1, lat, lon))
-            rm = Gtk.Button(icon_name="list-remove-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Remove")
-            rm.add_css_class("flat")
-            rm.connect("clicked", lambda _b, n=n: (self.route.pop(n), self._route_rows(), self._map_update(False)))
-            row.add_suffix(rm)
+            row.add_suffix(flat_button("list-remove-symbolic", "Remove",
+                                       lambda n=n: (self.route.pop(n), self._route_rows(), self._map_update(False))))
             self.route_list.append(row)
         self.route_list.set_visible(bool(self.route))
         self._route_summary()
@@ -741,11 +734,8 @@ class LocationWindow(Adw.Window):
         for name, lat, lon in found:
             row = Adw.ActionRow(title=GLib.markup_escape_text(name), title_lines=2)
             self._place_buttons(row, (lat, lon))
-            star = Gtk.Button(icon_name="non-starred-symbolic", valign=Gtk.Align.CENTER,
-                              tooltip_text="Save this place")
-            star.add_css_class("flat")
-            star.connect("clicked", lambda _b, p=(lat, lon), n=name: self.save_place(p, n.split(",")[0]))
-            row.add_suffix(star)
+            row.add_suffix(flat_button("non-starred-symbolic", "Save this place",
+                                       lambda p=(lat, lon), n=name: self.save_place(p, n.split(",")[0])))
             if Shumate is not None:
                 row.set_activatable(True)
                 row.connect("activated", lambda _r, p=(lat, lon): self._look_at(p))
@@ -761,11 +751,3 @@ class LocationWindow(Adw.Window):
         if self.viewport.get_zoom_level() < 12:
             self.viewport.set_zoom_level(15)
         self.map.center_on(*point)
-
-def open_window(iid: str, name: str, app: Optional[Gtk.Application] = None,
-                closed: Optional[Callable] = None) -> LocationWindow:
-    win = LocationWindow(iid, name, app)
-    if closed:
-        win.connect("close-request", lambda *_: closed() or False)
-    win.present()
-    return win

@@ -15,9 +15,8 @@ import time
 from gi.repository import GLib
 
 from .. import paths, stock
-from ..instance import Instance, list_ids
+from ..instance import ACTIVE, Instance, list_ids
 from . import binder, container, images, rootfs, stockguard, storage
-from .core import ACTIVE
 from .util import active_ids, log, lxc_state, open_beneath
 
 TICK_S = 3
@@ -56,7 +55,7 @@ class WatcherMixin:
                 st = lxc_state(iid)
                 # act on where a container lands: a STOPPING caught on the way would hide a
                 # RUNNING -> STOPPED (an Android reboot) from _on_observed
-                if st not in ("RUNNING", "FROZEN", "STOPPED"):
+                if st not in ACTIVE + ("STOPPED",):
                     continue
                 if self.known.get(iid) != st:
                     GLib.idle_add(self._on_observed, iid, st)

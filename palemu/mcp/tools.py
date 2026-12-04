@@ -12,7 +12,7 @@ from typing import Callable
 from .. import controlmap as cm
 from .. import geo, location
 from .. import macrostore as ms
-from .. import syncgroup
+from .. import syncgroup, windowcontrol
 from .device import KEYS, LOGCAT_MAX, LONG_PRESS_S, SCREEN_MAX, Devices, cli_errors
 from .protocol import ToolError, image, text
 
@@ -346,16 +346,14 @@ def build(devices: Devices, read_only: bool = False) -> dict:
     def record_macro_stop(args):
         import os
         iid, _ = device_arg(args)
-        from ..paths import user_runtime_dir
-        state_path = os.path.join(user_runtime_dir(iid), "macro-state")
+        state_path = windowcontrol.state_path(iid, windowcontrol.MACRO_STATE)
         before = os.stat(state_path).st_mtime if os.path.exists(state_path) else 0
         d.send(iid, "macro stop")
         for _ in range(40):
             time.sleep(0.05)
             if os.path.exists(state_path) and os.stat(state_path).st_mtime != before:
                 break
-        with open(state_path) as f:
-            saved = json.load(f).get("saved")
+        saved = windowcontrol.read_state(iid, windowcontrol.MACRO_STATE).get("saved")
         if not saved:
             raise ToolError("nothing was recorded")
         if args.get("name"):

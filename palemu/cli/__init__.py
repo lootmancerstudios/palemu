@@ -9,6 +9,7 @@ from typing import Optional
 
 from .. import __version__, catalog
 from ..client import DaemonError
+from ..schema import ACTIONS
 from .common import daemon, die
 from .controls import cmd_controls, cmd_location, cmd_macros, cmd_record, cmd_sync
 from .mcp import cmd_mcp
@@ -25,6 +26,8 @@ BOOT_TIMEOUT_S = 180
 
 
 def add_settings(p: argparse.ArgumentParser, create: bool = True) -> None:
+    """Options for a new device's settings, each stored under its setting's name (schema.SETTINGS),
+    where common.settings_from_args finds it."""
     p.add_argument("--name", help="display name")
     if create:
         p.add_argument("--android", choices=tuple(catalog.offered()),
@@ -37,8 +40,8 @@ def add_settings(p: argparse.ArgumentParser, create: bool = True) -> None:
     p.add_argument("--memory", help="memory limit (default: half the PC's RAM, at most 6G)")
     p.add_argument("--device", dest="device_model", help="device model preset (see 'palemu devices')")
     p.add_argument("--zoom", help="window zoom in %% or 'auto'")
-    p.add_argument("--close-action", dest="close_action", choices=("stop", "freeze", "none"))
-    p.add_argument("--idle-action", dest="idle_action", choices=("stop", "freeze", "none"))
+    p.add_argument("--close-action", dest="close_action", choices=ACTIONS)
+    p.add_argument("--idle-action", dest="idle_action", choices=ACTIONS)
     p.add_argument("--shared-folder", dest="shared_folder", metavar="on|off|FOLDER",
                    help="the PC folder Android shows in its storage as PC (default on: ~/Palemu)")
     p.add_argument("--prop", action="append", metavar="KEY=VALUE", help="Android property override")

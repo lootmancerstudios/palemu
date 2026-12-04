@@ -52,6 +52,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import files, paths
+
 PROFILE_VERSION = 1
 DEFAULT_PROFILE = "default"
 TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk", "macro", "skill", "cancel", "move")
@@ -89,7 +91,6 @@ CODES.update({
     "ABS_LEFT_STICK": 0x10000, "ABS_RIGHT_STICK": 0x10003,
 })
 NAMES = {v: k for k, v in CODES.items()}
-MOUSE_BUTTONS = frozenset(range(0x110, 0x118))
 PAD_BUTTONS = frozenset(v for v in CODES.values() if 0x130 <= v < 0x10000)
 AXES = (CODES["ABS_LEFT_STICK"], CODES["ABS_RIGHT_STICK"])
 TOGGLE_KEY = CODES["KEY_F12"]       # switches the controls off and on (for typing)
@@ -274,13 +275,18 @@ def dumps(controls: list) -> str:
 # -- the user's files -------------------------------------------------------------------------
 
 def profiles_dir() -> str:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "palemu", "controls")
+    return os.path.join(paths.user_config_dir(), "controls")
+
+
+def valid_package(name) -> bool:
+    """An Android package name (com.example.game). Names may come from the guest, which may be
+    compromised: anything else could break out of a file name or a desktop entry's Exec= line."""
+    return isinstance(name, str) and 0 < len(name) <= 255 and bool(PACKAGE_RE.fullmatch(name))
 
 
 def valid_name(name: str) -> bool:
     """A package name (com.example.game) or "default": nothing that could leave the directory."""
-    return name == DEFAULT_PROFILE or (0 < len(name) <= 255 and bool(PACKAGE_RE.fullmatch(name)))
+    return name == DEFAULT_PROFILE or valid_package(name)
 
 
 def profile_path(name: str) -> str:
@@ -314,17 +320,14 @@ def save(name: str, controls: list) -> str:
     """Write a profile, atomically. Returns its path."""
     path = profile_path(name)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(dumps(controls))
-    os.replace(tmp, path)
+    files.write_atomic(path, dumps(controls))
     return path
 
 
 def names() -> list:
     """The profiles there are."""
     try:
-        files = os.listdir(profiles_dir())
+        entries = os.listdir(profiles_dir())
     except OSError:
         return []
-    return sorted(f[:-5] for f in files if f.endswith(".json") and valid_name(f[:-5]))
+    return sorted(f[:-5] for f in entries if f.endswith(".json") and valid_name(f[:-5]))

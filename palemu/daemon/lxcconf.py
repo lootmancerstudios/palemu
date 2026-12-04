@@ -6,11 +6,12 @@ import shutil
 from typing import Optional
 
 from .. import catalog, lxcconfig, paths, stock
+from ..files import write_atomic
 from ..instance import Instance
 from .battery import write_power_supply
 from .cpus import cpu_count, enable_controllers, host_cores, host_cpus, write_cpuinfo
 from .hostdev import device_rules, harden_nodes, load_apparmor_profile, loop_entries, mount_entry, private_nodes
-from .util import log, write_atomic
+from .util import log
 from .wallpaper import SHARE_IN_ANDROID, share_dir, wallpaper_path
 
 

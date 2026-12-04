@@ -15,8 +15,6 @@ from ..wlproto import msg
 from .common import FOCUSED, rotate
 from .fingers import now_ms
 
-KEYBOARD_LEAVE = 2
-
 
 class SyncMixin:
     """Sends this window's input while it leads; replays the leader's while it follows."""
@@ -114,7 +112,7 @@ class SyncMixin:
             self.to_client(msg(kb, P.WL_KEYBOARD_EV_ENTER, "uoa", self.last_serial, w.surface, b""))
         self.to_client(msg(kb, P.WL_KEYBOARD_EV_KEY, "uuuu", self.last_serial, now_ms(), code, int(pressed)))
         if not focused:
-            self.to_client(msg(kb, KEYBOARD_LEAVE, "uo", self.last_serial, w.surface))
+            self.to_client(msg(kb, P.WL_KEYBOARD_EV_LEAVE, "uo", self.last_serial, w.surface))
 
     def sync_changed(self) -> None:
         """The group changed: a window that left lets go of the leader's fingers."""

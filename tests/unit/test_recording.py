@@ -83,5 +83,32 @@ class SegmentTest(unittest.TestCase):
         self.assertLess(cmd.index("-ss"), cmd.index("audio.raw"))          # seeks the sound, not the picture
 
 
+class SavedFileTest(unittest.TestCase):
+    """Screenshots and recordings go in a folder of the device's own, under the desktop's Pictures
+    or Videos."""
+
+    def test_the_device_s_folder_and_a_dated_name(self):
+        from palemu.session import media
+        base = tempfile.TemporaryDirectory()
+        self.addCleanup(base.cleanup)
+        with mock.patch.object(media.GLib, "get_user_special_dir", lambda d: base.name), \
+                mock.patch.object(media.time, "strftime", lambda fmt: "20261204-101500"):
+            path = media.new_file(media.GLib.UserDirectory.DIRECTORY_VIDEOS, "~/Videos", "Game / 2", "3",
+                                  "Recording", "mp4")
+            self.assertEqual(path, os.path.join(base.name, "Palemu", "Game _ 2", "Recording_20261204-101500.mp4"))
+            self.assertTrue(os.path.isdir(os.path.dirname(path)))
+            self.assertEqual(os.path.dirname(media.new_file(None, "~/Pictures", "..", "3", "Screenshot", "png")),
+                             os.path.join(base.name, "Palemu", "Instance 3"))      # a name with nothing left
+
+    def test_without_the_desktop_s_folder(self):
+        from palemu.session import media
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        with mock.patch.object(media.GLib, "get_user_special_dir", lambda d: None), \
+                mock.patch.dict(os.environ, {"HOME": home.name}):
+            path = media.new_file(None, "~/Pictures", "Pixel", "1", "Screenshot", "png")
+        self.assertTrue(path.startswith(os.path.join(home.name, "Pictures", "Palemu", "Pixel", "Screenshot_")))
+
+
 if __name__ == "__main__":
     unittest.main()

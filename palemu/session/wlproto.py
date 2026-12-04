@@ -81,15 +81,19 @@ def _enc(kind: str, v) -> bytes:
     raise ValueError(kind)
 
 
-def msg(obj: int, opcode: int, sig: str = "", *args) -> bytes:
-    """Build a message: msg(obj, op, "iis", 1, 2, "x")."""
-    if len(sig) != len(args):
-        raise ValueError("signature/argument mismatch")
-    payload = b"".join(_enc(k, v) for k, v in zip(sig, args))
+def build_message(obj: int, opcode: int, payload: bytes) -> bytes:
+    """A message of an already encoded payload."""
     size = HEADER.size + len(payload)
     if size > MAX_MSG:
         raise ProtocolError("message too large")
     return HEADER.pack(obj, (size << 16) | opcode) + payload
+
+
+def msg(obj: int, opcode: int, sig: str = "", *args) -> bytes:
+    """Build a message: msg(obj, op, "iis", 1, 2, "x")."""
+    if len(sig) != len(args):
+        raise ValueError("signature/argument mismatch")
+    return build_message(obj, opcode, b"".join(_enc(k, v) for k, v in zip(sig, args)))
 
 
 def parse(stream_bytes: bytes) -> list:
@@ -161,7 +165,7 @@ XDG_TOPLEVEL_EV_CONFIGURE, XDG_TOPLEVEL_EV_CLOSE = 0, 1
 WL_POINTER_EV_ENTER, WL_POINTER_EV_LEAVE, WL_POINTER_EV_MOTION, WL_POINTER_EV_BUTTON = 0, 1, 2, 3
 WL_POINTER_EV_AXIS, WL_POINTER_EV_FRAME = 4, 5
 WL_SEAT_CAPABILITY_TOUCH = 4
-WL_KEYBOARD_EV_ENTER, WL_KEYBOARD_EV_KEY = 1, 3
+WL_KEYBOARD_EV_ENTER, WL_KEYBOARD_EV_LEAVE, WL_KEYBOARD_EV_KEY, WL_KEYBOARD_EV_MODIFIERS = 1, 2, 3, 4
 WL_TOUCH_EV_DOWN, WL_TOUCH_EV_UP, WL_TOUCH_EV_MOTION, WL_TOUCH_EV_FRAME, WL_TOUCH_EV_CANCEL = 0, 1, 2, 3, 4
 WL_DATA_DEVICE_EV_DATA_OFFER, WL_DATA_DEVICE_EV_ENTER, WL_DATA_DEVICE_EV_LEAVE = 0, 1, 2
 WL_DATA_DEVICE_EV_MOTION, WL_DATA_DEVICE_EV_DROP = 3, 4
@@ -171,6 +175,7 @@ WL_DATA_SOURCE_EV_SEND, WL_DATA_SOURCE_EV_CANCELLED = 1, 2
 
 # enums
 XDG_TOPLEVEL_STATE_MAXIMIZED, XDG_TOPLEVEL_STATE_FULLSCREEN, XDG_TOPLEVEL_STATE_RESIZING = 1, 2, 3
+WL_POINTER_AXIS_VERTICAL_SCROLL = 0
 RESIZE_EDGE = {"top": 1, "bottom": 2, "left": 4, "top_left": 5, "bottom_left": 6, "right": 8,
                "top_right": 9, "bottom_right": 10}
 CURSOR_SHAPE = {"default": 1, "pointer": 4, "move": 13, "e_resize": 18, "n_resize": 19, "ne_resize": 20,
@@ -179,6 +184,7 @@ EDGE_CURSOR = {"top": "n_resize", "bottom": "s_resize", "left": "w_resize", "rig
                "top_left": "nw_resize", "top_right": "ne_resize", "bottom_left": "sw_resize",
                "bottom_right": "se_resize"}
 BTN_LEFT = 0x110
+KEY_ESC = 1                 # evdev codes, as BTN_LEFT
 DND_ACTION_COPY = 1
 WL_SHM_FORMAT_ARGB8888 = 0
 DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 = 0x34325241, 0x34325258   # wl_shm calls these 0 and 1

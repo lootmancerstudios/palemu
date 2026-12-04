@@ -11,7 +11,6 @@ which only the user can write to and Android never sees (only the HWC's socket i
 """
 import argparse
 import collections
-import json
 import re
 import gc
 import os
@@ -25,19 +24,19 @@ from typing import Optional
 
 from . import common
 from .. import gbm
+from ... import files, paths, syncgroup
+from ...controlmap import valid_package
+from ...windowcontrol import WINDOW_STATE
 from .common import BACKOFF_MAX, BACKOFF_START, FAIL_LIMIT, FAIL_WINDOW, log_error, recent_lines
 from .connection import Connection, status_lines
 from .gamepad import Gamepads
-from ... import syncgroup
 
 LISTEN_BACKLOG = 16
 CONTROL_READ = 4096
 MAX_SIDE = 16384            # px: a "size" line past this is a mistake, not a display
 ROTATIONS = (b"0", b"1", b"2", b"3")     # Surface.ROTATION_*
 CONTROL_SOCKET = "control"  # beside the HWC's socket (ControlSocket)
-WINDOW_STATE = "window-state"   # the app in front and the keyboard (Proxy.write_window_state)
 DATAGRAM_MAX = 65536
-PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 LOCATION_RE = re.compile(rb"location( [a-z0-9.,+-]+)+")   # location.py's lines: words and numbers
 LOCATION_LINE_MAX = 8000
 
@@ -249,12 +248,9 @@ class Proxy:
         folder = os.path.dirname(self.listen_path)
         if not folder or not os.path.isdir(folder):
             return
-        path = os.path.join(folder, WINDOW_STATE)
+        state = {"app": self.cfg.app or None, "ime": self.cfg.ime}
         try:
-            fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump({"app": self.cfg.app or None, "ime": self.cfg.ime}, f)
-            os.replace(path + ".tmp", path)
+            files.write_json(os.path.join(folder, WINDOW_STATE), state, 0o600)
         except OSError:
             pass
 
@@ -475,15 +471,9 @@ def config_from(o: argparse.Namespace) -> Config:
     return cfg
 
 
-def valid_package(name: str) -> bool:
-    """An Android package name (com.example.game): what may name a controls profile file."""
-    return 0 < len(name) <= 255 and bool(PACKAGE_RE.fullmatch(name))
-
-
 def log_path(inst_id: str) -> str:
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    os.makedirs(os.path.join(cache, "palemu"), exist_ok=True)
-    return os.path.join(cache, "palemu", "proxy-{}.log".format(inst_id))
+    os.makedirs(paths.user_cache_dir(), exist_ok=True)
+    return paths.window_log_path(inst_id)
 
 
 def main(argv: Optional[list] = None) -> None:

@@ -12,9 +12,10 @@ import stat
 from typing import Optional
 
 from .. import paths, stock
+from ..files import write_atomic
 from ..instance import Instance
 from . import binder
-from .util import apparmor_profile_loaded, log, read_text, run, write_atomic
+from .util import apparmor_profile_loaded, log, read_text, run
 
 
 DEVICE_NODES = [

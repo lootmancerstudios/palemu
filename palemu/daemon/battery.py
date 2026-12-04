@@ -10,8 +10,8 @@ a phone's: a battery at 100 %, full, and a charger plugged in.
 import os
 import shutil
 
+from ..files import write_atomic
 from ..instance import Instance
-from .util import write_atomic
 
 # what Android's BatteryMonitor reads from each supply; units as the kernel gives them
 SUPPLIES = {

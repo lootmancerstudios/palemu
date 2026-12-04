@@ -48,6 +48,57 @@ class ToastTest(unittest.TestCase):
         self.assertEqual(t.get_timeout(), 8)
 
 
+@unittest.skipIf(settings is None, "needs GTK 4 and libadwaita")
+class SettingsAppWindowsTest(unittest.TestCase):
+    """One window per device and action: fetched once, raised after, forgotten once closed."""
+
+    def setUp(self):
+        self.app = settings.SettingsApp()
+        self.app.backend = mock.Mock()
+
+    def test_the_toolbar_actions_are_all_there(self):
+        self.assertEqual(set(self.app.actions), {"open", "restart", "macros", "location"})
+
+    def test_command_line_option_picks_the_action(self):
+        for given, action in (((), "open"), (("macros",), "macros"), (("location", "restart"), "restart")):
+            with self.subTest(given=given):
+                cmd = mock.Mock()
+                cmd.get_options_dict.return_value.contains.side_effect = lambda name: name in given
+                cmd.get_arguments.return_value = ["palemu-settings", "3", "5"]
+                handlers = {name: mock.Mock() for name in self.app.actions}
+                with mock.patch.dict(self.app.actions, handlers):
+                    self.assertEqual(self.app.do_command_line(cmd), 0)
+                self.assertEqual(handlers[action].call_args_list, [mock.call("3"), mock.call("5")])
+
+    def test_opened_once_raised_after_and_forgotten_when_closed(self):
+        win = mock.Mock()
+        cls = mock.Mock(return_value=win)
+        with mock.patch.dict(settings.WINDOWS, {"macros": (cls, "Could not open the macros")}), \
+                mock.patch.object(settings.GLib, "idle_add") as idle_add:
+            self.app.open_window("macros", "3")
+            self.app.open_window("macros", "3")             # its info still on the way: nothing more
+            self.assertEqual(self.app.backend.call.call_count, 1)
+            self.assertEqual(self.app.backend.call.call_args.args, ("Get", "3"))
+            self.app.backend.call.call_args.kwargs["ok"]({"id": "3", "name": "Rom #3"})
+            cls.assert_called_once_with("3", "Rom #3", self.app)
+            self.app.open_window("macros", "3")
+            self.assertEqual(win.present.call_count, 2)     # shown, then raised
+            self.app.quit_if_idle()
+            self.assertEqual(self.app.backend.call.call_count, 1)  # a window is open: no List
+            signal, on_close = win.connect.call_args.args
+            self.assertEqual(signal, "close-request")
+            self.assertFalse(on_close(win))                 # the window closes
+            self.assertEqual(self.app.windows, {})
+            idle_add.assert_called_once()
+
+    def test_a_device_that_cant_be_had_says_so_and_is_forgotten(self):
+        with mock.patch.object(self.app, "alert") as alert:
+            self.app.open_window("location", "4")
+            self.app.backend.call.call_args.kwargs["fail"]("no such instance")
+        alert.assert_called_once_with("Could not open the location", "no such instance")
+        self.assertEqual(self.app.windows, {})
+
+
 @unittest.skipUnless(DISPLAY, "needs GTK 4, libadwaita and a display")
 class MatchDisplayTest(unittest.TestCase):
     INFO = {"id": "3", "name": "T", "android": "13", "width": "0", "height": "0", "dpi": "320", "state": "STOPPED"}
