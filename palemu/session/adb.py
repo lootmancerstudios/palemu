@@ -15,9 +15,10 @@ from typing import Optional
 
 from gi.repository import GLib
 
+from ..paths import ADB_PORT
+
 log = logging.getLogger("palemu.session")
 
-ADB_PORT = 5555
 ADB_TIMEOUT_S = 30
 SERVER_START_TIMEOUT_S = 60
 CONNECT_TRIES, CONNECT_EVERY_S = 20, 3    # adbd may come up a little after Android's user unlocks

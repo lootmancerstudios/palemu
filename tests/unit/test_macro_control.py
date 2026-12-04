@@ -14,7 +14,6 @@ from tests.unit.test_macros import clear_macros
 from tests.unit.test_proxy import KBD, PTR, S, fixed
 
 G, T, A = 34, 20, 30
-KEYBOARD_LEAVE = 2                      # wl_keyboard.leave
 GAME = "com.example.game"
 
 
@@ -86,7 +85,7 @@ class MacroControlTest(ControlsBase):
         self.use(self.control(mode="hold"))
         self.key(G, 1)
         self.assertIsNotNone(h.s.mac_play)
-        h.ev(msg(KBD, KEYBOARD_LEAVE, "uo", 20, S))
+        h.ev(msg(KBD, P.WL_KEYBOARD_EV_LEAVE, "uo", 20, S))
         self.assertIsNone(h.s.mac_play)
         self.assertIsNone(h.s.ctl_macro)
 

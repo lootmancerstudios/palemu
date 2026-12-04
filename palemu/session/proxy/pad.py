@@ -12,11 +12,11 @@ import math
 import time
 
 from ... import controlmap as cm
+from .common import FRAME_STEP_S
 
 LEFT, RIGHT = cm.AXES
 LOOK_SPEED = 900.0          # shown px a second the look turns at full tilt (sens 1)
 BIND_TILT = 0.6             # how far a stick leans to bind it while editing
-STEP_S = 0.016
 
 
 class PadMixin:
@@ -97,7 +97,7 @@ class PadMixin:
         dt, self.pad_look_t = min(0.1, now - self.pad_look_t), now
         # sens is applied by the motion itself
         self.controls_pointer_motion(x * LOOK_SPEED * dt, y * LOOK_SPEED * dt)
-        return [now + STEP_S]
+        return [now + FRAME_STEP_S]
 
     def _pad_bind_axis(self, code: int, pos: tuple) -> None:
         if self.ovl_sel is None or math.hypot(*pos) < BIND_TILT:

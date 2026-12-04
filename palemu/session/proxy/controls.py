@@ -18,8 +18,8 @@ import time
 from ... import controlmap as cm
 from .. import wlproto as P
 from ..wlproto import msg
+from .common import FRAME_STEP_S
 
-STEP_S = 0.016              # a step per frame: games read touches once per frame
 STICK_EASE = 0.5            # the share of the way to its target a stick finger moves each step
 STICK_MIN_STEP = 4.0        # px
 TAP_DOWN_S = 0.035          # how long a repeated tap's finger stays down
@@ -29,7 +29,6 @@ LOCK_PERSISTENT = 2         # zwp_pointer_constraints_v1.lifetime
 POINTER_CONSTRAINTS_LOCK = 1
 RELATIVE_POINTER_GET = 1
 DESTROY = 0
-RELATIVE_MOTION = 0         # zwp_relative_pointer_v1.relative_motion
 
 
 class ControlsMixin:
@@ -257,7 +256,7 @@ class ControlsMixin:
         A quick one lifts by itself once the game has seen where it was dragged."""
         if i in self.ctl_skills or not self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)):
             return
-        st = self.ctl_skills[i] = {"pad": code in cm.PAD_BUTTONS, "at": now + STEP_S, "off": (0.0, 0.0),
+        st = self.ctl_skills[i] = {"pad": code in cm.PAD_BUTTONS, "at": now + FRAME_STEP_S, "off": (0.0, 0.0),
                                    "lift": None, "to": None}
         if c.mode == "quick":
             st["lift"] = st["at"] + SKILL_SEEN_S
@@ -310,7 +309,7 @@ class ControlsMixin:
         the next step on (as a skill's is dragged) until _move_stop lifts it."""
         if i in self.ctl_skills or not self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)):
             return
-        st = self.ctl_skills[i] = {"pad": False, "at": now + STEP_S, "off": (0.0, 0.0), "lift": None, "to": None}
+        st = self.ctl_skills[i] = {"pad": False, "at": now + FRAME_STEP_S, "off": (0.0, 0.0), "lift": None, "to": None}
         self._controls_soon(st["at"])
 
     def _move_stop(self, i: int) -> None:
@@ -399,7 +398,7 @@ class ControlsMixin:
                 step = max(left * STICK_EASE, min(STICK_MIN_STEP, left))
                 st["off"] = [ox + (tx - ox) * step / left, oy + (ty - oy) * step / left]
                 self.finger_move(("ctl", i), *self._ctl_point(c.x, c.y, *st["off"]))
-                due.append(now + STEP_S)
+                due.append(now + FRAME_STEP_S)
         for i, start in list(self.ctl_swipes.items()):
             c = self.ctl_profile[i]
             t = (now - start) * 1000 / c.ms
@@ -410,13 +409,13 @@ class ControlsMixin:
                 del self.ctl_swipes[i]
                 continue
             self.finger_move(("ctl", i), *self._ctl_point(c.x + (c.x2 - c.x) * t, c.y + (c.y2 - c.y) * t))
-            due.append(now + STEP_S)
+            due.append(now + FRAME_STEP_S)
         for i, rep in self.ctl_repeats.items():
             c = self.ctl_profile[i]
             if now >= rep[0]:
                 if rep[1]:
                     self.finger_up(("ctl", i))
-                    rep[0] = now + max(STEP_S, 1 / c.rate - TAP_DOWN_S)
+                    rep[0] = now + max(FRAME_STEP_S, 1 / c.rate - TAP_DOWN_S)
                 elif self.finger_down(("ctl", i), *self._ctl_point(c.x, c.y)):
                     rep[0] = now + TAP_DOWN_S
                 rep[1] = not rep[1]

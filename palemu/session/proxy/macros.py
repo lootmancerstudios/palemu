@@ -18,18 +18,17 @@ as touches can still be told apart. Moves of one finger that fall in the same st
 What is recording or playing is written to macro-state in the device's runtime directory, which
 the Macros window watches.
 """
-import json
 import os
 import time
 from typing import Optional
 
+from ... import files
 from ... import macrostore as ms
-from ... import paths
+from ...windowcontrol import MACRO_STATE, state_path
+from ..wlproto import KEY_ESC
 
-KEY_ESC = 1
 MESSAGE_S = 4.0             # how long "Saved" and the like stay on the picture
 MIN_HOLD_S = 0.016          # a finger or key keeps its state this long while playing: a frame
-STATE_FILE = "macro-state"
 
 
 def _state_of(words: list) -> Optional[str]:
@@ -234,18 +233,14 @@ class MacroMixin:
     def _macro_state(self, saved: Optional[str] = None) -> None:
         """What is recording or playing, for the Macros window: written only beside a live
         proxy's own socket (its runtime directory), atomically."""
-        folder = paths.user_runtime_dir(self.cfg.id)
-        if not os.path.isdir(folder):
+        path = state_path(self.cfg.id, MACRO_STATE)
+        if not os.path.isdir(os.path.dirname(path)):
             return
         rec, play = self.mac_rec, self.mac_play
         state = {"recording": bool(rec), "since": rec["wall"] if rec else None,
                  "playing": play["id"] if play else None, "saved": saved, "app": self.cfg.app or None}
-        path = os.path.join(folder, STATE_FILE)
         try:
-            fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump(state, f)
-            os.replace(path + ".tmp", path)
+            files.write_json(path, state, 0o600)
         except OSError:
             pass
 

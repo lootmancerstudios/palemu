@@ -27,6 +27,7 @@ import dbus
 from gi.repository import GLib
 
 from ..instance import Instance
+from . import media
 
 RATE, CHANNELS, SAMPLE_BYTES = 48000, 2, 2
 BYTES_PER_S = RATE * CHANNELS * SAMPLE_BYTES
@@ -236,12 +237,8 @@ class RecordingMixin:
                    "dialog-warning-symbolic")
             return
         name = Instance.load(self.iid).name
-        videos = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS) or os.path.expanduser("~/Videos")
-        safe = "".join(c if c.isalnum() or c in "-_ ." else "_" for c in name).strip(" .") or "Instance " + self.iid
-        folder = os.path.join(videos, "Palemu", safe)
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, "Recording_{}.mp4".format(time.strftime("%Y%m%d-%H%M%S")))
-        work = tempfile.mkdtemp(prefix=".recording-", dir=folder)
+        path = media.new_file(GLib.UserDirectory.DIRECTORY_VIDEOS, "~/Videos", name, self.iid, "Recording", "mp4")
+        work = tempfile.mkdtemp(prefix=".recording-", dir=os.path.dirname(path))
         src, sink = os.pipe()
         try:
             self.daemon.call("RecordScreen", self.iid, dbus.types.UnixFd(sink), timeout=30)

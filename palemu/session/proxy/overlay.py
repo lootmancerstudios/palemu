@@ -16,7 +16,7 @@ from ... import controlmap as cm
 from ... import macrostore as ms
 from .. import controls_draw as cd
 from .. import wlproto as P
-from ..wlproto import msg
+from ..wlproto import KEY_ESC, msg
 
 # what a new control from the palette starts as
 NEW = {
@@ -35,10 +35,9 @@ NEW = {
 }
 STICK_DIRS = ("up", "left", "down", "right")
 WALK_SLOTS = STICK_DIRS + ("run",)
-VERTICAL = 0
 R_MIN, R_MAX = 0.03, 0.5
 REACH_MIN, REACH_MAX = 0.05, 1.0
-KEY_ESC, KEY_ENTER, KEY_BACKSPACE, KEY_DELETE = 1, 28, 14, 111
+KEY_ENTER, KEY_BACKSPACE, KEY_DELETE = 28, 14, 111
 
 
 class OverlayMixin:
@@ -330,7 +329,7 @@ class OverlayMixin:
             self.overlay_changed()
         elif op == P.WL_POINTER_EV_AXIS:
             r.u()
-            if r.u() == VERTICAL and self.ovl_sel is not None:
+            if r.u() == P.WL_POINTER_AXIS_VERTICAL_SCROLL and self.ovl_sel is not None:
                 c, v = self.ovl_edit[self.ovl_sel], P.fixed_to_float(r.f())
                 if c.type == "skill" and self._overlay_on_hero(c, *self.ptr_pos):
                     c.reach = min(REACH_MAX, max(REACH_MIN, c.reach * math.exp(-v * 0.01)))

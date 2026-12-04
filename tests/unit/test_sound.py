@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 from palemu import schema
-from palemu.session import sound
+from palemu.session import sound, window
 
 
 def stream(index, host, mute=False, name=None):
@@ -54,7 +54,7 @@ class MuteTest(unittest.TestCase):
         import tempfile
         state = tempfile.TemporaryDirectory()
         self.addCleanup(state.cleanup)
-        s = type("S", (sound.SoundMixin,), {})()
+        s = type("S", (window.WindowMixin, sound.SoundMixin), {"eco_apply": lambda self: None})()
         s.iid, s.focused = "3", focused
         s.sound_init()
         self.setting = setting
@@ -100,8 +100,7 @@ class MuteTest(unittest.TestCase):
         self.fail("the looks never end")
 
     def focus(self, s, focused):
-        s.focused = focused
-        s.sound_focus(focused)
+        s.window_focus(focused)
         self.run_timers()
 
     def new_stream(self, s, index):
@@ -137,8 +136,7 @@ class MuteTest(unittest.TestCase):
         s = self.session("background", focused=True)
         s.sound_apply()
         self.assertEqual(self.muted(), [])
-        s.focused = False
-        s.sound_focus(False)
+        s.window_focus(False)
         self.assertEqual(self.muted(), [])                      # not before the focus has settled
         self.run_timers()
         self.assertEqual(self.muted(), [57])
