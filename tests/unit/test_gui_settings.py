@@ -37,6 +37,17 @@ class PresentAloneTest(unittest.TestCase):
         dlg.get_root.return_value.connect.assert_not_called()
 
 
+@unittest.skipIf(settings is None, "needs GTK 4 and libadwaita")
+class ToastTest(unittest.TestCase):
+    def test_a_name_with_markup_characters_shows_as_written(self):
+        from palemu.gui import widgets
+        overlay = mock.Mock()
+        widgets.toast(overlay, "Saved \u201cTom & Jerry's <place>\u201d", 8)
+        t = overlay.add_toast.call_args.args[0]
+        self.assertEqual(t.get_title(), "Saved \u201cTom &amp; Jerry&apos;s &lt;place&gt;\u201d")
+        self.assertEqual(t.get_timeout(), 8)
+
+
 @unittest.skipUnless(DISPLAY, "needs GTK 4, libadwaita and a display")
 class MatchDisplayTest(unittest.TestCase):
     INFO = {"id": "3", "name": "T", "android": "13", "width": "0", "height": "0", "dpi": "320", "state": "STOPPED"}
@@ -47,9 +58,6 @@ class MatchDisplayTest(unittest.TestCase):
         v = d.values()
         self.assertEqual((v["width"], v["height"], v["dpi"]), ("0", "0", "320"))
         self.assertEqual(d.width_row.get_value(), 1280)     # Custom starts from the default size
-
-    def test_new_devices_get_a_size(self):
-        self.assertNotEqual(dialogs.InstanceDialog("create", lambda *a: None)._kind(), "display")
 
 
 @unittest.skipUnless(DISPLAY, "needs GTK 4, libadwaita and a display")

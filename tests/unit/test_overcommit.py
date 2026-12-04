@@ -26,7 +26,8 @@ class OvercommitTest(unittest.TestCase):
         self.check("1", "1")
 
     def test_unwritable_is_only_logged(self):
-        with mock.patch.object(hostdev, "OVERCOMMIT", "/nonexistent/overcommit_memory"):
+        with mock.patch.object(hostdev, "OVERCOMMIT", "/nonexistent/overcommit_memory"), \
+                self.assertLogs(hostdev.log, "WARNING"):
             hostdev.ensure_overcommit()
 
 

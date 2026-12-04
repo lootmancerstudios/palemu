@@ -107,12 +107,13 @@ class GeoTest(unittest.TestCase):
         for mode in ("loop", "bounce"):
             m = self.mover()
             m.go([a, b], mode)
-            run(m, 200)
+            track = run(m, 200)
             self.assertTrue(m.moving, mode)
             self.assertTrue(m.route, mode)
-            # it never strays far from the route's three corners
-            for p in (TIMES_SQUARE, a, b):
-                self.assertLess(min(geo.distance(m.lat, m.lon, *p) for p in (TIMES_SQUARE, a, b)), 60)
+            # all along, it stays on the route: within half its longest side (~42 m) of a corner
+            corners = (TIMES_SQUARE, a, b)
+            far = max(min(geo.distance(lat, lon, *c) for c in corners) for lat, lon, _h, _s in track)
+            self.assertLess(far, 25, mode)
 
     def test_bounce_goes_back_the_way_it_came(self):
         a = geo.offset(*TIMES_SQUARE, 0.0, 40.0)
@@ -398,17 +399,16 @@ class WalkControlTest(ControlsBase):
         h = self.h
         self.use(self.walk())
         out = self.key(UP, 1)
-        self.assertNotIn(KBD, [o for o, op, p in out])
         self.assertEqual(h.events[-1], "walk 0 1 0")
-        self.key(RIGHT, 1)
+        out += self.key(RIGHT, 1)
         self.assertEqual(h.events[-1], "walk 0.71 0.71 0")
-        self.key(SHIFT, 1)
+        out += self.key(SHIFT, 1)
         self.assertEqual(h.events[-1], "walk 0.71 0.71 1")
-        self.key(UP, 0)
-        self.key(RIGHT, 0)
-        self.key(SHIFT, 0)
+        for k in (UP, RIGHT, SHIFT):
+            out += self.key(k, 0)
         self.assertEqual(h.events[-1], "walk 0 0 0")
-        self.assertEqual(self.touches(out, P.WL_TOUCH_EV_DOWN), [])   # it touches nothing
+        self.assertNotIn(KBD, [o for o, op, p in out])                # no key reaches Android
+        self.assertEqual(self.touches(out, P.WL_TOUCH_EV_DOWN), [])   # and it touches nothing
 
     def test_a_pad_stick_walks_north_up(self):
         h = self.h

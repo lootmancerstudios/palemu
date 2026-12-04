@@ -18,6 +18,11 @@ from typing import Optional
 from . import paths
 from .schema import SETTINGS, setting_default, validate_setting
 
+# A device's state as the daemon reports it. Active: Android's container runs (or is paused).
+# Busy: one of the daemon's own steps is under way on it.
+ACTIVE = ("RUNNING", "FROZEN")
+BUSY = ("STARTING", "STOPPING", "CLONING", "DELETING", "EXPORTING", "IMPORTING")
+
 ID_RE = re.compile(r"^(0|[1-9][0-9]{0,2})$")        # instance ids are their numbers (#0: stock Waydroid)
 MAX_INDEX = 240
 

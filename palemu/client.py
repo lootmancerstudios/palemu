@@ -25,7 +25,7 @@ def daemon_command(action: str) -> Optional[list]:
         return ["systemctl", action, "palemu"]
     if os.path.isfile("/etc/init.d/palemu"):
         return ["rc-service", "palemu", action]
-    for d in ("/run/runit/service", "/var/service"):
+    for d in paths.RUNIT_DIRS:
         if os.path.exists(os.path.join(d, "palemu")):
             return ["sv", action, os.path.join(d, "palemu")]
     return None

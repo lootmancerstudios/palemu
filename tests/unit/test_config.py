@@ -464,7 +464,7 @@ class DevicesTest(unittest.TestCase):
     def test_build_props_report_a_production_build(self):
         from palemu import devices
         image = {"ro.build.version.release": "13", "ro.build.id": "TQ3A.230901.001",
-                 "ro.build.version.incremental": "eng.aleast.20260927.143833", "ro.lineage.device": "waydroid_x86_64",
+                 "ro.build.version.incremental": "eng.aleasto.20260927.143833", "ro.lineage.device": "waydroid_x86_64",
                  "ro.lineage.version": "20.0-20260927-GAPPS-waydroid_x86_64", "ro.modversion": "20.0-GAPPS"}
         p = devices.build_props(devices.props_for("pixel_8_pro"), image)
         num = p["ro.build.version.incremental"]

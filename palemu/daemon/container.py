@@ -13,7 +13,7 @@ import time
 from typing import Callable
 
 from .. import catalog, lxcconfig, paths
-from ..instance import Instance
+from ..instance import ACTIVE, Instance
 from .network import Network
 from . import binder, images, nvidia, storage
 from .cpus import pin_lock
@@ -200,7 +200,7 @@ def wait_boot(inst: Instance, timeout: int = BOOT_TIMEOUT_S) -> bool:
 # -- stopping and freezing --------------------------------------------------------------------
 
 def stop(inst: Instance, keep_stock: bool = False) -> None:
-    if inst.index == 0 and lxc_state(inst.id) in ("RUNNING", "FROZEN"):
+    if inst.index == 0 and lxc_state(inst.id) in ACTIVE:
         _repin_stock_rotation(inst)
     if lxc_state(inst.id) != "STOPPED":
         run(lxc("lxc-stop", inst, "-k"), check=False)

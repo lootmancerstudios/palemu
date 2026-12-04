@@ -6,8 +6,8 @@ from typing import NoReturn
 
 from ..client import (Daemon, DaemonError, daemon_command, platform_service, session_active, start_session,
                       statusbar_service)
+from ..instance import ACTIVE
 
-ACTIVE = ("RUNNING", "FROZEN")
 FIREWALL_HINT = "To let devices through, run: sudo palemu firewall allow"
 START_TIMEOUT_S = 120
 BOOT_TIMEOUT_S = 180

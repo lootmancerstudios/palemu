@@ -175,14 +175,15 @@ class WatcherTest(unittest.TestCase):
     def test_reboot_loop_is_left_stopped(self):
         self.m.run_async = mock.Mock()
         self.m.sessions["1"] = {}
-        with mock.patch.object(self.m, "_rebooted", return_value=True, create=True), \
-                mock.patch.object(watcher, "log") as log:
+        self.m.run_logged = lambda iid, work: work()
+        with mock.patch.object(self.m, "_rebooted", return_value=True), \
+                mock.patch.object(self.m, "_restart") as restart, mock.patch.object(self.m, "_stop") as stop, \
+                mock.patch.object(watcher, "lxc_state", return_value="STOPPED"):
             for _ in range(4):
                 self.m.known["1"] = "RUNNING"
                 self.m._on_observed("1", "STOPPED")
-        infos = [c.args[0] for c in log.info.call_args_list]
-        self.assertEqual(infos.count("%s: android rebooted, starting it again"), 3)
-        self.assertEqual(infos.count("%s: container stopped on its own, cleaning up"), 1)
+        self.assertEqual(restart.call_count, 3)                        # then it's a loop: left stopped
+        stop.assert_called_once_with("1")
         self.m.StateChanged.assert_called_once_with("1", "STOPPED")   # the session quits
 
     def test_deleted_instance_is_ignored_by_on_observed(self):
@@ -311,10 +312,6 @@ class RotationTest(unittest.TestCase):
         self.assertIsNotNone(procs[0].poll())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class HostFirewallSyncTest(unittest.TestCase):
     RULESET = {"nftables": [
         {"chain": {"family": "inet", "table": "filter", "name": "forward", "handle": 2, "type": "filter",
@@ -366,3 +363,7 @@ class LxcStateTest(unittest.TestCase):
         with mock.patch.object(util, "run", side_effect=[bad, mock.Mock(stdout="RUNNING\n")]), \
                 mock.patch.object(util.time, "sleep"), mock.patch.object(util.os.path, "exists", return_value=True):
             self.assertEqual(util.lxc_state("1"), "RUNNING")       # a retry that answers
+
+
+if __name__ == "__main__":
+    unittest.main()

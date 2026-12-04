@@ -28,6 +28,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 from .. import __version__, geo  # noqa: E402
 from .. import location as loc  # noqa: E402
 from .whereami import find_me  # noqa: E402
+from .widgets import toast  # noqa: E402
 
 try:
     gi.require_version("Shumate", "1.0")
@@ -484,7 +485,7 @@ class LocationWindow(Adw.Window):
     def send(self, *words: str) -> bool:
         if loc.send(self.iid, *words):
             return True
-        self.toasts.add_toast(Adw.Toast(title="The device's window isn't open"))
+        toast(self.toasts, "The device's window isn't open")
         return False
 
     def jump(self, point: tuple) -> None:
@@ -504,8 +505,7 @@ class LocationWindow(Adw.Window):
         elif "lat" in self.state or loc.home_place():
             self.send("on")             # where it was last, else at the home place
         else:
-            self.toasts.add_toast(Adw.Toast(title="Pick a place first: search, click the map, or make a "
-                                                  "saved place the home"))
+            toast(self.toasts, "Pick a place first: search, click the map, or make a saved place the home")
             self.updating = True
             sw.set_active(False)
             self.updating = False
@@ -550,8 +550,8 @@ class LocationWindow(Adw.Window):
         def ok(lat, lon, _acc, where):
             reset()
             self.jump((lat, lon))
-            self.toasts.add_toast(Adw.Toast(title="Moved to {}: click the map for the exact spot".format(
-                where or "where your internet connection is"), timeout=6))
+            toast(self.toasts, "Moved to {}: click the map for the exact spot".format(
+                where or "where your internet connection is"), 6)
             if Shumate is not None:
                 self.follow_btn.set_active(True)
                 self.viewport.set_zoom_level(TOWN_ZOOM)
@@ -559,7 +559,7 @@ class LocationWindow(Adw.Window):
 
         def failed(message):
             reset()
-            self.toasts.add_toast(Adw.Toast(title=message, timeout=8))
+            toast(self.toasts, message, 8)
 
         def reset():
             self.findme_btn.set_sensitive(True)
@@ -607,7 +607,7 @@ class LocationWindow(Adw.Window):
 
     def on_start(self, *_a) -> None:
         if not self.route:
-            self.toasts.add_toast(Adw.Toast(title="Click the map and pick Add to route"))
+            toast(self.toasts, "Click the map and pick Add to route")
             return
         self.go(self.route, END_MODES[self.end_row.get_selected()][0])
 
@@ -640,9 +640,9 @@ class LocationWindow(Adw.Window):
             try:
                 place = loc.add_place(entry.get_text(), *point)
             except (ValueError, OSError) as e:
-                self.toasts.add_toast(Adw.Toast(title="Not saved: {}".format(e)))
+                toast(self.toasts, "Not saved: {}".format(e))
                 return
-            self.toasts.add_toast(Adw.Toast(title="Saved \u201c{}\u201d".format(place["name"])))
+            toast(self.toasts, "Saved \u201c{}\u201d".format(place["name"]))
             self._places_rows()
         dlg.connect("response", answered)
         dlg.present(self)
@@ -673,7 +673,7 @@ class LocationWindow(Adw.Window):
         try:
             loc.set_home(name if on else None)
         except OSError as e:
-            self.toasts.add_toast(Adw.Toast(title="Not saved: {}".format(e)))
+            toast(self.toasts, "Not saved: {}".format(e))
         self._places_rows()
         self.refresh(center="lat" not in self.state)
 
@@ -731,14 +731,13 @@ class LocationWindow(Adw.Window):
                 found = search_places(text)
                 GLib.idle_add(lambda: (self._show_results(found), False)[1])
             except (OSError, ValueError) as e:
-                GLib.idle_add(lambda: (self.toasts.add_toast(Adw.Toast(title="Search failed: {}".format(e))),
-                                       False)[1])
+                GLib.idle_add(lambda: (toast(self.toasts, "Search failed: {}".format(e)), False)[1])
         threading.Thread(target=work, daemon=True, name="place-search").start()
 
     def _show_results(self, found: list) -> None:
         self.results.remove_all()
         if not found:
-            self.toasts.add_toast(Adw.Toast(title="Nothing found"))
+            toast(self.toasts, "Nothing found")
         for name, lat, lon in found:
             row = Adw.ActionRow(title=GLib.markup_escape_text(name), title_lines=2)
             self._place_buttons(row, (lat, lon))

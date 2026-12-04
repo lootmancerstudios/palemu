@@ -246,9 +246,10 @@ class PackagesTest(SetupBase):
         self.assertEqual(self.run_setup(), 0, self.out)
         self.assertIn("tee /etc/apt/preferences.d/palemu-waydroid", self.log)
         self.assertLess(self.log.index("preferences.d/palemu-waydroid"), self.log.index("sources.list.d/waydroid.list"))
-        script = SETUP.read_text()
-        self.assertIn(r"'Package: *\nPin: origin repo.waydro.id\nPin-Priority: -1\n\n"
-                      r"Package: %s\nPin: origin repo.waydro.id\nPin-Priority: 500\n'", script)
+        pin = (self.t / "written").read_text()
+        self.assertIn("Package: *\nPin: origin repo.waydro.id\nPin-Priority: -1\n\n"
+                      "Package: waydroid waydroid-sensors python3-gbinder libgbinder libgbinder-tools libglibutil\n"
+                      "Pin: origin repo.waydro.id\nPin-Priority: 500\n", pin)
 
     def test_lxcs_own_bridge_is_switched_off_again(self):
         self.assertEqual(self.run_setup(), 0, self.out)
@@ -448,10 +449,6 @@ class NvidiaKernelTest(SetupBase):
         self.assertEqual(self.kernel_installs(), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class UbuntuReleasesTest(SetupBase):
     RELEASES = {"noble": "24.04.4 LTS", "questing": "25.10", "resolute": "26.04.1 LTS"}
 
@@ -528,3 +525,7 @@ class UbuntuReleasesTest(SetupBase):
                                         installed=NvidiaKernelTest.READY), 0, self.out)
         self.assertIn("Ubuntu 25.10 has no newer kernel; Ubuntu 26.04 comes with one new enough", self.out)
         self.assertFalse([p for p in self.installs() if p.startswith("linux-")], self.installs())
+
+
+if __name__ == "__main__":
+    unittest.main()

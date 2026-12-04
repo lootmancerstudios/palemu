@@ -20,6 +20,7 @@ from .listrows import ACTIVE, STATE_STYLE, InstanceRow  # noqa: E402
 from .rootcmd import pkexec  # noqa: E402
 from .uninstall import UNINSTALL_SCRIPT, UninstallMixin  # noqa: E402
 from .updatebar import UpdateMixin  # noqa: E402
+from .widgets import toast  # noqa: E402
 
 # The instance list's rows scroll inside a card; plain lists would draw the view's colour over it
 CSS = ".instances list { background: none; }"
@@ -234,9 +235,7 @@ class MainWindow(ActionsMixin, UninstallMixin, UpdateMixin, Adw.ApplicationWindo
         return '<span foreground="#{:02x}{:02x}{:02x}">●</span>'.format(*rgb)
 
     def toast(self, msg: str, timeout: int = 4) -> None:
-        t = Adw.Toast(title=GLib.markup_escape_text(msg))
-        t.set_timeout(timeout)
-        self.toasts.add_toast(t)
+        toast(self.toasts, msg, timeout)
 
     def set_busy(self, iid: str, on: bool) -> None:
         (self.busy.add if on else self.busy.discard)(iid)

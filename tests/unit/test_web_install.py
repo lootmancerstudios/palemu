@@ -84,8 +84,16 @@ class WebInstallTest(unittest.TestCase):
         self.assertNotIn("Fetching", out)
 
     def test_the_release_fills_in_version_and_checksum(self):
+        """make-release.sh's own sed line, run on the installer: nothing is left to fill in."""
         text = (ROOT / "scripts" / "make-release.sh").read_text()
-        self.assertIn('sed -e "s/@VERSION@/$VERSION/" -e "s/@SHA256@/$SUM/" scripts/web-install.sh > dist/install.sh', text)
+        line = next(l for l in text.splitlines() if "scripts/web-install.sh > dist/install.sh" in l)
+        sed = line.split(" scripts/web-install.sh")[0]
+        out = subprocess.run(["sh", "-c", 'VERSION=9.8.7 SUM={}; {} "$0"'.format("a" * 64, sed),
+                              str(ROOT / "scripts" / "web-install.sh")],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertIn('VERSION="9.8.7"\n', out)
+        self.assertIn('SHA256="{}"\n'.format("a" * 64), out)
+        self.assertNotIn("@", "".join(l for l in out.splitlines() if l.startswith(("VERSION=", "SHA256="))))
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from .. import controlmap as cm  # noqa: E402
 from .. import macrostore as ms  # noqa: E402
 from .. import paths, windowcontrol  # noqa: E402
+from .widgets import toast  # noqa: E402
 
 STATE_FILE = "macro-state"      # proxy/macros.py
 SHORTCUT_NAMES = ["None"] + ["F{}".format(n) for n in range(1, 11)]
@@ -204,7 +205,7 @@ class MacrosWindow(Adw.Window):
     def _send(self, line: str) -> bool:
         if windowcontrol.send(self.iid, line):
             return True
-        self.toasts.add_toast(Adw.Toast(title="Start the device to record or play macros"))
+        toast(self.toasts, "Start the device to record or play macros")
         return False
 
     def on_record(self, _b) -> None:
@@ -219,7 +220,7 @@ class MacrosWindow(Adw.Window):
             try:
                 ms.update(m.id, name=text.strip())
             except (OSError, ms.MacroError) as e:
-                self.toasts.add_toast(Adw.Toast(title=str(e)))
+                toast(self.toasts, str(e))
         self.refresh()
 
     def on_delete(self, m: ms.Macro) -> None:
@@ -298,7 +299,7 @@ class EditDialog(Adw.Dialog):
                       repeat=0 if mode == 2 else int(self.times.get_value()) if mode == 1 else 1,
                       pause_ms=int(self.pause.get_value() * 1000), speed=round(self.speed.get_value(), 2))
         except (OSError, ms.MacroError) as e:
-            self.toasts.add_toast(Adw.Toast(title=str(e)))
+            toast(self.toasts, str(e))
             return
         self.close()
         self.done()

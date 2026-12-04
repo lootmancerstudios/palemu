@@ -62,8 +62,10 @@ class MacrosWindowTest(unittest.TestCase):
         self.assertTrue(win.record.get_label().startswith("● Stop"))
         win.state = {"playing": m.id}
         win.refresh()
-        self.assertTrue(win.rows[0].has_css_class("destructive-action") or any(
-            "stop" in (c.get_icon_name() or "") for c in _children(win.rows[0])))
+        stop = [c for c in _children(win.rows[0]) if isinstance(c, Gtk.Button)
+                and c.get_icon_name() == "media-playback-stop-symbolic"]
+        self.assertEqual(len(stop), 1)
+        self.assertTrue(stop[0].has_css_class("destructive-action"))
 
     def test_describe(self):
         m = ms.Macro([(0, ["up", "p"]), (12300, ["up", "p"])], app="com.example.game", repeat=0, speed=2.0,

@@ -255,7 +255,7 @@ class ImageStoreTest(unittest.TestCase):
             self.assertEqual(images.gapps_layer("cc"), "/mtg")
 
     def test_play_services_repair_only_for_affected_system_build(self):
-        with mock.patch.object(gapps, "gms16_layer", return_value="/gms16", create=True):
+        with mock.patch.object(gapps, "gms16_layer", return_value="/gms16"):
             for sid, android, built, expected in (
                     ("old", "16", "1784256682", "/gms16"),
                     ("new", "16", "1790000000", None),
@@ -298,7 +298,7 @@ class LayerTest(unittest.TestCase):
                 os.mkdir(mnt)
 
             with mock.patch.object(gapps.paths, "STATE_DIR", d), \
-                    mock.patch.object(gapps, "download", side_effect=parts, create=True), \
+                    mock.patch.object(gapps, "download", side_effect=parts), \
                     mock.patch.object(gapps, "mount_image", side_effect=mount), \
                     mock.patch.object(gapps, "umount_tree", side_effect=unmount), \
                     mock.patch.object(layers, "whiteout",
@@ -321,7 +321,7 @@ class LayerTest(unittest.TestCase):
 
     def test_play_services_download_failure_does_not_publish_layer(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(gapps.paths, "STATE_DIR", d), \
-                mock.patch.object(gapps, "download", side_effect=util.CommandError("bad checksum"), create=True):
+                mock.patch.object(gapps, "download", side_effect=util.CommandError("bad checksum")):
             with self.assertRaisesRegex(util.CommandError, "bad checksum"):
                 gapps.gms16_layer()
             self.assertEqual(os.listdir(os.path.join(d, "gapps")), [])

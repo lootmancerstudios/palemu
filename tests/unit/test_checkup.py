@@ -121,8 +121,8 @@ class SelfTestTest(SelfTestBase):
         self.assertIn("gave no picture", text)
 
     def test_a_start_that_fails_says_why(self):
-        mock.patch.object(checkup, "wait_state", lambda d, iid, wanted: "STOPPED").start()
-        code, text, started = self.run_it()
+        with mock.patch.object(checkup, "wait_state", lambda d, iid, wanted: "STOPPED"):
+            code, text, started = self.run_it()
         self.assertEqual((code, started), (checkup.FAILED, True))
         self.assertEqual(text, "Android didn't start. rendering on NVIDIA needs Linux 6.19 or newer")
 

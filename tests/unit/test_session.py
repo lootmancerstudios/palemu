@@ -180,10 +180,6 @@ class ShutdownTest(unittest.TestCase):
         session.daemon.stop.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class BootWatchTest(unittest.TestCase):
     def make(self):
         from unittest import mock
@@ -240,3 +236,7 @@ class RotateTest(unittest.TestCase):
         self.assertEqual(dict(calls[0][1][1]), {"width": "1600", "height": "720"})
         self.assertEqual(calls[1], ("Restart", ("1",)))
         self.assertEqual(os.read(r, 100), b"size 1600 720\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

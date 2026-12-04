@@ -20,6 +20,8 @@ DHCP_HOSTS_FILE = RUN_DIR + "/dhcp-hosts"
 CONFIG_FILE = "/etc/palemu/daemon.conf"
 AUTO_SUBNET_FILE = STATE_DIR + "/subnet"
 DAEMON_LOG = "/var/log/palemu.log"       # without systemd's journal
+# Where runit looks for its services: Artix, Void, others (install.sh links ours into one of the first two)
+RUNIT_DIRS = ("/run/runit/service", "/var/service", "/etc/service", "/service")
 # "allow" or "deny" opening the host's own firewall for the bridge (none yet: ask)
 FIREWALL_CONSENT_FILE = STATE_DIR + "/host-firewall"
 

@@ -17,12 +17,14 @@ BTN_RIGHT = 0x111
 
 
 def setUpModule():
-    global _conf
+    global _conf, _env
     _conf = tempfile.TemporaryDirectory()
-    os.environ["XDG_CONFIG_HOME"] = _conf.name
+    _env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": _conf.name})
+    _env.start()
 
 
 def tearDownModule():
+    _env.stop()
     _conf.cleanup()
 
 

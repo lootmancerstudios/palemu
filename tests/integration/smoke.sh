@@ -22,7 +22,7 @@ field() { $W status "$1" 2>/dev/null | awk -v k="$2" '$1==k{print $2}'; }
 # create/clone print "Created instance #N …"
 num() { sed -n 's/^Created instance #\([0-9]*\).*/\1/p'; }
 
-stock_before=$($W list | awk '$1=="0"{print $(NF-4)}')
+stock_before=$(state 0)
 host_pid_max=$(cat /proc/sys/kernel/pid_max)
 cleanup() {
     for n in $CREATED; do
@@ -124,7 +124,7 @@ sudo test -d "/var/lib/palemu/instances/$n1/data/system" && fail "old data left 
 cleanup
 CREATED=""
 sudo test -d "/var/lib/palemu/instances/$n2" && fail "instance dir left" || pass "instance dirs removed"
-[ "$($W list | awk '$1=="0"{print $(NF-4)}')" = "$stock_before" ] && pass "stock Waydroid unchanged" || fail "stock state changed"
+[ "$(state 0)" = "$stock_before" ] && pass "stock Waydroid unchanged" || fail "stock state changed"
 
 echo
 [ "$FAIL" = 0 ] && echo "ALL PASSED" || echo "SOME CHECKS FAILED"

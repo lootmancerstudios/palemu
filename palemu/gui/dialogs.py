@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from .. import __version__, catalog, devices, sharedfolder, updates  # noqa: E402
+from ..instance import ACTIVE  # noqa: E402
 from ..schema import MAX_PER_USER, NEW_DEVICE, RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
 from ..session import desktop  # noqa: E402
 from . import updating  # noqa: E402
@@ -547,7 +548,7 @@ class CloneDialog(_Dialog):
         g.add(self.reset_row)
         self.count_row = count_row()
         g.add(self.count_row)
-        if source.get("state") in ("RUNNING", "FROZEN"):
+        if source.get("state") in ACTIVE:
             note = Adw.PreferencesGroup()
             row = Adw.ActionRow(title="“{}” is running".format(source["name"]),
                                 subtitle="It will be stopped before copying.")
