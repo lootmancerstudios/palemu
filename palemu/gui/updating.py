@@ -20,11 +20,11 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from .. import updates  # noqa: E402
 
 
-def look(force: bool, then: Callable[[Optional[str]], None]) -> None:
+def look(force: bool, then: Callable[[Optional[str]], None], max_age: float = updates.CHECK_EVERY_S) -> None:
     """then(the newest Palemu known, or None) on the main loop, once updates.latest has answered:
-    from its cache, or GitHub's when that is a day old (or force)."""
+    from its cache, or GitHub's when that is max_age old (or force)."""
     def run():
-        found = updates.latest(force)
+        found = updates.latest(force, max_age=max_age)
         GLib.idle_add(lambda: (then(found), GLib.SOURCE_REMOVE)[1])
     threading.Thread(target=run, daemon=True, name="update-check").start()
 

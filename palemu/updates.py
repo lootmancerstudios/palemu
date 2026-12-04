@@ -28,6 +28,9 @@ RELEASES_URL = "https://api.github.com/repos/{}/releases?per_page=20".format(REP
 INSTALLER_URL = "https://github.com/{}/releases/download/v{{version}}/install.sh".format(REPO)
 NOTES_URL = "https://github.com/{}/releases/tag/v{{version}}".format(REPO)
 CHECK_EVERY_S = 24 * 3600
+# How old an answer may be when someone opens a page to see whether Palemu is up to date: the
+# day-old answer the banner goes by would say "up to date" about a release made since
+FRESH_S = 3600
 TIMEOUT_S = 10
 MAX_ANSWER = 1 << 20                # bytes: a page of releases is a few dozen KB
 
@@ -107,15 +110,17 @@ def _fetch(opener: Callable = urllib.request.urlopen) -> Optional[str]:
     return newest(data) if isinstance(data, list) else None
 
 
-def latest(force: bool = False, now: Optional[float] = None, fetch: Callable = _fetch) -> Optional[str]:
-    """The newest Palemu known: asked of GitHub when the last answer is a day old (or force),
-    else the last answer. None if checking is off (and not forced) or nothing is known."""
+def latest(force: bool = False, now: Optional[float] = None, fetch: Callable = _fetch,
+           max_age: float = CHECK_EVERY_S) -> Optional[str]:
+    """The newest Palemu known: asked of GitHub when the last answer is max_age old (a day unless
+    said otherwise) or force, else the last answer. None if checking is off (and not forced) or
+    nothing is known."""
     if not force and not checking():
         return None
     now = time.time() if now is None else now
     cache = files.read_json(_cache_path())
     checked = cache.get("checked")
-    if not force and isinstance(checked, (int, float)) and now - checked < CHECK_EVERY_S:
+    if not force and isinstance(checked, (int, float)) and now - checked < max_age:
         return cache.get("latest")
     found = fetch()
     if found:

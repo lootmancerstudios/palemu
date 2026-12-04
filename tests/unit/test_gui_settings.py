@@ -133,6 +133,15 @@ class AboutPageTest(unittest.TestCase):
             d._update_clicked()
         confirm.assert_called_once_with(d, "99.0", 2)
 
+    def test_opening_it_asks_for_an_answer_from_the_last_hour(self):
+        """Not the day-old one the banner goes by, which may predate a release made since."""
+        with mock.patch.object(dialogs.updates, "checking", return_value=True), \
+                mock.patch.object(dialogs.updates, "known", return_value=None), \
+                mock.patch.object(dialogs.updating, "look") as look:
+            dialogs.InstanceDialog("edit", lambda *a: None, info=dict(self.INFO), count_running=lambda then: then(0))
+        self.assertFalse(look.call_args.args[0])
+        self.assertEqual(look.call_args.kwargs["max_age"], dialogs.updates.FRESH_S)
+
     def test_up_to_date_and_check_now(self):
         d = self.dialog(count_running=lambda then: then(0))
         d._show_update(dialogs.__version__, looked=True)

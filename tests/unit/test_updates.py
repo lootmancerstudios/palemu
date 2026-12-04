@@ -54,6 +54,15 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(updates.latest(force=True, now=1000 + updates.CHECK_EVERY_S + 1,
                                         fetch=self.fetch("0.7.8")), "0.7.8")
 
+    def test_a_page_opened_to_see_wants_a_fresher_answer(self):
+        """The morning's answer predates a release made at noon: the About page asks again."""
+        updates.latest(now=0, fetch=self.fetch("0.7.7"))
+        later = updates.FRESH_S + 1
+        self.assertEqual(updates.latest(now=later, fetch=self.fetch("0.7.8")), "0.7.7")      # the banner's day
+        self.assertEqual(updates.latest(now=later, fetch=self.fetch("0.7.8"), max_age=updates.FRESH_S), "0.7.8")
+        self.assertEqual(updates.latest(now=later + 60, fetch=self.fetch("0.7.9"), max_age=updates.FRESH_S), "0.7.8")
+        self.assertEqual(self.asked, ["0.7.7", "0.7.8"])
+
     def test_offline_keeps_what_was_known_and_waits_a_day(self):
         updates.latest(now=0, fetch=self.fetch("0.7.6"))
         day = updates.CHECK_EVERY_S

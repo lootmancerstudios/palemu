@@ -339,7 +339,9 @@ class InstanceDialog(Dialog):
         self.update_row.set_title("Checking for updates…")
         self.update_row.set_subtitle("")
         self.update_button.set_sensitive(False)
-        updating.look(force, lambda latest: self._show_update(latest, looked=True, asked=force))
+        # opened to see: an answer from earlier today may predate a release made since
+        updating.look(force, lambda latest: self._show_update(latest, looked=True, asked=force),
+                      max_age=updates.FRESH_S)
 
     def _show_update(self, latest, looked: bool, asked: bool = False) -> None:
         """What the last look found: latest, the newest version known (None: nothing known)."""
