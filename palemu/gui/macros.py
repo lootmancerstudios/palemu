@@ -7,7 +7,6 @@ socket; the proxy writes what is recording or playing to macro-state in the devi
 directory, and this window follows that file and the macros folder, so a recording that has just
 stopped shows up at once, ready to be named, and changes from `palemu macros` show too.
 """
-import json
 import os
 import time
 from typing import Callable, Optional
@@ -20,10 +19,9 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from .. import controlmap as cm  # noqa: E402
 from .. import macrostore as ms  # noqa: E402
-from .. import paths, windowcontrol  # noqa: E402
+from .. import windowcontrol  # noqa: E402
 from .widgets import Dialog, confirm, flat_button, toast  # noqa: E402
 
-STATE_FILE = "macro-state"      # proxy/macros.py
 SHORTCUT_NAMES = ["None"] + ["F{}".format(n) for n in range(1, 11)]
 REPEAT_MODES = ["Once", "Several times", "Until stopped"]
 
@@ -43,12 +41,8 @@ def describe(m: ms.Macro) -> str:
 
 
 def read_state(iid: str) -> dict:
-    try:
-        with open(os.path.join(paths.user_runtime_dir(iid), STATE_FILE)) as f:
-            state = json.load(f)
-        return state if isinstance(state, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    """What the device window's proxy says macros do now (proxy/macros.py)."""
+    return windowcontrol.read_state(iid, windowcontrol.MACRO_STATE)
 
 
 class MacrosWindow(Adw.Window):
@@ -93,7 +87,7 @@ class MacrosWindow(Adw.Window):
 
     def _watch(self) -> None:
         os.makedirs(ms.macros_dir(), mode=0o700, exist_ok=True)
-        for path, folder in ((os.path.join(paths.user_runtime_dir(self.iid), STATE_FILE), False),
+        for path, folder in ((windowcontrol.state_path(self.iid, windowcontrol.MACRO_STATE), False),
                              (ms.macros_dir(), True)):
             f = Gio.File.new_for_path(path)
             try:
