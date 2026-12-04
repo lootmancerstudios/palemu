@@ -2,6 +2,7 @@
 """Small root-side helpers: running commands, mounts, attaching to containers."""
 import ctypes
 import ctypes.util
+import errno
 import glob
 import hashlib
 import http.client
@@ -13,7 +14,7 @@ import stat
 import subprocess
 import time
 import urllib.request
-from typing import Optional
+from typing import BinaryIO, Optional
 
 from .. import paths, stock
 
@@ -326,6 +327,24 @@ def open_beneath(root: str, rel: str, flags: int, mode: int = 0o600) -> int:
             os.close(fd)
             fd = nfd
         return os.open(parts[-1], flags | os.O_NOFOLLOW, mode, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def open_file_beneath(root: str, rel: str) -> BinaryIO:
+    """root/rel open for reading, found as open_beneath finds it, and only if it is a regular
+    file. It is looked at before it is opened: opening a FIFO waits for a writer and opening
+    some devices does something. FileNotFoundError if there is none, OSError (ELOOP) if it is a
+    link, ValueError if it is anything else."""
+    fd = open_beneath(root, rel, os.O_PATH | os.O_CLOEXEC)
+    try:
+        mode = os.fstat(fd).st_mode
+        if stat.S_ISLNK(mode):
+            raise OSError(errno.ELOOP, "a link", rel)
+        if not stat.S_ISREG(mode):
+            raise ValueError("{} is not a regular file".format(os.path.basename(rel)))
+        # the file just looked at, whatever its path leads to by now
+        return os.fdopen(os.open("/proc/self/fd/{}".format(fd), os.O_RDONLY | os.O_CLOEXEC), "rb")
     finally:
         os.close(fd)
 

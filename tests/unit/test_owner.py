@@ -86,9 +86,9 @@ class CheckOwnerTest(OwnerTest):
 
     def test_an_instance_with_no_owner_recorded_is_roots_alone(self):
         self.device("3", None)
-        # Not an AccessDenied: reading the missing owner fails. Either way the user is refused.
-        with self.assertRaises(Exception):
+        with self.assertRaises(errors.Error) as e:
             self.m.check_owner(Instance.load("3"), 1000)
+        self.assertDenied(e.exception)
         self.m.check_owner(Instance.load("3"), 0)
 
     def test_the_callers_uid_comes_from_the_bus(self):

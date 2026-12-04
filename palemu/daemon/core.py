@@ -31,7 +31,11 @@ class CoreMixin:
             raise Error(e, "NotFound")
 
     def check_owner(self, inst: Instance, uid: int) -> None:
-        if uid != 0 and uid != inst.owner_uid:
+        try:
+            owner = inst.owner_uid
+        except (KeyError, ValueError):      # none recorded: root's alone
+            owner = None
+        if uid != 0 and uid != owner:
             raise Error("instance #{} belongs to another user".format(inst.id), "AccessDenied")
 
     def all_instances(self) -> list:

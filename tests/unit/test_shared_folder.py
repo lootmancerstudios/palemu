@@ -5,6 +5,7 @@ Android read a file changed on the PC as it is now."""
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
 import zipfile
 from unittest import mock
@@ -99,6 +100,19 @@ class ProviderTest(unittest.TestCase):
                      "com.android.providers.media.module ten 0 /x", "com.evil.providers.media.module 10141 0 /x"):
             with self.subTest(line=line):
                 self.assertIsNone(sharing.provider_uid(self.data(line + "\n")))
+
+    def test_a_fifo_in_place_of_the_list_does_not_block(self):
+        d = self.data(None)
+        os.mkdir(os.path.join(d, "system"))
+        os.mkfifo(os.path.join(d, "system", "packages.list"))      # Android writes this folder
+        result = []
+        t = threading.Thread(target=lambda: result.append(sharing.provider_uid(d)), daemon=True)
+        t.start()
+        t.join(5)
+        if t.is_alive():                                             # let it go before failing
+            os.close(os.open(os.path.join(d, "system", "packages.list"), os.O_WRONLY | os.O_NONBLOCK))
+        self.assertFalse(t.is_alive(), "provider_uid blocked on a FIFO")
+        self.assertEqual(result, [None])
 
     def test_a_link_in_place_of_the_list_is_not_followed(self):
         d = self.data(None)

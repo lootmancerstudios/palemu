@@ -44,7 +44,7 @@ from .. import paths, sharedfolder
 from ..files import write_atomic
 from ..instance import Instance
 from .sharemount import LOWER
-from .util import CommandError, attach, container_pid, log, open_beneath
+from .util import CommandError, attach, container_pid, log, open_file_beneath
 
 PROVIDERS = ("com.android.providers.media.module", "com.google.android.providers.media.module")
 APP_IDS = range(10000, 20000)       # Android's apps
@@ -155,10 +155,9 @@ def provider_uid(data_dir: str) -> Optional[int]:
     """The user id of the device's media provider, from Android's list of packages; None before
     Android's first boot has written it."""
     try:
-        fd = open_beneath(data_dir, "system/packages.list", os.O_RDONLY)
-        with os.fdopen(fd, "rb") as f:
+        with open_file_beneath(data_dir, "system/packages.list") as f:      # Android writes it
             lines = f.read(PACKAGES_MAX).decode("ascii", "replace").splitlines()
-    except OSError:
+    except (OSError, ValueError):
         return None
     for line in lines:
         parts = line.split()

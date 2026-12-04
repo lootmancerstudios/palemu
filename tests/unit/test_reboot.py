@@ -69,6 +69,11 @@ class RebootedTest(unittest.TestCase):
         self.write(self.file, props(b"reboot,userrequested"), age=watcher.REBOOT_REASON_FRESH_S + 30)
         self.assertFalse(self.m._rebooted("1"))
 
+    def test_reboot_reason_dated_in_the_future_is_not_a_reboot(self):
+        # Android may set any time on its files: one in the future would stay fresh for good
+        self.write(self.file, props(b"reboot,userrequested"), age=-3600)
+        self.assertFalse(self.m._rebooted("1"))
+
     def test_shutdown_reason_is_not_a_reboot(self):
         self.write(self.file, props(b"shutdown,userrequested"))
         self.assertFalse(self.m._rebooted("1"))

@@ -170,6 +170,10 @@ class PropertyContextsTest(unittest.TestCase):
             os.mkfifo(path)
             with self.assertRaisesRegex(RuntimeError, "plat_property_contexts is not a regular file"):
                 self.fix(inst)
+            path.unlink()
+            path.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "plat_property_contexts is not a regular file"):
+                self.fix(inst)
 
 
 class HoudiniCpuinfoTest(unittest.TestCase):
@@ -225,6 +229,9 @@ class HoudiniCpuinfoTest(unittest.TestCase):
             Path(inst.rootfs, "system/etc").mkdir(parents=True)
             os.mkfifo(Path(inst.rootfs, "system/etc/cpuinfo.arm.txt"))
             guest_file(inst, "system/etc/cpuinfo.arm64.txt", X86_CPUINFO)
+            self.assertEqual(list(self.fix(inst)), ["cpuinfo.arm64.txt"])
+            os.unlink(Path(inst.rootfs, "system/etc/cpuinfo.arm.txt"))
+            Path(inst.rootfs, "system/etc/cpuinfo.arm.txt").mkdir()          # nor a directory
             self.assertEqual(list(self.fix(inst)), ["cpuinfo.arm64.txt"])
 
     def test_guest_link_is_refused(self):
