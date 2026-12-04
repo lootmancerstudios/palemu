@@ -7,12 +7,11 @@ alone. Reads of guest files are bounded, as the files come from layers Android c
 """
 import hashlib
 import os
-import stat
 from typing import BinaryIO, Optional
 
 from ..instance import Instance, sound_name
 from .cpus import HOUDINI_FEATURES, cpu_count, cpuinfo_text
-from .util import bind_mount, log, open_beneath
+from .util import bind_mount, log, open_file_beneath
 
 
 # mov edi, PR_SET_NO_NEW_PRIVS; mov esi, 1 (x86_64), in Waydroid's first-stage init on Android 16+
@@ -119,14 +118,11 @@ def open_guest(inst: Instance, rel: str) -> Optional[BinaryIO]:
     """A file of Android's root, opened beneath it so no link in a writable layer can lead out;
     None if there is none. Anything but a regular file is refused."""
     try:
-        fd = open_beneath(inst.rootfs, rel, os.O_RDONLY | os.O_NONBLOCK)
+        return open_file_beneath(inst.rootfs, rel)
     except FileNotFoundError:
         return None
-    src = os.fdopen(fd, "rb")
-    if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-        src.close()
-        raise RuntimeError("{} is not a regular file".format(os.path.basename(rel)))
-    return src
+    except ValueError as e:
+        raise RuntimeError(str(e))
 
 
 def apply_edits(data: bytes, edits) -> bytes:
@@ -298,20 +294,16 @@ def fix_cpuinfo(inst: Instance) -> None:
     for name, features in HOUDINI_FEATURES.items():
         data = cpuinfo_text(cpu_count(inst), features).encode()
         try:
-            fd = open_beneath(inst.rootfs, "system/etc/" + name, os.O_RDONLY | os.O_NONBLOCK)
-        except FileNotFoundError:
+            src = open_file_beneath(inst.rootfs, "system/etc/" + name)
+        except (FileNotFoundError, ValueError):
             continue
-        with os.fdopen(fd, "rb") as src:
-            if stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-                bind_patched(inst, src, data, name, 0o644)
+        with src:
+            bind_patched(inst, src, data, name, 0o644)
 
 
 def write_hosts(inst: Instance, ip: str) -> None:
     """Resolve the UTS hostname locally: Unity games can look it up on their main thread."""
-    fd = open_beneath(inst.rootfs, "system/etc/hosts", os.O_RDONLY | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as src:
-        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
-            raise ValueError("hosts is not a regular file")
+    with open_file_beneath(inst.rootfs, "system/etc/hosts") as src:
         data = src.read(HOSTS_MAX + 1)
         if len(data) > HOSTS_MAX:
             raise ValueError("hosts file is too large")

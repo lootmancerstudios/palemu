@@ -8,7 +8,6 @@ rest (reconcile). It also keeps each running device's shared folder in place (sh
 """
 import os
 import re
-import stat
 import threading
 import time
 
@@ -17,7 +16,7 @@ from gi.repository import GLib
 from .. import paths, stock
 from ..instance import ACTIVE, Instance, list_ids
 from . import binder, container, images, rootfs, stockguard, storage
-from .util import active_ids, log, lxc_state, open_beneath
+from .util import active_ids, log, lxc_state, open_file_beneath
 
 TICK_S = 3
 SYNC_EVERY = 10             # ticks between checks of stock's images (~30 s)
@@ -104,16 +103,15 @@ class WatcherMixin:
         an instance that dies early in boot then can't restart forever on a stale reason."""
         if iid not in self.sessions:
             return False
-        # Android writes this file: no links followed, a FIFO can't block the main loop, and a huge
-        # file isn't read whole
+        # Android writes this file: no links followed, only a regular file opened (a FIFO would
+        # block the main loop), and a huge one isn't read whole
         try:
-            fd = open_beneath(Instance.load(iid).data_dir, "property/persistent_properties",
-                              os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
-        except OSError:
+            f = open_file_beneath(Instance.load(iid).data_dir, "property/persistent_properties")
+        except (OSError, ValueError):
             return False
-        with os.fdopen(fd, "rb") as f:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or time.time() - st.st_mtime > REBOOT_REASON_FRESH_S:
+        with f:
+            # a time in the future (Android may set any) would keep a reason fresh for good
+            if not -1 <= time.time() - os.fstat(f.fileno()).st_mtime <= REBOOT_REASON_FRESH_S:
                 return False
             return REBOOT_REASON_RE.search(f.read(PERSISTENT_PROPS_MAX)) is not None
 

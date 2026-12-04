@@ -15,7 +15,7 @@ import tempfile
 
 from .. import paths
 from ..instance import Instance
-from .util import attach, is_mount, open_beneath, run, umount_tree
+from .util import attach, is_mount, open_file_beneath, run, umount_tree
 
 SSAID_FILES = ("system/users/0/settings_ssaid.xml", "system/users/0/settings_ssaid.xml.fallback")
 # A clone made for another account starts signed out: Android's account databases (the Google
@@ -157,14 +157,16 @@ def gsf_id(inst: Instance) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         for suffix in ("", "-wal"):
             try:
-                fd = open_beneath(inst.data_dir, GSF_DB + suffix, os.O_RDONLY | os.O_NONBLOCK)
+                src = open_file_beneath(inst.data_dir, GSF_DB + suffix)
             except OSError:
                 if suffix:
                     continue        # no log: everything is in the database
                 return ""
-            with os.fdopen(fd, "rb") as src:
-                st = os.fstat(fd)
-                if not stat.S_ISREG(st.st_mode) or st.st_size > GSF_DB_MAX:
+            except ValueError:      # not a regular file
+                return ""
+            with src:
+                st = os.fstat(src.fileno())
+                if st.st_size > GSF_DB_MAX:
                     return ""
                 with open(os.path.join(tmp, "gservices.db" + suffix), "wb") as out:
                     # at most the size checked: Android (or the owner) may grow the file meanwhile
