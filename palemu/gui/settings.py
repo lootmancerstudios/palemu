@@ -75,10 +75,16 @@ class SettingsApp(Adw.Application):
 
     def show(self, info: dict) -> None:
         iid = info["id"]
-        dlg = InstanceDialog("edit", lambda _iid, values: self.save(info, values), info=info)
+        dlg = InstanceDialog("edit", lambda _iid, values: self.save(info, values), info=info,
+                             count_running=self.count_running)
         self.windows[iid] = dlg
         dlg.connect("closed", lambda *_: (self.windows.pop(iid, None), self.quit_if_idle()))
         present_alone(dlg)
+
+    def count_running(self, then: Callable[[int], None]) -> None:
+        """then(how many devices run), for a settings window's Update dialog; then(0) if unknown."""
+        self.backend.call("List", ok=lambda items: then(sum(1 for i in items if i["state"] in ACTIVE)),
+                          fail=lambda _m: then(0), timeout=30)
 
     def macros(self, iid: str) -> None:
         """The device's Macros window (macros.py): raised if open, else shown."""

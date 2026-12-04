@@ -9,9 +9,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from .. import catalog, devices, sharedfolder  # noqa: E402
+from .. import __version__, catalog, devices, sharedfolder, updates  # noqa: E402
 from ..schema import MAX_PER_USER, NEW_DEVICE, RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
 from ..session import desktop  # noqa: E402
+from . import updating  # noqa: E402
+from .about import about_dialog  # noqa: E402
 from .rows import (ACTIONS, ANDROID, ARM, IDLE, MUTE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
                    gpu_options, memory_options, resolution_presets, select, spin, switch, toggles, with_current,
                    wrapping)
@@ -56,9 +58,11 @@ class _Dialog(Adw.Dialog):
 
 class InstanceDialog(_Dialog):
     """A new device's settings, or an existing one's: a sidebar of sections, each its own short page.
-    mode: 'create' (a fresh device) or 'edit'."""
+    mode: 'create' (a fresh device) or 'edit'. count_running(then) adds an About page, for the
+    settings a device's toolbar opens: then(how many devices run) is for its Update dialog."""
 
-    def __init__(self, mode: str, on_submit: Callable, info: dict = None):
+    def __init__(self, mode: str, on_submit: Callable, info: dict = None,
+                 count_running: Callable[[Callable[[int], None]], None] = None):
         super().__init__()
         self.mode = mode
         self.on_submit = on_submit
@@ -66,6 +70,7 @@ class InstanceDialog(_Dialog):
         self.set_content_width(720)
         self.set_content_height(560)
         self.stack = Gtk.Stack(hexpand=True)
+        self.nav_boxes = {}         # page name -> its sidebar entry's box
         self.nav = Gtk.ListBox(css_classes=["navigation-sidebar"])
         self._on(self.nav, "row-selected", lambda _l, row: row and self.stack.set_visible_child_name(row.get_name()))
         content = Gtk.Box()
@@ -84,6 +89,8 @@ class InstanceDialog(_Dialog):
         self._android_changed()
         if mode == "edit":
             self._properties_page()
+        if count_running:
+            self._about_page(count_running)
         self.nav.select_row(self.nav.get_row_at_index(0))
 
     @property
@@ -104,6 +111,7 @@ class InstanceDialog(_Dialog):
         box.append(Gtk.Image(icon_name=icon))
         box.append(Gtk.Label(label=title, xalign=0))
         self.nav.append(Gtk.ListBoxRow(name=name, child=box))
+        self.nav_boxes[name] = box
         return page
 
     def _group(self, page: Adw.PreferencesPage, **kw) -> Adw.PreferencesGroup:
@@ -330,6 +338,69 @@ class InstanceDialog(_Dialog):
                            if k.startswith("prop:") and not k.startswith(DEVICE_PROP)}
         for k, v in sorted(self.orig_props.items()):
             self._add_prop_row(k, v)
+
+    def _about_page(self, count_running: Callable[[Callable[[int], None]], None]) -> None:
+        """Palemu's version, its About dialog, and updating it (updating.py, as the main window's
+        banner does); a dot on the sidebar entry while a newer version is out."""
+        page = self._page("about", "About", "help-about-symbolic")
+        self.count_running = count_running
+        self.newer = None
+        self.update_dot = Gtk.Label(label="●", css_classes=["accent"], hexpand=True, halign=Gtk.Align.END,
+                                    visible=False, tooltip_text="A new version is out")
+        self.nav_boxes["about"].append(self.update_dot)
+        g = self._group(page)
+        row = Adw.ActionRow(title="Palemu", subtitle="Version " + __version__)
+        more = Gtk.Button(label="About Palemu", valign=Gtk.Align.CENTER)
+        self._on(more, "clicked", lambda *_: about_dialog().present(self))
+        row.add_suffix(more)
+        g.add(row)
+        g = self._group(page, title="Updates")
+        self.update_row = Adw.ActionRow()
+        self.update_button = Gtk.Button(valign=Gtk.Align.CENTER)
+        self._on(self.update_button, "clicked", lambda *_: self._update_clicked())
+        self.update_row.add_suffix(self.update_button)
+        g.add(self.update_row)
+        notify = switch("Notify me of new versions", "Looks once a day", updates.checking())
+        self._on(notify, "notify::active", lambda r, _p: self._set_checking(r.get_active()))
+        g.add(notify)
+        self._show_update(updates.known(), looked=False)
+        if updates.checking():
+            self._look(False)
+
+    def _look(self, force: bool) -> None:
+        self.update_row.set_title("Checking for updates…")
+        self.update_row.set_subtitle("")
+        self.update_button.set_sensitive(False)
+        updating.look(force, lambda latest: self._show_update(latest, looked=True, asked=force))
+
+    def _show_update(self, latest, looked: bool, asked: bool = False) -> None:
+        """What the last look found: latest, the newest version known (None: nothing known)."""
+        self.newer = latest if updates.is_newer(latest) else None
+        self.update_dot.set_visible(bool(self.newer))
+        self.update_button.set_sensitive(True)
+        if self.newer:
+            title, subtitle, button = "Palemu {} is out".format(self.newer), "", "Update…"
+        elif latest and looked:
+            title, subtitle, button = "Palemu is up to date", "", "Check Now"
+        else:
+            title, button = "Look for a newer Palemu", "Check Now"
+            subtitle = "Couldn't reach GitHub" if asked else ""
+        self.update_row.set_title(title)
+        self.update_row.set_subtitle(subtitle)
+        self.update_button.set_label(button)
+        self.update_button.set_css_classes(["suggested-action"] if self.newer else [])
+
+    def _update_clicked(self) -> None:
+        if self.newer:
+            version = self.newer
+            self.count_running(lambda running: updating.confirm(self, version, running))
+        else:
+            self._look(True)
+
+    def _set_checking(self, on: bool) -> None:
+        updates.set_checking(on)
+        if on:
+            self._look(False)
 
     def _add_prop_row(self, key: str, value: str) -> None:
         box = Gtk.Box(spacing=6, margin_top=6, margin_bottom=6, margin_start=12, margin_end=6)
