@@ -264,6 +264,9 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
             self.stop_recording()       # the file is finished, not cut off
         self.location_cleanup()
         self.shared_cleanup()
+        if getattr(self, "_focus_timer", None):
+            GLib.source_remove(self._focus_timer)      # window_focus's wait
+            self._focus_timer = None
         self.sound_cleanup()
         syncgroup.drop_alone(self.iid)
         self.stop_renderer()

@@ -9,12 +9,9 @@ there while a macro plays on it or it is in an input sync group, whose timing ma
 import os
 
 import dbus
-from gi.repository import GLib
 
 from .. import syncgroup
 from ..instance import Instance
-
-ECO_DELAY_MS = 1000         # clicking from window to window doesn't flap the share
 
 
 class EcoMixin:
@@ -23,29 +20,13 @@ class EcoMixin:
     def eco_init(self) -> None:
         self.eco_background = False     # what the daemon was last told
         self.macro_running = False      # the proxy's "macro running" lines
-        self._eco_timer = None
-
-    def eco_focus(self, focused: bool) -> None:
-        self.focused = focused
-        if self._eco_timer:
-            GLib.source_remove(self._eco_timer)
-            self._eco_timer = None
-        if focused:
-            self.eco_apply()
-        else:
-            self._eco_timer = GLib.timeout_add(ECO_DELAY_MS, self._eco_settled)
-
-    def _eco_settled(self) -> bool:
-        self._eco_timer = None
-        self.eco_apply()
-        return False
 
     def eco_macro(self, running: bool) -> None:
         self.macro_running = running
         self.eco_apply()
 
     def eco_apply(self) -> None:
-        """Background or not, by the window's focus, the setting, macros and sync."""
+        """Background or not, by the window's focus (window_focus), the setting, macros and sync."""
         try:
             on = Instance.load(self.iid).get("eco") == "on"
         except (OSError, ValueError):

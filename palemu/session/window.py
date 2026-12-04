@@ -23,6 +23,7 @@ log = logging.getLogger("palemu.session")
 
 READY_TIMEOUT_S = 15
 ZOOM_SAVE_DELAY_MS = 1000   # a resize sends a zoom per frame: the last one is saved
+FOCUS_SETTLE_MS = 1000      # clicking from window to window doesn't flap eco mode or the sound
 RESTART_TIMEOUT_S = 300     # a start may fetch images: as Start
 READ_SIZE = 65536
 
@@ -156,8 +157,7 @@ class WindowMixin:
         if ev in ACTIONS:
             getattr(self, ACTIONS[ev])()
         elif ev in ("focus 0", "focus 1"):
-            self.eco_focus(ev == "focus 1")
-            self.sound_focus(ev == "focus 1")
+            self.window_focus(ev == "focus 1")
         elif ev == "clipboard" and getattr(self, "unlocked", False):
             # the PC's text reached Android: the daemon makes it Android's own copy, which web
             # pages need to paste it (daemon/clipboard.py). Before Android's user is unlocked its
@@ -185,6 +185,24 @@ class WindowMixin:
         elif ev.startswith("action key "):
             log.info("sending key %s", ev.split()[2])
             self._async("SendKey", self.iid, dbus.UInt32(int(ev.split()[2])))
+
+    def window_focus(self, focused: bool) -> None:
+        """The window got or lost the keyboard focus: eco mode and the sound follow, at once when
+        it comes, and once it has stayed away a moment when it goes."""
+        self.focused = focused
+        if getattr(self, "_focus_timer", None):
+            GLib.source_remove(self._focus_timer)
+            self._focus_timer = None
+        if focused:
+            self._focus_settled()
+        else:
+            self._focus_timer = GLib.timeout_add(FOCUS_SETTLE_MS, self._focus_settled)
+
+    def _focus_settled(self) -> bool:
+        self._focus_timer = None
+        self.eco_apply()
+        self.sound_apply()
+        return False
 
     def _window_rejected(self, secs: str) -> None:
         """The desktop kept rejecting the window: the proxy holds off instead of looping."""
