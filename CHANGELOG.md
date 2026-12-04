@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.7.7
+
+**Updates**
+- A device's settings (the ⚙ on its toolbar) end in an **About** page: Palemu's version, its About
+  dialog, whether a newer version is out with **Update…** or **Check Now**, and the switch for
+  looking once a day. A dot on the page's entry says an update is waiting, so it can be found
+  without the main window.
+
+**Fixes**
+- A device being exported or imported shows as busy in the main window, instead of offering Start.
+- Names and errors with "&" or "<" in them show as written in the Macros and Location windows.
+- Android's list of packages is looked at before it is opened, like the other files Android
+  writes that the daemon reads: something other than a file there can no longer hold the daemon
+  up. A reboot reason dated in the future no longer counts as a fresh one.
+- Deleting a macro asks with **Cancel** as the default answer.
+
+**Project**
+- Code written several times over in the daemon, the app and the device window now lives in one
+  place each; a file Palemu writes for the user alone is never readable by others while it is
+  written.
+- Tests for who may act on whose devices, Android's reboots, reading stock Waydroid's data,
+  deleting a device's files and the fixes to Android's system files, and tests that couldn't fail
+  now check what they say.
+
 ## 0.7.6
 
 **Systems**
