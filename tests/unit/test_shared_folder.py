@@ -399,20 +399,22 @@ class ChangedFilesTest(unittest.TestCase):
         self.assertEqual(sharing.stale("uncached\n6 200 ./a\n//\n5 100 ./a\n"), ["a"])
 
     def test_both_sides_of_the_folder_are_asked_and_the_overlay_only_says_how_to_compare(self):
-        lines = sharing.STATE.splitlines()
-        self.assertEqual(lines[0], "[ -e /vendor/overlay/PalemuSharedFolder.apk ] && echo uncached")
-        self.assertIn("cd /mnt/pass_through/0/emulated/0/PC ", lines[1])
-        self.assertIn("'%s %Y %n'", lines[1])
-        self.assertEqual(lines[2], "echo //")
-        self.assertIn("cd /mnt/user/0/emulated/0/PC ", lines[3])
-
-    def test_a_file_is_opened_with_nothing_to_write_and_only_if_it_is_still_there(self):
-        self.assertIn('if [ -f "$2" ]; then', sharing.OPENS)
-        self.assertIn("/system/bin/content write --uri content://media/external/file/$1 < /dev/null\n", sharing.OPENS)
-        self.assertIn('one "$1" "$2" < "$2" &', sharing.OPENS)
-        self.assertIn('= "0 700" ] && rm -f "$1"', sharing.OPENS)
-        self.assertNotIn("{files}", sharing.OPENS)
-        self.assertNotIn("{mode}", sharing.OPENS)
+        """STATE itself, run here with Android's paths moved into a temporary folder: what it
+        prints is what stale() reads."""
+        with tempfile.TemporaryDirectory() as d:
+            lower, view = os.path.join(d, "lower"), os.path.join(d, "view")
+            for side, size in ((lower, 5), (view, 3)):            # Android's storage has the old size
+                os.makedirs(os.path.join(side, "sub"))
+                with open(os.path.join(side, "sub", "a b"), "w") as f:
+                    f.write("x" * size)
+            script = (sharing.STATE.replace(sharing.LOWER, lower)
+                      .replace(sharing.FUSE + "/0/" + sharedfolder.NAME, view)
+                      .replace("/" + sharing.OVERLAY, os.path.join(d, "overlay.apk")))
+            run = lambda: subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout
+            self.assertEqual(sharing.stale(run()), ["sub/a b"])
+            self.assertNotIn("uncached", run())
+            open(os.path.join(d, "overlay.apk"), "w").close()     # the overlay: files aren't cached
+            self.assertTrue(run().startswith("uncached\n"))
 
 
 class OpensTest(unittest.TestCase):
@@ -699,8 +701,6 @@ class HelperTest(unittest.TestCase):
         os.symlink(self.home, os.path.join(self.home, "all"))                # a link to the home folder
         with self.assertRaisesRegex(sharemount.ShareError, "hidden"):
             sharemount.checked(self.opened(hidden), os.getuid())
-        with self.assertRaises(OSError):                                     # the last part is never followed
-            os.open(os.path.join(self.home, "all"), os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
         through = os.path.join(self.home, "all", ".secrets")                 # a link earlier in the path
         with self.assertRaisesRegex(sharemount.ShareError, "hidden"):
             sharemount.checked(self.opened(through), os.getuid())

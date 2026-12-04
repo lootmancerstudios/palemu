@@ -310,10 +310,6 @@ class CopyIntoGuardTest(unittest.TestCase):
                     storage.copy_data("/src", d)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DeviceNodeTest(unittest.TestCase):
     def test_risky_nodes_dropped_and_debugfs_narrowed(self):
         from palemu.daemon import hostdev
@@ -410,3 +406,7 @@ class CloneSignOutTest(unittest.TestCase):
                                else res["clear"] if "clear" in cmd else mock.Mock(stdout="")):
             with self.assertRaises(RuntimeError):
                 storage.reset_ids_online("2")
+
+
+if __name__ == "__main__":
+    unittest.main()

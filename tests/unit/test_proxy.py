@@ -181,6 +181,7 @@ class CalibrationMaximizeTest(unittest.TestCase):
         self.assertEqual(h.req(msg(TL, P.XDG_TOPLEVEL_SET_MAXIMIZED)), [])
         h.req(msg(TL, P.XDG_TOPLEVEL_SET_APP_ID, "s", "Waydroid"))
         self.assertEqual(h.req(msg(TL, P.XDG_TOPLEVEL_UNSET_MAXIMIZED)), [])
+        self.assertEqual(h.req(msg(TL, P.XDG_TOPLEVEL_SET_MAXIMIZED)), [])     # nor once it is named
 
     def test_app_windows_may_maximize(self):
         h = Harness()
@@ -288,9 +289,6 @@ class ZoomTest(unittest.TestCase):
         h.req(msg(FRAC_MGR, P.WP_FRACTIONAL_SCALE_MANAGER_GET, "no", 30, S))
         out = h.ev(msg(30, P.WP_FRACTIONAL_SCALE_EV_PREFERRED, "u", 180))
         self.assertEqual(args(out[0][2], "u"), [120])
-
-    def test_calibration_maximize_dropped(self):
-        self.assertEqual(self.h.req(msg(TL, P.XDG_TOPLEVEL_SET_MAXIMIZED)), [])
 
     def test_auto_zoom_fits_output(self):
         h = Harness(zoom="auto", width=1080, height=1920)
@@ -793,6 +791,12 @@ class WindowStateTest(unittest.TestCase):
         from palemu.session import frame
         data, w, h_, stride = frame.render_toolbar(400, 1, "dark")
         self.assertEqual(len(data), stride * h_)
+        bg = bytes(data[0:4])                                        # a corner: the background
+        for action, y0, y1 in frame.toolbar_layout(400):
+            if action in frame.NAV:
+                band = bytes(data[y0 * stride:y1 * stride])
+                pixels = {band[i:i + 4] for i in range(0, len(band), 4)}
+                self.assertTrue(pixels - {bg}, action)               # something is drawn there
 
 
 class NestedWindowTest(unittest.TestCase):
@@ -1756,10 +1760,6 @@ class ProxyIntegrationTest(unittest.TestCase):
             s.close()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DeadObjectTest(unittest.TestCase):
     """A request naming an object already destroyed is fatal to the whole connection: Hyprland
     releases the proxy's frame buffers twice, and a second destroy ended every session there."""
@@ -1963,3 +1963,7 @@ class ResizeEdgesTest(unittest.TestCase):
             self.assertNotIn(sizes.get("title"), (None, "hidden"))          # the title bar stays
             for fd in h.c2s.fds:
                 os.close(fd)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -142,7 +142,9 @@ class EcoDecisionTest(unittest.TestCase):
         self.assertEqual(s.calls, [])                          # a macro plays: full speed
         s.eco_macro(False)
         self.assertEqual(s.calls, [("SetBackground", True)])
-        self.assertEqual(self.session(members=("3", "4")).eco_focus(False), None)
+        synced = self.session(members=("3", "4"))
+        synced.eco_focus(False)
+        self.assertEqual(synced.calls, [])                     # in an input-sync group: full speed
         off = self.session(eco="off")
         off.eco_focus(False)
         self.assertEqual(off.calls, [])

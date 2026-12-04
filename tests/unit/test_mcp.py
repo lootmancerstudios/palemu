@@ -166,7 +166,7 @@ class AgentLinesTest(unittest.TestCase):
         proxy.control_lines([b"agent down a 0.5 0.5"], user=True)
         self.assertEqual(list(h.s.fingers), [("agent", "a")])
         h.s.macro_command(["record"])
-        h.s.mac_rec = h.s.mac_rec or {"start": 0, "wall": 0, "events": [], "down": set()}
+        self.assertIsNotNone(h.s.mac_rec)
         proxy.control_lines([b"agent up a"], user=True)
         self.assertEqual(h.s.fingers, {})
         self.assertEqual(h.s.mac_rec["events"][-1][1][0], "up")         # a recording keeps the agent's touches

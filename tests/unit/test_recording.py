@@ -38,12 +38,15 @@ class FeedTest(unittest.TestCase):
         out.close = lambda: None
         feed = R.AudioFeed("1", out)
         with mock.patch.object(R, "find_stream", lambda iid: None):
+            t0 = time.monotonic()
             feed.start()
             time.sleep(0.5)
             feed.stop.set()
             feed.join()
+            took = time.monotonic() - t0
         secs = len(out.getvalue()) / R.BYTES_PER_S
-        self.assertAlmostEqual(secs, 0.5, delta=0.08)
+        self.assertLessEqual(secs, took + 0.05)         # never ahead of the clock (a busy PC may be slower)
+        self.assertGreater(secs, 0.3)                   # but it keeps up
         self.assertEqual(set(out.getvalue()), {0})
         self.assertFalse(feed.found)
 
