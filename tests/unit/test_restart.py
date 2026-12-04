@@ -7,6 +7,11 @@ from unittest import mock
 from palemu import client
 from palemu.gui.backend import Backend
 
+try:
+    from palemu.gui import actions, window
+except (ImportError, ValueError):     # no GTK 4 / libadwaita typelibs (CI)
+    actions = None
+
 
 class RestartTest(unittest.TestCase):
     def test_start_waits_for_stop_and_failures_reach_the_caller(self):
@@ -28,6 +33,25 @@ class RestartTest(unittest.TestCase):
                 else:
                     self.assertEqual(backend.run_cli.call_count, 1)
                     done.assert_called_once_with(False, "stop output")
+
+    @unittest.skipIf(actions is None, "needs GTK 4 and libadwaita")
+    def test_main_window_restart_keeps_the_row_busy_and_says_why_it_failed(self):
+        w = mock.Mock(spec=["toast", "refresh", "backend", "busy", "set_busy"])
+        w.busy = set()
+        w.set_busy.side_effect = lambda iid, on: (w.busy.add if on else w.busy.discard)(iid)
+        w._cli = window.MainWindow._cli.__get__(w)
+        restart = actions.ActionsMixin.restart.__get__(w)
+        restart({"id": "3", "name": "Rom #3"})
+        restart({"id": "3", "name": "Rom #3"})          # under way already: not twice
+        w.backend.restart.assert_called_once()
+        w.backend.run_cli.assert_not_called()
+        self.assertEqual(w.busy, {"3"})
+        iid, done = w.backend.restart.call_args.args
+        self.assertEqual(iid, "3")
+        done(False, "")
+        self.assertEqual(w.busy, set())
+        w.toast.assert_called_once_with("Failed to restart Rom #3")
+        w.refresh.assert_called_once_with()
 
     def test_settings_action_uses_existing_app_or_an_independent_unit(self):
         for restart in (False, True):

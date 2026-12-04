@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Commands run as root through pkexec, and confirmations before destructive ones."""
+"""Commands run as root through pkexec (the questions before them are widgets.confirm)."""
 from typing import Callable
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gio, GLib
 
 PKEXEC_CANCELLED = (126, 127)   # authentication dismissed or failed
 
@@ -28,25 +24,3 @@ def pkexec(argv: list, done: Callable[[int, str], None]) -> str:
         done(None if status in PKEXEC_CANCELLED else status, out or "")
     proc.communicate_utf8_async(None, None, finished)
     return ""
-
-
-def confirm(parent: Gtk.Widget, heading: str, body: str, verb: str, on_yes: Callable[[], None],
-            extra: Gtk.Widget = None) -> None:
-    """Ask before something that can't be undone; Cancel is the default."""
-    dlg = Adw.AlertDialog(heading=heading, body=body)
-    if extra:
-        dlg.set_extra_child(extra)
-    dlg.add_response("cancel", "Cancel")
-    dlg.add_response("yes", verb)
-    dlg.set_response_appearance("yes", Adw.ResponseAppearance.DESTRUCTIVE)
-    dlg.set_default_response("cancel")
-    dlg.connect("response", lambda _d, resp: resp == "yes" and on_yes())
-    dlg.present(parent)
-
-
-def notice(parent: Gtk.Widget, heading: str, body: str, on_close: Callable[[], None] = None) -> None:
-    dlg = Adw.AlertDialog(heading=heading, body=body)
-    dlg.add_response("close", "Close")
-    if on_close:
-        dlg.connect("response", lambda *_: on_close())
-    dlg.present(parent)

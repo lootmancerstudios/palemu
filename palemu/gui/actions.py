@@ -4,12 +4,13 @@ import os
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from .. import paths
 from ..schema import numbered_names
 from ..session import desktop
 from .dialogs import COUNT, CloneDialog, InstanceDialog, restart_dialog, save_settings
 from .listrows import ACTIVE
 from .pickapk import apk_dialog
-from .rootcmd import confirm
+from .widgets import confirm
 
 LONG_TOAST_S = 8
 SHOWN_NAMES = 5             # names a batch delete's question lists
@@ -32,16 +33,8 @@ class ActionsMixin:
 
     def restart(self, info: dict) -> None:
         iid = info["id"]
-        if iid in self.busy:
-            return
-        self.set_busy(iid, True)
-
-        def done(ok, out):
-            self.set_busy(iid, False)
-            if not ok:
-                self.toast(out.splitlines()[-1] if out else "Failed to restart " + info["name"])
-            self.refresh()
-        self.backend.restart(iid, done)
+        if iid not in self.busy:        # not while one is under way
+            self._cli(iid, None, "Failed to restart " + info["name"], run=lambda done: self.backend.restart(iid, done))
 
     def start_all(self) -> None:
         for i in self.instances:
@@ -200,8 +193,8 @@ class ActionsMixin:
                     self.toast("Saved to {}. It holds the device's sign-ins: keep it private".format(path),
                                timeout=LONG_TOAST_S)
             self._cli(info["id"], ["export", info["id"], path], "Export failed", then=then)
-        name = "".join(c if c.isalnum() or c in "-_ ." else "_" for c in info["name"]).strip(" .") or "device"
-        Gtk.FileDialog(title="Export “{}”".format(info["name"]), initial_name=name + ".palemu").save(self, None, picked)
+        Gtk.FileDialog(title="Export “{}”".format(info["name"]),
+                       initial_name=paths.safe_name(info["name"], "device") + ".palemu").save(self, None, picked)
 
     def import_device(self) -> None:
         def picked(dialog, res):

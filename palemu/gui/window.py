@@ -243,8 +243,9 @@ class MainWindow(ActionsMixin, UninstallMixin, UpdateMixin, Adw.ApplicationWindo
         if row:
             row.update(row.info)
 
-    def _cli(self, iid: str, args: list, fail_msg: str, then=None) -> None:
-        """Run a palemu command for the device, its row busy meanwhile; then(ok) after."""
+    def _cli(self, iid: str, args: list, fail_msg: str, then=None, run=None) -> None:
+        """Run a palemu command for the device, its row busy meanwhile; then(ok) after.
+        run(done): something else to do instead of the command (backend.restart), done(ok, output)."""
         self.set_busy(iid, True)
 
         def done(ok, out):
@@ -254,7 +255,10 @@ class MainWindow(ActionsMixin, UninstallMixin, UpdateMixin, Adw.ApplicationWindo
             self.refresh()
             if then:
                 then(ok)
-        self.backend.run_cli(args, done)
+        if run:
+            run(done)
+        else:
+            self.backend.run_cli(args, done)
 
     # -- selection ----------------------------------------------------------------------------
 

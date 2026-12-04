@@ -12,6 +12,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from ..instance import ACTIVE, BUSY  # noqa: E402
 from ..session import desktop  # noqa: E402
+from .widgets import flat_button  # noqa: E402
 
 # The state dot's colour, as a style class (other states: accent; None: the text's own colour)
 STATE_STYLE = {"RUNNING": "success", "FROZEN": "warning", "STOPPED": None}
@@ -46,13 +47,6 @@ def describe(info: dict, dot: str = "●") -> str:
     return " · ".join(parts)
 
 
-def flat_button(icon: str, tooltip: str, cb: Callable[[], None]) -> Gtk.Button:
-    b = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, tooltip_text=tooltip)
-    b.add_css_class("flat")
-    b.connect("clicked", lambda *_: cb())
-    return b
-
-
 class InstanceRow(Adw.ActionRow):
     """A device's row: start or show, stop, restart, its disk use and a ⋮ menu built on demand;
     the state dot is in the subtitle. #0 (stock Waydroid) can't be deleted, so it has no
@@ -64,7 +58,7 @@ class InstanceRow(Adw.ActionRow):
         self.info = info
         # Handlers on our own widgets reach the row through this: holding it would be a cycle
         # through GTK that Python's gc can't see, and a deleted instance's row would never be freed.
-        # (Dialogs disconnect theirs on close instead, see dialogs._Dialog._on; a row has no close.)
+        # (Dialogs disconnect theirs on close instead, see widgets.Dialog._on; a row has no close.)
         me = weakref.proxy(self)
         self.check = None
         if info["id"] != "0":  # for batch actions; clicking the row toggles it too
