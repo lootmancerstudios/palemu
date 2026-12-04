@@ -5,7 +5,7 @@ import io
 import unittest
 from unittest import mock
 
-from palemu import cli, schema
+from palemu import catalog, cli, schema
 from palemu.cli import instances
 from palemu.client import DaemonError
 
@@ -111,6 +111,18 @@ class CommandTest(unittest.TestCase):
                          [("1", "true", "Alt 1"), ("1", "true", "Alt 2")])
         self.assertEqual(out.count("Cloning #1"), 1)
         self.assertIn("palemu gsf-id ID", out)
+
+    def test_every_setting_option_reaches_the_daemon(self):
+        """add_settings names each option after its setting, which is how settings_from_args finds it."""
+        d = FakeDaemon()
+        self.run_cli(d, "create", "--name", "Farm", "--android", catalog.DEFAULT, "--width", "720",
+                     "--height", "1280", "--dpi", "320", "--cpus", "2", "--cpuset", "0-1", "--memory", "2G",
+                     "--device", "pixel", "--zoom", "auto", "--close-action", "freeze", "--idle-action", "none",
+                     "--shared-folder", "off", "--prop", "ro.x=1")
+        self.assertEqual(d.created, [{
+            "name": "Farm", "android": catalog.DEFAULT, "width": "720", "height": "1280", "dpi": "320",
+            "cpus": "2", "cpuset": "0-1", "memory": "2G", "device_model": "pixel", "zoom": "auto",
+            "close_action": "freeze", "idle_action": "none", "shared_folder": "off", "prop:ro.x": "1"}])
 
     def test_bad_counts_are_refused_before_anything_is_made(self):
         for argv, said in ((("create", "--count", "0"), "1 or more"),

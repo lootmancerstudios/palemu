@@ -10,7 +10,7 @@ import stat
 import struct
 import time
 
-from .errors import Error
+from .errors import Error, not_running
 from .util import container_pid, open_in_container
 
 KEYBOARD_FIFO = "dev/input/wl_keyboard_events"
@@ -54,7 +54,7 @@ class KeysMixin:
 def _open_keyboard(iid: str) -> int:
     pid = container_pid(iid)
     if not pid:
-        raise Error("instance #{} is not running".format(iid), "NotRunning")
+        raise not_running(iid)
     # Android's /dev is writable from inside: don't follow its links to the host, and a tty
     # planted there mustn't become our controlling terminal
     fd = open_in_container(pid, KEYBOARD_FIFO, os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY)

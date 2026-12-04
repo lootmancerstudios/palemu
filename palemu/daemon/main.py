@@ -36,7 +36,7 @@ from . import (clipboard, container, cpus, graphics, images, location, nvidia, r
                streams, wallpaper)
 from .core import CoreMixin
 from .creating import MAX_PER_USER, CreateMixin
-from .errors import Error
+from .errors import Error, not_running
 from .helpers import HelperMixin
 from .keys import KeysMixin
 from .lifecycle import LifecycleMixin
@@ -274,8 +274,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         """Write the device's screen to the passed pipe as MP4 segments (streams.record_screen) until
         StopRecording or its reader closes it: the session's screen recording."""
         inst, _uid = self._owned(iid, sender)
-        if lxc_state(inst.id) not in ACTIVE:
-            raise Error("instance #{} is not running".format(inst.id), "NotRunning")
+        self.require_active(inst)
         if inst.id in self.recordings:
             raise Error("#{} is already being recorded".format(inst.id), "Busy")
         raw = _pipe_for_writing(fd)
@@ -302,8 +301,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         """Put the device at lat, lon (degrees), accurate to accuracy metres: Android's test gps
         provider, which apps see as a mock location (location.py). The session's virtual location."""
         def work(inst):
-            if lxc_state(inst.id) not in ACTIVE:
-                raise Error("instance #{} is not running".format(inst.id), "NotRunning")
+            self.require_active(inst)
             try:
                 self.location_shells.set(inst.id, inst.container, float(lat), float(lon), float(accuracy))
             except location.LocationError as e:
@@ -435,7 +433,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         try:
             inst, uid = self._owned(iid, sender)
             if inst.id not in self.sessions or lxc_state(inst.id) not in ACTIVE:
-                raise Error("instance #{} is not running".format(inst.id), "NotRunning")
+                raise not_running(inst.id)
         except Error as e:
             return error(e)
         log.info("%s: restart requested", inst.id)
@@ -496,7 +494,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
                 if st == "FROZEN":
                     container.unfreeze(inst)
                 elif st != "RUNNING":
-                    raise Error("instance #{} is not running".format(inst.id), "NotRunning")
+                    raise not_running(inst.id)
             except BaseException:
                 os.close(raw)
                 raise
@@ -533,7 +531,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
             return error(e)
         if lxc_state(inst.id) not in ACTIVE:
             os.close(raw)
-            return error(Error("instance #{} is not running".format(inst.id), "NotRunning"))
+            return error(not_running(inst.id))
 
         def work():
             if lxc_state(inst.id) == "FROZEN":       # idle-paused: wake it up for the capture
@@ -615,7 +613,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
 def _trust_adb_key(inst: Instance, key: str) -> None:
     pid = container_pid(inst.id)
     if not pid:
-        raise Error("instance #{} is not running".format(inst.id), "NotRunning")
+        raise not_running(inst.id)
     # Android's /data is writable from inside: don't follow its links (or hard links) to other files
     fd = open_in_container(pid, "data/misc/adb/adb_keys",
                            os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOCTTY | os.O_NONBLOCK, 0o640)

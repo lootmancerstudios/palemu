@@ -11,3 +11,7 @@ class Error(dbus.exceptions.DBusException):
 
     def __init__(self, msg, kind: str = "Failed"):
         super().__init__(str(msg), name=ERR + "." + kind)
+
+
+def not_running(iid: str) -> Error:
+    return Error("instance #{} is not running".format(iid), "NotRunning")
