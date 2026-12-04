@@ -22,6 +22,7 @@ from typing import Optional
 
 from .. import paths, windowcontrol
 from ..client import Daemon, DaemonError
+from ..instance import ACTIVE
 from .protocol import ToolError
 
 ADB_PORT = 5555
@@ -148,7 +149,7 @@ class Devices:
         if info.get("agent", "off") != "on":
             raise ToolError("device #{0} doesn't let AI agents use it. Its owner can turn that on in its "
                             "Settings, or with: palemu config {0} set agent on".format(iid))
-        if running and info.get("state") not in ("RUNNING", "FROZEN"):
+        if running and info.get("state") not in ACTIVE:
             raise ToolError("device #{} isn't running: start_device first".format(iid))
         return info
 

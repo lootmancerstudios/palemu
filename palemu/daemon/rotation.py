@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from .. import paths
-from ..instance import Instance
+from ..instance import ACTIVE, Instance
 from .util import lxc_state
 
 
@@ -81,7 +81,7 @@ def watch_rotation(inst: Instance, fd: int) -> None:
            "--set-var", "PATH=/system/bin:/system/xbin:/vendor/bin", "--", "/system/bin/sh", "-c", ROTATION_LOOP]
     try:
         while not gone.poll(0):
-            if lxc_state(inst.id) in ("RUNNING", "FROZEN"):
+            if lxc_state(inst.id) in ACTIVE:
                 # its own pipe: lxc-attach chowns/chmods its stdio, never the caller's fd
                 p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL)

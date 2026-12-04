@@ -10,10 +10,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
+from ..instance import ACTIVE, BUSY  # noqa: E402
 from ..session import desktop  # noqa: E402
 
-ACTIVE = ("RUNNING", "FROZEN")
-BUSY = ("STARTING", "STOPPING", "CLONING", "DELETING")
 # The state dot's colour, as a style class (other states: accent; None: the text's own colour)
 STATE_STYLE = {"RUNNING": "success", "FROZEN": "warning", "STOPPED": None}
 STATE_LABEL = {"RUNNING": "Running", "FROZEN": "Paused", "STOPPED": "Stopped", "STARTING": "Starting…",

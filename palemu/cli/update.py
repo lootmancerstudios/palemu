@@ -5,11 +5,12 @@ import sys
 
 from .. import __version__, updates
 from ..client import Daemon, DaemonError
+from ..instance import ACTIVE
 
 
 def _running() -> int:
     try:
-        return sum(1 for i in Daemon().list() if i.get("state") in ("RUNNING", "FROZEN", "STARTING"))
+        return sum(1 for i in Daemon().list() if i.get("state") in ACTIVE + ("STARTING",))
     except DaemonError:
         return 0
 

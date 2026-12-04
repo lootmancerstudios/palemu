@@ -11,11 +11,10 @@ from typing import Callable, Optional
 from gi.repository import GLib
 
 from .. import catalog, gpu, paths
-from ..instance import Instance, list_ids, validate_id
+from ..instance import ACTIVE, Instance, list_ids, validate_id
 from .errors import Error
 from .util import log, lxc_state
 
-ACTIVE = ("RUNNING", "FROZEN")
 
 
 class CoreMixin:

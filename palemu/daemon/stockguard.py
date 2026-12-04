@@ -23,7 +23,6 @@ from .util import bind_mount, guard_mount, run, umount_tree
 STOCK_UNIT = "waydroid-container.service"
 STOCK_WAS_ACTIVE = os.path.join(paths.RUN_DIR, "stock-was-active")  # release_stock starts it again
 STOCK_BUS_NAME = "id.waydro.Container"
-RUNIT_DIRS = ("/run/runit/service", "/var/service", "/etc/service", "/service")    # Artix, Void, others
 _stock_name = []    # without systemd: our hold on STOCK_BUS_NAME while #0 runs (hold_stock)
 
 
@@ -39,7 +38,7 @@ def _stock_service(action: str) -> bool:
         if action == "stop" and run(["rc-service", "waydroid-container", "status"], check=False).returncode:
             return False    # not started by OpenRC: D-Bus activated
         return run(["rc-service", "waydroid-container", action], check=False).returncode == 0
-    for d in RUNIT_DIRS:
+    for d in paths.RUNIT_DIRS:
         sv = os.path.join(d, "waydroid-container")
         if os.path.isdir(sv) and shutil.which("sv"):
             return run(["sv", action, sv], check=False).returncode == 0

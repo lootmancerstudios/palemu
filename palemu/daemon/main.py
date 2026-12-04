@@ -28,7 +28,7 @@ from gi.repository import GLib
 
 from .. import __version__, catalog, gpu, paths, sharedfolder, stock
 from ..glibcompat import signal_add
-from ..instance import Instance
+from ..instance import BUSY, Instance
 from ..schema import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, preset_of, preset_values, validate_adb_key,
                       validate_prop)
 from ..netconfig import describe_blockers
@@ -49,7 +49,6 @@ AID_SYSTEM, AID_SHELL = 1000, 2000   # adb_keys is system:shell 0640, as Android
 ADB_KEYS_MAX = 1 << 20               # a few hundred keys; Android's adbd reads it whole too
 KEY_CODES = range(1, 768)            # evdev key codes (KEY_MAX is 0x2ff)
 LOG_MAX = 5 << 20
-BUSY = ("STARTING", "STOPPING", "CLONING", "DELETING", "EXPORTING", "IMPORTING")
 
 
 def _regular_fd(fd, write: bool) -> int:
@@ -260,7 +259,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
             return error(e)
 
         def work():
-            if lxc_state(inst.id) not in ("RUNNING", "FROZEN"):
+            if lxc_state(inst.id) not in ACTIVE:
                 return
             fresh = Instance.load(inst.id)
             on = bool(background) and fresh.get("eco") == "on"
@@ -275,7 +274,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         """Write the device's screen to the passed pipe as MP4 segments (streams.record_screen) until
         StopRecording or its reader closes it: the session's screen recording."""
         inst, _uid = self._owned(iid, sender)
-        if lxc_state(inst.id) not in ("RUNNING", "FROZEN"):
+        if lxc_state(inst.id) not in ACTIVE:
             raise Error("instance #{} is not running".format(inst.id), "NotRunning")
         if inst.id in self.recordings:
             raise Error("#{} is already being recorded".format(inst.id), "Busy")
@@ -303,7 +302,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         """Put the device at lat, lon (degrees), accurate to accuracy metres: Android's test gps
         provider, which apps see as a mock location (location.py). The session's virtual location."""
         def work(inst):
-            if lxc_state(inst.id) not in ("RUNNING", "FROZEN"):
+            if lxc_state(inst.id) not in ACTIVE:
                 raise Error("instance #{} is not running".format(inst.id), "NotRunning")
             try:
                 self.location_shells.set(inst.id, inst.container, float(lat), float(lon), float(accuracy))
@@ -317,7 +316,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
     def ClearLocation(self, iid, sender, reply, error):
         """Stop the device's virtual location: the test provider goes."""
         def work(inst):
-            running = lxc_state(inst.id) in ("RUNNING", "FROZEN")
+            running = lxc_state(inst.id) in ACTIVE
             self.location_shells.clear(inst.id, inst.container if running else None)
         self._owned_async(iid, sender, reply, error, work, lock=False)
 

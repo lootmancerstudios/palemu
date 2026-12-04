@@ -16,7 +16,7 @@ import zipfile
 from typing import BinaryIO, Optional
 
 from .. import paths
-from ..instance import Instance
+from ..instance import ACTIVE, Instance
 from .util import android_attach_env, log
 
 XAPK_MAX = 8 << 30          # the APKs of one XAPK unpacked (its OBBs aren't installed)
@@ -200,7 +200,7 @@ def record_screen(inst: Instance, fd: int, stop) -> None:
     base = ["lxc-attach", "-P", paths.LXC_PATH, "-n", inst.container, "--clear-env",
             "--set-var", "PATH=/system/bin:/system/xbin:/vendor/bin", "--"]
     try:
-        while not stop.is_set() and not gone.poll(0) and lxc_state(inst.id) in ("RUNNING", "FROZEN"):
+        while not stop.is_set() and not gone.poll(0) and lxc_state(inst.id) in ACTIVE:
             start = time.time()
             p = subprocess.Popen(base + ["/system/bin/screenrecord", "--bit-rate", str(RECORD_BITRATE),
                                          "/" + RECORD_FILE],
