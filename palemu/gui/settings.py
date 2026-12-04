@@ -18,7 +18,7 @@ from gi.repository import Adw, Gio, GLib  # noqa: E402
 from ..instance import ACTIVE  # noqa: E402
 from .adwcompat import present_alone  # noqa: E402
 from .backend import Backend  # noqa: E402
-from .confirm import APP_ID as MANAGER_ID  # noqa: E402
+from .widgets import APP_ID as MANAGER_ID  # noqa: E402
 from .dialogs import InstanceDialog, restart_dialog, save_settings  # noqa: E402
 from .location import open_window as open_location  # noqa: E402
 from .macros import open_window as open_macros  # noqa: E402

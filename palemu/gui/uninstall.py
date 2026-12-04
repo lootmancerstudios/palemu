@@ -9,7 +9,8 @@ from gi.repository import Gtk  # noqa: E402
 
 from .. import paths  # noqa: E402
 from .listrows import ACTIVE  # noqa: E402
-from .rootcmd import confirm, notice, pkexec  # noqa: E402
+from .rootcmd import pkexec  # noqa: E402
+from .widgets import confirm, notice  # noqa: E402
 
 # install.sh puts the uninstaller next to the package (PREFIX/lib/palemu/)
 UNINSTALL_SCRIPT = os.path.join(os.path.dirname(paths.PKG_DIR), "uninstall.sh")

@@ -7,10 +7,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import dbus.mainloop.glib  # noqa: E402
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib  # noqa: E402
 
-
-APP_ID = "com.palemu.Palemu"
+from .widgets import APP_ID  # noqa: E402
 
 
 class Application(Adw.Application):

@@ -18,46 +18,14 @@ from .about import about_dialog  # noqa: E402
 from .rows import (ACTIONS, ANDROID, ARM, IDLE, MUTE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
                    gpu_options, memory_options, resolution_presets, select, spin, switch, toggles, with_current,
                    wrapping)
+from .widgets import Dialog, flat_button  # noqa: E402
 
 DEVICE_PROP = "prop:ro.product.waydroid."   # a custom device model's fields
 COUNT = "count"             # in a create or clone dialog's values: how many to make (not a setting)
 DEFAULT_PRESET = {"tablet": 1, "phone": 2}     # 1280x720 tablet / 720x1600 phone (schema.NEW_DEVICE)
 
 
-class _Dialog(Adw.Dialog):
-    """A dialog with Cancel and a submit button, whose signal handlers go when it closes."""
-
-    def _on(self, obj, signal, handler) -> None:
-        """obj.connect, undone when the dialog closes. Handlers on our widgets hold self: a cycle
-        through GTK that Python's gc can't see, so a closed dialog (megabytes of widgets) would
-        never be freed. A weak self (listrows.InstanceRow) isn't enough here: handlers hold other
-        widgets of the dialog too (a property's remove button, its row)."""
-        self.__dict__.setdefault("_handlers", []).append((obj, obj.connect(signal, handler)))
-
-    def _disconnect(self) -> bool:
-        for obj, handler in self.__dict__.pop("_handlers", []):
-            obj.disconnect(handler)
-        return False
-
-    def _frame(self, title: str, submit_label: str, content: Gtk.Widget) -> None:
-        self.set_title(title)
-        view = Adw.ToolbarView()
-        header = Adw.HeaderBar()
-        header.set_show_end_title_buttons(False)
-        header.set_show_start_title_buttons(False)
-        cancel = Gtk.Button(label="Cancel")
-        self._on(cancel, "clicked", lambda *_: self.close())
-        header.pack_start(cancel)
-        self.submit = Gtk.Button(label=submit_label, css_classes=["suggested-action"])
-        self._on(self.submit, "clicked", self._on_submit)
-        header.pack_end(self.submit)
-        view.add_top_bar(header)
-        view.set_content(content)
-        self.set_child(view)
-        self.connect("closed", lambda d: GLib.idle_add(d._disconnect))
-
-
-class InstanceDialog(_Dialog):
+class InstanceDialog(Dialog):
     """A new device's settings, or an existing one's: a sidebar of sections, each its own short page.
     mode: 'create' (a fresh device) or 'edit'. count_running(then) adds an About page, for the
     settings a device's toolbar opens: then(how many devices run) is for its Update dialog."""
@@ -186,7 +154,7 @@ class InstanceDialog(_Dialog):
         for icon, tip, handler in (("folder-open-symbolic", "Open the folder", self._shared_open),
                                    ("document-open-symbolic", "Choose another folder…", self._shared_choose),
                                    ("edit-undo-symbolic", "Back to the usual folder", self._shared_reset)):
-            b = Gtk.Button(icon_name=icon, tooltip_text=tip, valign=Gtk.Align.CENTER, css_classes=["flat"])
+            b = flat_button(icon, tip)
             self._on(b, "clicked", handler)
             self.shared_dir_row.add_suffix(b)
         g.add(self.shared_dir_row)
@@ -330,8 +298,7 @@ class InstanceDialog(_Dialog):
         page = self._page("properties", "Properties", "text-x-generic-symbolic")
         self.prop_group = self._group(page, title="Android properties",
                                       description="Overrides for vendor/waydroid.prop (next start)")
-        add = Gtk.Button(icon_name="list-add-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Add property",
-                         css_classes=["flat"])
+        add = flat_button("list-add-symbolic", "Add property")
         self._on(add, "clicked", lambda *_: self._add_prop_row("", ""))
         self.prop_group.set_header_suffix(add)
         self.prop_rows = []
@@ -407,7 +374,7 @@ class InstanceDialog(_Dialog):
         box = Gtk.Box(spacing=6, margin_top=6, margin_bottom=6, margin_start=12, margin_end=6)
         k = Gtk.Entry(text=key, placeholder_text="ro.some.property", hexpand=True)
         v = Gtk.Entry(text=value, placeholder_text="value", hexpand=True)
-        rm = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Remove", css_classes=["flat"])
+        rm = flat_button("user-trash-symbolic", "Remove", valign=Gtk.Align.FILL)    # as tall as the entries
         row = Gtk.ListBoxRow(activatable=False, child=box)
         box.append(k)
         box.append(v)
@@ -524,7 +491,7 @@ def count_row() -> Adw.SpinRow:
     return spin("How many", 1, MAX_PER_USER, 1, 1, subtitle="Several are named after the name: Name 1, Name 2, …")
 
 
-class CloneDialog(_Dialog):
+class CloneDialog(Dialog):
     """Copy an instance (or stock Waydroid) with its apps, data and settings."""
 
     def __init__(self, source: dict, on_submit: Callable):

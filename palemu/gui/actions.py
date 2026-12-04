@@ -9,7 +9,7 @@ from ..session import desktop
 from .dialogs import COUNT, CloneDialog, InstanceDialog, restart_dialog, save_settings
 from .listrows import ACTIVE
 from .pickapk import apk_dialog
-from .rootcmd import confirm
+from .widgets import confirm
 
 LONG_TOAST_S = 8
 SHOWN_NAMES = 5             # names a batch delete's question lists

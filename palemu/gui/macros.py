@@ -21,7 +21,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from .. import controlmap as cm  # noqa: E402
 from .. import macrostore as ms  # noqa: E402
 from .. import paths, windowcontrol  # noqa: E402
-from .widgets import toast  # noqa: E402
+from .widgets import Dialog, confirm, flat_button, toast  # noqa: E402
 
 STATE_FILE = "macro-state"      # proxy/macros.py
 SHORTCUT_NAMES = ["None"] + ["F{}".format(n) for n in range(1, 11)]
@@ -69,8 +69,7 @@ class MacrosWindow(Adw.Window):
         self.record.connect("clicked", self.on_record)
         header = Adw.HeaderBar()
         header.pack_start(self.record)
-        folder = self._button("folder-open-symbolic", "Open the macros folder", lambda *_: open_folder(self))
-        header.pack_end(folder)
+        header.pack_end(flat_button("folder-open-symbolic", "Open the macros folder", lambda: open_folder(self)))
         self.list = Adw.PreferencesGroup()
         self.empty = Adw.StatusPage(icon_name="media-record-symbolic", title="No macros yet",
                                     description="Press Record, play the game, then Stop.")
@@ -164,12 +163,12 @@ class MacrosWindow(Adw.Window):
         if m.error:
             return self._broken_row(m)
         row = Adw.ActionRow(title=GLib.markup_escape_text(m.name), subtitle=GLib.markup_escape_text(describe(m)))
-        play = self._button("media-playback-stop-symbolic" if playing else "media-playback-start-symbolic",
-                            "Stop" if playing else "Play", lambda *_: self.on_play(m, playing))
+        play = flat_button("media-playback-stop-symbolic" if playing else "media-playback-start-symbolic",
+                           "Stop" if playing else "Play", lambda: self.on_play(m, playing))
         if playing:
             play.add_css_class("destructive-action")
-        for b in (play, self._button("document-edit-symbolic", "Edit", lambda *_: self.on_edit(m)),
-                  self._button("user-trash-symbolic", "Delete", lambda *_: self.on_delete(m))):
+        for b in (play, flat_button("document-edit-symbolic", "Edit", lambda: self.on_edit(m)),
+                  flat_button("user-trash-symbolic", "Delete", lambda: self.on_delete(m))):
             row.add_suffix(b)
         self.rows.append(row)
         return row
@@ -179,8 +178,8 @@ class MacrosWindow(Adw.Window):
         row = Adw.ActionRow(title="Can't read this macro", subtitle=GLib.markup_escape_text(m.error))
         row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
         row.add_css_class("error")
-        for b in (self._button("text-editor-symbolic", "Fix it in a text editor", lambda *_: open_in_editor(m.id, self)),
-                  self._button("user-trash-symbolic", "Delete", lambda *_: self.on_delete(m))):
+        for b in (flat_button("text-editor-symbolic", "Fix it in a text editor", lambda: open_in_editor(m.id, self)),
+                  flat_button("user-trash-symbolic", "Delete", lambda: self.on_delete(m))):
             row.add_suffix(b)
         self.rows.append(row)
         return row
@@ -192,13 +191,6 @@ class MacrosWindow(Adw.Window):
         self.rows.append(row)
         GLib.idle_add(lambda: (row.grab_focus(), row.select_region(0, -1), False)[2])
         return row
-
-    @staticmethod
-    def _button(icon: str, tip: str, cb: Callable) -> Gtk.Button:
-        b = Gtk.Button(icon_name=icon, tooltip_text=tip, valign=Gtk.Align.CENTER)
-        b.add_css_class("flat")
-        b.connect("clicked", cb)
-        return b
 
     # -- doing --------------------------------------------------------------------------------
 
@@ -225,22 +217,18 @@ class MacrosWindow(Adw.Window):
 
     def on_delete(self, m: ms.Macro) -> None:
         name = "this macro" if m.error else "“{}”".format(m.name)
-        dlg = Adw.AlertDialog(heading="Delete {}?".format(name), body="It can't be brought back.")
-        dlg.add_response("cancel", "Cancel")
-        dlg.add_response("delete", "Delete")
-        dlg.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
-        dlg.connect("response", lambda _d, r: r == "delete" and (ms.delete(m.id), self.refresh()))
-        dlg.present(self)
+        confirm(self, "Delete {}?".format(name), "It can't be brought back.", "Delete",
+                lambda: (ms.delete(m.id), self.refresh()))
 
     def on_edit(self, m: ms.Macro) -> None:
         EditDialog(m, self.refresh, self.toasts).present(self)
 
 
-class EditDialog(Adw.Dialog):
+class EditDialog(Dialog):
     """A macro's name and how it plays."""
 
     def __init__(self, m: ms.Macro, done: Callable, toasts: Adw.ToastOverlay):
-        super().__init__(title="Edit macro", content_width=420)
+        super().__init__(content_width=420)
         self.m, self.done, self.toasts = m, done, toasts
         self.name = Adw.EntryRow(title="Name", text=m.name)
         self.shortcut = Adw.ComboRow(title="Shortcut", subtitle="Plays and stops it in the device's window",
@@ -259,38 +247,28 @@ class EditDialog(Adw.Dialog):
         self.speed.set_title("Speed")
         self.speed.set_digits(2)
         self.speed.set_value(m.speed)
-        self.mode.connect("notify::selected", lambda *_: self._follow_mode())
+        self._on(self.mode, "notify::selected", lambda *_: self._follow_mode())
         group = Adw.PreferencesGroup()
         for row in (self.name, self.shortcut, self.mode, self.times, self.pause, self.speed):
             group.add(row)
         steps = Adw.ActionRow(title="Steps", subtitle="{} · {:.1f} s · exact timings in a text editor".format(
             len(m.events), m.length_ms() / 1000), activatable=True)
         steps.add_suffix(Gtk.Image(icon_name="text-editor-symbolic"))
-        steps.connect("activated", lambda *_: (open_in_editor(m.id, self), self.close()))
+        self._on(steps, "activated", lambda *_: (open_in_editor(m.id, self), self.close()))
         steps_group = Adw.PreferencesGroup()
         steps_group.add(steps)
         self._follow_mode()
-        save = Gtk.Button(label="Save")
-        save.add_css_class("suggested-action")
-        save.connect("clicked", self.on_save)
-        header = Adw.HeaderBar(show_end_title_buttons=False, show_start_title_buttons=False)
-        cancel = Gtk.Button(label="Cancel")
-        cancel.connect("clicked", lambda *_: self.close())
-        header.pack_start(cancel)
-        header.pack_end(save)
         page = Adw.PreferencesPage()
         page.add(group)
         page.add(steps_group)
-        view = Adw.ToolbarView(content=page)
-        view.add_top_bar(header)
-        self.set_child(view)
+        self._frame("Edit macro", "Save", page)
 
     def _follow_mode(self) -> None:
         mode = self.mode.get_selected()
         self.times.set_visible(mode == 1)
         self.pause.set_visible(mode != 0)
 
-    def on_save(self, _b) -> None:
+    def _on_submit(self, _b) -> None:
         mode = self.mode.get_selected()
         sel = self.shortcut.get_selected()
         try:
