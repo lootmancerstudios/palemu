@@ -40,11 +40,6 @@ def status() -> dict:
     return {"session": "RUNNING" if session_running() else "STOPPED", "container": container_state()}
 
 
-def state() -> str:
-    """RUNNING, FROZEN or STOPPED."""
-    return container_state()
-
-
 def stop(timeout: float = 60) -> None:
     """`waydroid session stop`, then wait for stock's container to stop."""
     try:

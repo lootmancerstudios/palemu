@@ -42,15 +42,15 @@ class StockStateTest(unittest.TestCase):
     def test_reads_cgroup(self):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(stockctl, "CGROUP", os.path.join(d, "missing")):
-                self.assertEqual(stockctl.state(), "STOPPED")
+                self.assertEqual(stockctl.container_state(), "STOPPED")
             with open(os.path.join(d, "cgroup.events"), "w") as f:
                 f.write("populated 1\nfrozen 0\n")
             with mock.patch.object(stockctl, "CGROUP", d):
-                self.assertEqual(stockctl.state(), "RUNNING")
+                self.assertEqual(stockctl.container_state(), "RUNNING")
             with open(os.path.join(d, "cgroup.events"), "w") as f:
                 f.write("populated 1\nfrozen 1\n")
             with mock.patch.object(stockctl, "CGROUP", d):
-                self.assertEqual(stockctl.state(), "FROZEN")
+                self.assertEqual(stockctl.container_state(), "FROZEN")
 
 
 class GbinderTest(unittest.TestCase):

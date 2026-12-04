@@ -91,7 +91,6 @@ CODES.update({
     "ABS_LEFT_STICK": 0x10000, "ABS_RIGHT_STICK": 0x10003,
 })
 NAMES = {v: k for k, v in CODES.items()}
-MOUSE_BUTTONS = frozenset(range(0x110, 0x118))
 PAD_BUTTONS = frozenset(v for v in CODES.values() if 0x130 <= v < 0x10000)
 AXES = (CODES["ABS_LEFT_STICK"], CODES["ABS_RIGHT_STICK"])
 TOGGLE_KEY = CODES["KEY_F12"]       # switches the controls off and on (for typing)

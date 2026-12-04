@@ -122,9 +122,6 @@ class Daemon:
     def unfreeze(self, iid: str) -> None:
         self.call("Unfreeze", iid, timeout=60)
 
-    def report_close(self, iid: str) -> None:
-        self.call("ReportClose", iid, timeout=30)
-
     def screenshot(self, iid: str) -> bytes:
         """What Android gives as a picture of its screen: a PNG, or nothing while it boots."""
         fd = os.memfd_create("palemu-screenshot", os.MFD_CLOEXEC)

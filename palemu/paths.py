@@ -28,7 +28,6 @@ FIREWALL_CONSENT_FILE = STATE_DIR + "/host-firewall"
 STOCK_WORK = "/var/lib/waydroid"
 STOCK_CFG = STOCK_WORK + "/waydroid.cfg"
 STOCK_OVERLAY = STOCK_WORK + "/overlay"
-STOCK_HOST_PERMS = STOCK_WORK + "/host-permissions"
 
 NET_SCRIPT = os.path.join(DATA_DIR, "palemu-net.sh")
 POSTSTOP_SCRIPT = os.path.join(DATA_DIR, "palemu-poststop.sh")

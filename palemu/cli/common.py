@@ -54,7 +54,7 @@ def settings_from_args(o) -> dict:
 def stop_stock() -> None:
     """#0 runs on stock Waydroid's data: stock Waydroid itself must not run alongside it."""
     from .. import stockctl
-    if stockctl.status()["session"] == "RUNNING" or stockctl.state() != "STOPPED":
+    if stockctl.status()["session"] == "RUNNING" or stockctl.container_state() != "STOPPED":
         print("Stopping stock Waydroid (waydroid session stop)...")
         stockctl.stop()
 
