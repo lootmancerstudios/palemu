@@ -10,14 +10,13 @@ import time
 import dbus
 from gi.repository import GLib
 
-from .. import catalog
+from .. import catalog, paths
 from ..instance import ACTIVE, Instance, list_ids
 from . import container, cpus, storage
 from .errors import Error
 from .util import active_ids, adb_disconnect, log, lxc_state
 
 ID_RESET_DELAY_S = 5        # after boot, before the identity reset: Android's services settle
-ADB_PORT = 5555
 
 
 class LifecycleMixin:
@@ -149,7 +148,7 @@ class LifecycleMixin:
         self.set_transient(iid, "STOPPING")
         self.stopping_by_us.add(iid)
         if iid in self.names:
-            adb_disconnect("{}:{}".format(self.names[iid], ADB_PORT))
+            adb_disconnect("{}:{}".format(self.names[iid], paths.ADB_PORT))
         try:
             self.stop_helper(iid)
             container.stop(inst)

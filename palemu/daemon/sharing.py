@@ -406,11 +406,10 @@ class Shares:
 
 def _helper(*args) -> str:
     """Run sharemount; "" if it did it, else why not."""
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.path.dirname(paths.PKG_DIR) + os.pathsep + env.get("PYTHONPATH", "")
     try:
         r = subprocess.run(paths.python_module("palemu.daemon.sharemount") + [str(a) for a in args],
-                           capture_output=True, text=True, errors="replace", env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, errors="replace", env=paths.module_env(),
+                           stdin=subprocess.DEVNULL,
                            timeout=HELPER_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as e:
         return "couldn't share the folder: {}".format(e)

@@ -10,8 +10,6 @@ adb serves only fixed reads (the UI tree, logs) and typing text; the agent never
 import base64
 import contextlib
 import io
-import json
-import os
 import re
 import shlex
 import subprocess
@@ -25,14 +23,12 @@ from ..client import Daemon, DaemonError
 from ..instance import ACTIVE
 from .protocol import ToolError
 
-ADB_PORT = 5555
 ADB_TIMEOUT_S = 20
 TAP_S = 0.05
 LONG_PRESS_S = 0.8
 SWIPE_STEP_S = 0.016
 SCREEN_MAX = 1280                   # a screenshot's long side, unless asked otherwise
 LOGCAT_MAX = 400
-WINDOW_STATE = "window-state"       # session/proxy/server.py
 APP_SWITCH = 580                    # KEYCODE_APP_SWITCH: the HWC drops it; the daemon writes it
 KEYS = {"back": 158, "home": 172, "recents": APP_SWITCH, "enter": 28, "delete": 14, "backspace": 14,
         "tab": 15, "escape": 1, "space": 57, "up": 103, "down": 108, "left": 105, "right": 106,
@@ -157,18 +153,10 @@ class Devices:
 
     def screenshot(self, iid: str, max_side: int = SCREEN_MAX) -> tuple:
         """(base64 PNG, (width, height)) of the device's screen."""
-        import dbus
-        fd = os.memfd_create("palemu-mcp-shot", os.MFD_CLOEXEC)
         try:
-            self.daemon.call("Screenshot", iid, dbus.types.UnixFd(fd), timeout=30)
-            os.lseek(fd, 0, os.SEEK_SET)
-            png = b""
-            while chunk := os.read(fd, 1 << 20):
-                png += chunk
+            png = self.daemon.screenshot(iid)
         except DaemonError as e:
             raise ToolError("no screenshot: {}".format(e)) from None
-        finally:
-            os.close(fd)
         if not png.startswith(b"\x89PNG"):
             raise ToolError("Android gave no screenshot (it may be booting)")
         import cairo
@@ -206,12 +194,7 @@ class Devices:
         return elements
 
     def window_state(self, iid: str) -> dict:
-        try:
-            with open(os.path.join(paths.user_runtime_dir(iid), WINDOW_STATE)) as f:
-                state = json.load(f)
-            return state if isinstance(state, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        return windowcontrol.read_state(iid, windowcontrol.WINDOW_STATE)
 
     # -- acting -------------------------------------------------------------------------------
 
@@ -262,7 +245,7 @@ class Devices:
         host = info.get("adb_host")
         if not host:
             raise ToolError("device #{} has no adb address yet (still booting?)".format(info["id"]))
-        serial = "{}:{}".format(host, ADB_PORT)
+        serial = "{}:{}".format(host, paths.ADB_PORT)
         try:
             subprocess.run(["adb", "connect", serial], capture_output=True, timeout=ADB_TIMEOUT_S, check=False)
             r = subprocess.run(["adb", "-s", serial] + args, capture_output=True, timeout=ADB_TIMEOUT_S,

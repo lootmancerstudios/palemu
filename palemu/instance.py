@@ -10,12 +10,13 @@ can read it through ``args.config``:
                 stock config loader deletes unknown path-like keys there)
 """
 import configparser
+import io
 import os
 import re
 import time
 from typing import Optional
 
-from . import paths
+from . import files, paths
 from .schema import SETTINGS, setting_default, validate_setting
 
 # A device's state as the daemon reports it. Active: Android's container runs (or is paused).
@@ -168,13 +169,10 @@ class Instance:
         return cls(iid, cfg)
 
     def save(self, path: Optional[str] = None) -> None:
-        p = path or self.cfg_path
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        tmp = p + ".tmp"
-        with open(tmp, "w") as f:
-            self.cfg.write(f)
-        os.chmod(tmp, 0o644)  # the CLI reads binder names/protocols from it
-        os.replace(tmp, p)
+        text = io.StringIO()
+        self.cfg.write(text)
+        # 0644: the CLI reads binder names/protocols from it
+        files.write_atomic(path or self.cfg_path, text.getvalue(), 0o644, makedirs=True)
 
     def info(self) -> dict:
         """Flat string dict for D-Bus / CLI display."""

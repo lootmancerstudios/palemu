@@ -122,19 +122,19 @@ def logs() -> list:
     else:
         out.append(("Daemon log", _tail(paths.DAEMON_LOG)))
     try:
-        from .client import Daemon
+        from .client import Daemon, session_unit
         ids = [i["id"] for i in sorted(Daemon().list(), key=lambda i: int(i["index"]))]
     except Exception:  # noqa: BLE001
         ids = []
     for iid in ids:
         if paths.systemd_booted():
-            text = _out(["journalctl", "--user", "-u", "palemu-session-{}".format(iid), "-n", str(LOG_LINES),
+            text = _out(["journalctl", "--user", "-u", session_unit(iid), "-n", str(LOG_LINES),
                          "--no-pager", "-o", "short"])
         else:
-            text = _tail(os.path.join(cache, "session-{}.log".format(iid)))
+            text = _tail(paths.session_log_path(iid))
         if text.strip() and "No entries" not in text:
             out.append(("Device #{}: session".format(iid), text))
-        window = _tail(os.path.join(cache, "proxy-{}.log".format(iid)), 40)
+        window = _tail(paths.window_log_path(iid), 40)
         if window.strip():
             out.append(("Device #{}: window".format(iid), window))
     setup = _tail(os.path.join(cache, "setup.log"), 120)

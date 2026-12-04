@@ -13,7 +13,7 @@ import sys
 import time
 
 from .. import paths, report
-from ..client import DaemonError, start_session, stop_session
+from ..client import DaemonError, session_unit, start_session, stop_session
 from .common import ACTIVE, daemon, platform_service, stop_stock, wait_state
 
 WORKS, FAILED, NOT_TRIED = 0, 1, 2      # exit codes
@@ -39,18 +39,10 @@ def shades(png: bytes) -> int:
 
 def picture(d, iid: str) -> bytes:
     """A PNG of the device's screen as Android drew it, or b""."""
-    import dbus
-    fd = os.memfd_create("palemu-selftest", os.MFD_CLOEXEC)
     try:
-        d.call("Screenshot", iid, dbus.types.UnixFd(fd), timeout=30)
-        os.lseek(fd, 0, os.SEEK_SET)
-        png = b""
-        while chunk := os.read(fd, 1 << 20):
-            png += chunk
+        png = d.screenshot(iid)
     except DaemonError:
         return b""
-    finally:
-        os.close(fd)
     return png if png.startswith(b"\x89PNG") else b""
 
 
@@ -75,12 +67,12 @@ def reason(lines: list) -> str:
 def why_not(iid: str) -> str:
     """The last thing the device's session said went wrong, for a start that failed."""
     if paths.systemd_booted():
-        r = subprocess.run(["journalctl", "--user", "-u", "palemu-session-{}".format(iid), "-n", "40", "--no-pager",
+        r = subprocess.run(["journalctl", "--user", "-u", session_unit(iid), "-n", "40", "--no-pager",
                             "-o", "cat"], capture_output=True, text=True, errors="replace")
         lines = r.stdout.splitlines()
     else:
         try:
-            with open(os.path.join(paths.user_cache_dir(), "session-{}.log".format(iid)), errors="replace") as f:
+            with open(paths.session_log_path(iid), errors="replace") as f:
                 lines = f.readlines()[-40:]
         except OSError:
             lines = []

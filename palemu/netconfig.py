@@ -7,7 +7,7 @@ import re
 import subprocess
 from typing import Optional
 
-from . import paths
+from . import files, paths
 from .instance import MAX_INDEX
 
 DEFAULTS = {
@@ -39,12 +39,7 @@ def read_auto_subnet() -> Optional[str]:
 
 
 def write_auto_subnet(subnet: str) -> None:
-    import os
-    os.makedirs(paths.STATE_DIR, exist_ok=True)
-    tmp = paths.AUTO_SUBNET_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(subnet + "\n")
-    os.replace(tmp, paths.AUTO_SUBNET_FILE)
+    files.write_atomic(paths.AUTO_SUBNET_FILE, subnet + "\n", makedirs=True)
 
 
 class NetConfig:

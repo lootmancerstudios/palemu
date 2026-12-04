@@ -125,6 +125,19 @@ class Daemon:
     def report_close(self, iid: str) -> None:
         self.call("ReportClose", iid, timeout=30)
 
+    def screenshot(self, iid: str) -> bytes:
+        """What Android gives as a picture of its screen: a PNG, or nothing while it boots."""
+        fd = os.memfd_create("palemu-screenshot", os.MFD_CLOEXEC)
+        try:
+            self.call("Screenshot", iid, dbus.types.UnixFd(fd), timeout=30)
+            os.lseek(fd, 0, os.SEEK_SET)
+            png = b""
+            while chunk := os.read(fd, 1 << 20):
+                png += chunk
+            return png
+        finally:
+            os.close(fd)
+
     def install_apk(self, iid: str, path: str) -> str:
         with open(path, "rb") as f:
             return str(self.call("InstallApk", iid, dbus.types.UnixFd(f), os.path.basename(path), timeout=900))

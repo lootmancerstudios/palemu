@@ -27,7 +27,7 @@ import os
 import re
 from typing import Optional
 
-from . import geo, paths, windowcontrol
+from . import files, geo, paths, windowcontrol
 
 STATE = "location-state"
 MAX_PLACES = 200
@@ -95,55 +95,38 @@ def send(iid: str, *words: str) -> bool:
 
 
 def state_path(iid: str) -> str:
-    return os.path.join(paths.user_runtime_dir(iid), STATE)
+    return windowcontrol.state_path(iid, STATE)
 
 
 def read_state(iid: str) -> Optional[dict]:
     """What the device's session last wrote, or None (no window, or never on)."""
-    try:
-        with open(state_path(iid)) as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else None
-    except (OSError, ValueError):
-        return None
+    return files.read_json(state_path(iid)) or None
 
 
 def saved_path(iid: str) -> str:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "palemu", "location", "{}.json".format(iid))
+    return os.path.join(paths.user_config_dir(), "location", "{}.json".format(iid))
 
 
 def load_saved(iid: str) -> dict:
-    try:
-        with open(saved_path(iid)) as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return d if isinstance(d, dict) else {}
+    return files.read_json(saved_path(iid))
 
 
 def save(iid: str, d: dict) -> None:
-    path = saved_path(iid)
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        write_json(path, d)
+        files.write_json(saved_path(iid), d, 0o600, makedirs=True)
     except OSError:
         pass
 
 
 def write_json(path: str, d: dict) -> None:
-    """Atomically, readable by the user alone."""
-    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(d, f)
-    os.replace(path + ".tmp", path)
+    """For session/location.py until it uses files.write_json: atomically, the user's alone."""
+    files.write_json(path, d, 0o600)
 
 
 # -- saved places -----------------------------------------------------------------------------
 
 def places_path() -> str:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "palemu", "places.json")
+    return os.path.join(paths.user_config_dir(), "places.json")
 
 
 def clean_name(name: str) -> str:
@@ -179,9 +162,7 @@ def load_places() -> list:
 
 
 def save_places(places: list) -> None:
-    path = places_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    write_json(path, places)
+    files.write_json(places_path(), places, 0o600, makedirs=True)
 
 
 def add_place(name: str, lat: float, lon: float) -> dict:

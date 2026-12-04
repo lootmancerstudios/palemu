@@ -52,6 +52,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import files, paths
+
 PROFILE_VERSION = 1
 DEFAULT_PROFILE = "default"
 TYPES = ("tap", "stick", "aim", "fire", "swipe", "repeat", "walk", "macro", "skill", "cancel", "move")
@@ -274,8 +276,7 @@ def dumps(controls: list) -> str:
 # -- the user's files -------------------------------------------------------------------------
 
 def profiles_dir() -> str:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "palemu", "controls")
+    return os.path.join(paths.user_config_dir(), "controls")
 
 
 def valid_package(name) -> bool:
@@ -320,17 +321,14 @@ def save(name: str, controls: list) -> str:
     """Write a profile, atomically. Returns its path."""
     path = profile_path(name)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(dumps(controls))
-    os.replace(tmp, path)
+    files.write_atomic(path, dumps(controls))
     return path
 
 
 def names() -> list:
     """The profiles there are."""
     try:
-        files = os.listdir(profiles_dir())
+        entries = os.listdir(profiles_dir())
     except OSError:
         return []
-    return sorted(f[:-5] for f in files if f.endswith(".json") and valid_name(f[:-5]))
+    return sorted(f[:-5] for f in entries if f.endswith(".json") and valid_name(f[:-5]))

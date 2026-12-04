@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import controlmap as cm
+from . import files
 
 EXT = ".macro"
 MAX_EVENTS = 20000
@@ -314,10 +315,10 @@ def load(mid: str) -> Optional[Macro]:
 def list_all() -> list:
     """Every macro, broken ones too, newest first."""
     try:
-        files = os.listdir(macros_dir())
+        entries = os.listdir(macros_dir())
     except OSError:
         return []
-    out = [read(f[:-len(EXT)]) for f in files if f.endswith(EXT) and ID_RE.fullmatch(f[:-len(EXT)])]
+    out = [read(f[:-len(EXT)]) for f in entries if f.endswith(EXT) and ID_RE.fullmatch(f[:-len(EXT)])]
     return sorted(out, key=lambda m: m.created, reverse=True)
 
 
@@ -341,11 +342,7 @@ def save(m: Macro) -> str:
 
 
 def _write(path: str, m: Macro) -> None:
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(dumps(m))
-    os.replace(tmp, path)
+    files.write_atomic(path, dumps(m).encode("utf-8"), 0o600)
 
 
 def update(mid: str, **changes) -> Macro:

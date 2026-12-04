@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from typing import Callable, Optional
 
-from . import __version__
+from . import __version__, files, paths
 
 REPO = "lootmancerstudios/palemu"
 RELEASES_URL = "https://api.github.com/repos/{}/releases?per_page=20".format(REPO)
@@ -77,39 +77,20 @@ def is_newer(version: Optional[str], than: Optional[str] = None) -> bool:
 # -- where the answer and the switch are kept ---------------------------------------------------
 
 def _cache_path() -> str:
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return os.path.join(base, "palemu", "update.json")
+    return os.path.join(paths.user_cache_dir(), "update.json")
 
 
 def _config_path() -> str:
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "palemu", "updates.json")
-
-
-def _read(path: str) -> dict:
-    try:
-        with open(path) as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _write(path: str, data: dict) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
+    return os.path.join(paths.user_config_dir(), "updates.json")
 
 
 def checking() -> bool:
     """Whether Palemu looks for new versions by itself (on unless switched off)."""
-    return _read(_config_path()).get("check", True) is not False
+    return files.read_json(_config_path()).get("check", True) is not False
 
 
 def set_checking(on: bool) -> None:
-    _write(_config_path(), {"check": bool(on)})
+    files.write_json(_config_path(), {"check": bool(on)}, makedirs=True)
 
 
 # -- the check ----------------------------------------------------------------------------------
@@ -132,7 +113,7 @@ def latest(force: bool = False, now: Optional[float] = None, fetch: Callable = _
     if not force and not checking():
         return None
     now = time.time() if now is None else now
-    cache = _read(_cache_path())
+    cache = files.read_json(_cache_path())
     checked = cache.get("checked")
     if not force and isinstance(checked, (int, float)) and now - checked < CHECK_EVERY_S:
         return cache.get("latest")
@@ -142,7 +123,7 @@ def latest(force: bool = False, now: Optional[float] = None, fetch: Callable = _
     else:
         cache["checked"] = now          # offline: try again tomorrow, keep what was known
     try:
-        _write(_cache_path(), cache)
+        files.write_json(_cache_path(), cache, makedirs=True)
     except OSError:
         pass
     return cache.get("latest")
@@ -156,7 +137,7 @@ def available(force: bool = False) -> Optional[str]:
 
 def known() -> Optional[str]:
     """A newer version from the last answer, without asking GitHub (for doctor and reports)."""
-    v = _read(_cache_path()).get("latest")
+    v = files.read_json(_cache_path()).get("latest")
     return v if is_newer(v) else None
 
 

@@ -4,7 +4,6 @@
 The daemon makes no binder calls itself: a helper process per instance serves Android's IHardware
 and reports its requests (suspend, reboot, upgrade) on its stdout, one "plm:<word>" per line.
 """
-import os
 import subprocess
 import threading
 import time
@@ -25,10 +24,9 @@ class HelperMixin:
 
     def start_helper(self, inst: Instance) -> None:
         self.stop_helper(inst.id)
-        env = dict(os.environ)
-        env["PYTHONPATH"] = os.path.dirname(paths.PKG_DIR) + os.pathsep + env.get("PYTHONPATH", "")
         p = subprocess.Popen(paths.python_module("palemu.daemon.hwhelper") + [inst.cfg_path],
-                             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, errors="replace", env=env)
+                             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, errors="replace",
+                             env=paths.module_env())
         self.helpers[inst.id] = p
         started = time.monotonic()
 
