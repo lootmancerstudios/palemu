@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from .common import MOD_CONTROL, PINCH_IDLE_S, PINCH_STEP_S
+from .common import FRAME_STEP_S, MOD_CONTROL, PINCH_IDLE_S
 
 # How far apart the fingers may be, as fractions of the display's shorter side
 SPREAD_MIN, SPREAD_MAX = 0.05, 0.42
@@ -68,7 +68,7 @@ class PinchMixin:
         p.target = min(hi, max(lo, p.target * factor))
         p.last_input = time.monotonic()
         if not self.gesture_due:
-            self.gesture_due = (p.last_input + PINCH_STEP_S,)
+            self.gesture_due = (p.last_input + FRAME_STEP_S,)
 
     def _pinch_start(self, at, size: tuple, spread: float) -> Pinch:
         surface, cx, cy = at or (self.window.surface, size[0] / 2, size[1] / 2)
@@ -96,7 +96,7 @@ class PinchMixin:
         elif now - p.last_input >= PINCH_IDLE_S:
             self._pinch_lift()
             return True
-        self.gesture_due = (now + PINCH_STEP_S,)
+        self.gesture_due = (now + FRAME_STEP_S,)
         return True
 
     def _pinch_lift(self) -> None:

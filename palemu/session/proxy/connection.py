@@ -11,8 +11,8 @@ import time
 from typing import Callable
 
 from .. import wlschema
-from ..wlproto import ProtocolError
-from .common import CLIP_MAX, HIDDEN, HIGH_WATER, RECENT, build_message, log_error
+from ..wlproto import ProtocolError, build_message
+from .common import CLIP_MAX, HIDDEN, HIGH_WATER, RECENT, log_error
 from .ids import Translator
 from .session import Session
 from .wire import Stream, flush, recv_with_fds

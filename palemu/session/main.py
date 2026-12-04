@@ -36,14 +36,13 @@ from .notices import notify
 from .prompts import PromptsMixin
 from .renderer import RendererMixin
 from .shared import SharedMixin
-from .window import WindowMixin
+from .window import RESTART_TIMEOUT_S, WindowMixin
 
 log = logging.getLogger("palemu.session")
 
 # Android is normally up in 10-20 s; a first boot that compiles apps takes a few minutes at most
 BOOT_TIMEOUT = 180
 BOOT_RESTARTS = 1
-RESTART_TIMEOUT_S = 300     # a start may fetch images: as Start
 DAEMON_CALL_TIMEOUT_S = 120
 CHILD_STOP_S = 3
 

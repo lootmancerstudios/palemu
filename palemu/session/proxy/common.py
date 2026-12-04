@@ -7,8 +7,6 @@ import time
 import traceback
 import urllib.parse
 
-from ..wlproto import HEADER, MAX_MSG, ProtocolError
-
 # -- limits and protocol numbers --------------------------------------------------------------
 MAX_FDS_PER_MSG = 28          # libwayland's MAX_FDS_OUT; receivers truncate beyond this
 RECV_SIZE = 65536             # bytes per socket read
@@ -18,7 +16,7 @@ OWN_DMABUF_NAME = 0xfff00000  # registry name of the zwp_linux_dmabuf_v1 we serv
 # Pinch zoom (pinch.py): two fingers of our own (fingers.py) on the HWC's wl_touch, which get
 # these ids when nothing else is touching
 PINCH_IDS = (8, 9)
-PINCH_STEP_S = 0.016        # a motion per frame: games read touches once per frame
+FRAME_STEP_S = 0.016        # fingers of ours move a step per frame: games read touches once per frame
 PINCH_IDLE_S = 0.2          # fingers lift once the wheel has been still this long
 WHEEL_PINCH_PER_UNIT = 0.0093   # one wheel notch (15 units) pinches by about 15%
 MOD_CONTROL = 4             # xkb's Control in wl_keyboard.modifiers
@@ -67,13 +65,6 @@ def rotate_rect(x: float, y: float, rw: float, rh: float, w: float, h: float, t:
     """A rectangle of a w x h frame, in that frame turned t * 90 degrees clockwise."""
     (ax, ay), (bx, by) = rotate(x, y, w, h, t), rotate(x + rw, y + rh, w, h, t)
     return min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
-
-
-def build_message(obj: int, opcode: int, payload: bytes) -> bytes:
-    size = HEADER.size + len(payload)
-    if size > MAX_MSG:
-        raise ProtocolError("message too large")
-    return HEADER.pack(obj, (size << 16) | opcode) + payload
 
 
 # -- ids, errors and the log ------------------------------------------------------------------

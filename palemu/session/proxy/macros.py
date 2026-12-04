@@ -25,8 +25,8 @@ from typing import Optional
 
 from ... import macrostore as ms
 from ... import paths
+from ..wlproto import KEY_ESC
 
-KEY_ESC = 1
 MESSAGE_S = 4.0             # how long "Saved" and the like stay on the picture
 MIN_HOLD_S = 0.016          # a finger or key keeps its state this long while playing: a frame
 STATE_FILE = "macro-state"

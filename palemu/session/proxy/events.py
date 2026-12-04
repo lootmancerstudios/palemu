@@ -11,8 +11,8 @@ import sys
 from typing import Optional
 
 from .. import wlproto as P
-from ..wlproto import ProtocolError, Reader, msg
-from .common import RECENT, TRACE, build_message, log_error, trace
+from ..wlproto import ProtocolError, Reader, build_message, msg
+from .common import RECENT, TRACE, log_error, trace
 
 HWC_SCALE = 1               # the HWC draws at scale 1 whatever the monitor's; we scale
 FRACTIONAL_ONE = 120        # wp_fractional_scale_v1's 1.0
