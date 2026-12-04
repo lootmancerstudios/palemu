@@ -751,11 +751,3 @@ class LocationWindow(Adw.Window):
         if self.viewport.get_zoom_level() < 12:
             self.viewport.set_zoom_level(15)
         self.map.center_on(*point)
-
-def open_window(iid: str, name: str, app: Optional[Gtk.Application] = None,
-                closed: Optional[Callable] = None) -> LocationWindow:
-    win = LocationWindow(iid, name, app)
-    if closed:
-        win.connect("close-request", lambda *_: closed() or False)
-    win.present()
-    return win

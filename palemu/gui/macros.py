@@ -299,13 +299,3 @@ def open_folder(parent: Optional[Gtk.Widget] = None) -> None:
     os.makedirs(ms.macros_dir(), mode=0o700, exist_ok=True)
     Gtk.FileLauncher.new(Gio.File.new_for_path(ms.macros_dir())).launch(
         parent.get_root() if parent else None, None, None, None)
-
-
-def open_window(iid: str, name: str, app: Optional[Gtk.Application] = None,
-                closed: Optional[Callable] = None) -> MacrosWindow:
-    win = MacrosWindow(iid, name, app)
-    if closed:
-        win.connect("close-request", lambda *_: closed() or False)
-    win.present()
-    return win
-
