@@ -17,6 +17,7 @@ import dbus
 from gi.repository import GLib
 
 from .. import geo, location, paths
+from ..client import error_text
 
 log = logging.getLogger("palemu.session")
 
@@ -224,8 +225,7 @@ class LocationMixin:
             if not self.loc_told_error and "NotRunning" not in str(e):
                 from .notices import notify
                 self.loc_told_error = True
-                notify("Couldn't set the location", e.get_dbus_message() if hasattr(e, "get_dbus_message")
-                       else str(e), "dialog-error-symbolic")
+                notify("Couldn't set the location", error_text(e), "dialog-error-symbolic")
         try:
             self.daemon.iface.SetLocation(self.iid, dbus.Double(lat), dbus.Double(lon), dbus.Double(acc),
                                           reply_handler=done, error_handler=failed, timeout=30)

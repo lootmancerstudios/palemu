@@ -15,7 +15,7 @@ import dbus
 from gi.repository import Gio, GLib
 
 from .. import paths
-from ..client import DaemonError
+from ..client import DaemonError, error_text
 from ..instance import Instance
 from .notices import notify
 
@@ -24,10 +24,6 @@ log = logging.getLogger("palemu.session")
 INSTALL_TIMEOUT_S = 900
 SCREENSHOT_TIMEOUT_S = 60
 PKEXEC_CANCELLED = (126, 127)   # authentication dismissed or failed
-
-
-def _dbus_message(e: Exception) -> str:
-    return e.get_dbus_message() if isinstance(e, dbus.DBusException) else str(e)
 
 
 class PromptsMixin:
@@ -147,7 +143,7 @@ class PromptsMixin:
 
         def failed(e):
             f.close()
-            msg = _dbus_message(e)
+            msg = error_text(e)
             log.warning("install %s: %s", name, msg)
             notify("Install failed", msg or name, "dialog-error-symbolic")
         try:
@@ -177,7 +173,7 @@ class PromptsMixin:
                 os.unlink(path)          # don't leave an empty file behind
             except OSError:
                 pass
-            msg = _dbus_message(e)
+            msg = error_text(e)
             log.warning("screenshot: %s", msg)
             notify("Screenshot failed", msg or "")
         try:

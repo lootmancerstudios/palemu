@@ -38,6 +38,8 @@ PIDLIMIT_SCRIPT = os.path.join(DATA_DIR, "palemu-pidlimit.sh")
 SHARED_OVERLAY = os.path.join(DATA_DIR, "overlay", "PalemuSharedFolder.apk")
 
 
+ADB_PORT = 5555                 # adbd's in every device
+
 DBUS_NAME = "com.palemu.Manager"
 DBUS_PATH = "/com/palemu/Manager"
 DBUS_IFACE = "com.palemu.Manager1"
@@ -84,18 +86,44 @@ def user_runtime_dir(iid: str, xdg_runtime_dir: Optional[str] = None) -> str:
     return os.path.join(base, "palemu", iid)
 
 
+def _xdg(variable: str, default: str) -> str:
+    """One of the user's base directories (XDG): the variable's, else default under home."""
+    return os.environ.get(variable) or os.path.expanduser(default)
+
+
 def user_state_dir() -> str:
     """Where the user's sessions keep what they must remember from one run to the next."""
-    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    return os.path.join(base, "palemu")
+    return os.path.join(_xdg("XDG_STATE_HOME", "~/.local/state"), "palemu")
 
 
 def user_cache_dir() -> str:
-    """Logs of the user's sessions and their windows."""
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return os.path.join(base, "palemu")
+    """Logs of the user's sessions and their windows, and what is fetched to be looked at again."""
+    return os.path.join(_xdg("XDG_CACHE_HOME", "~/.cache"), "palemu")
+
+
+def user_config_dir() -> str:
+    """The user's own choices: controls, places, whether to look for updates."""
+    return os.path.join(_xdg("XDG_CONFIG_HOME", "~/.config"), "palemu")
+
+
+def user_data_dir() -> str:
+    """What Palemu makes for the user's desktop, such as the apps' icons."""
+    return os.path.join(_xdg("XDG_DATA_HOME", "~/.local/share"), "palemu")
 
 
 def user_applications_dir() -> str:
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "applications")
+    return os.path.join(_xdg("XDG_DATA_HOME", "~/.local/share"), "applications")
+
+
+def module_env() -> dict:
+    """This environment, with this copy of Palemu first on PYTHONPATH: for running one of its
+    modules as a program of its own (paths.python_module)."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.path.dirname(PKG_DIR) + os.pathsep + env.get("PYTHONPATH", "")
+    return env
+
+
+def safe_name(name: str, fallback: str) -> str:
+    """name as a file name: letters, digits, "-", "_", " " and "." kept, anything else "_";
+    fallback when nothing is left."""
+    return "".join(c if c.isalnum() or c in "-_ ." else "_" for c in name).strip(" .") or fallback

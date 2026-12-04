@@ -12,8 +12,7 @@ import time
 from gi.repository import GLib
 
 from .. import paths
-from ..instance import Instance
-from .core import ACTIVE
+from ..instance import ACTIVE, Instance
 from .util import log, lxc_state
 
 RESTART_AFTER_S = 10        # a helper that dies sooner than this isn't restarted: it would again

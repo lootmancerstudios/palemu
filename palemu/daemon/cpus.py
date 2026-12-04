@@ -8,8 +8,9 @@ import os
 import threading
 
 from .. import lxcconfig, paths
+from ..files import write_atomic
 from ..instance import Instance
-from .util import log, read_text, write_atomic
+from .util import log, read_text
 
 
 # Held from reading the other instances' pins to writing this one's, so parallel starts

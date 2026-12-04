@@ -41,9 +41,10 @@ import time
 from typing import Optional
 
 from .. import paths, sharedfolder
+from ..files import write_atomic
 from ..instance import Instance
 from .sharemount import LOWER
-from .util import CommandError, attach, container_pid, log, open_beneath, write_atomic
+from .util import CommandError, attach, container_pid, log, open_beneath
 
 PROVIDERS = ("com.android.providers.media.module", "com.google.android.providers.media.module")
 APP_IDS = range(10000, 20000)       # Android's apps

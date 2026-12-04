@@ -31,10 +31,20 @@ def daemon_command(action: str) -> Optional[list]:
     return None
 
 
-def _clean(e: dbus.DBusException) -> str:
-    """A D-Bus error's last line: the daemon's own message, without the traceback."""
-    msg = e.get_dbus_message() or str(e)
-    return msg.strip().splitlines()[-1] if msg else str(e)
+def error_text(e: Exception) -> str:
+    """What went wrong, in one line: for a D-Bus error, the last line of the daemon's own message
+    (without the traceback)."""
+    msg = (e.get_dbus_message() if isinstance(e, dbus.DBusException) else None) or str(e)
+    return msg.strip().splitlines()[-1] if msg.strip() else str(e)
+
+
+def plain(v):
+    """D-Bus values as plain strings, lists of them and dicts of them."""
+    if isinstance(v, (dbus.Array, list)):
+        return [plain(x) for x in v]
+    if isinstance(v, (dbus.Dictionary, dict)):
+        return {str(k): str(x) for k, x in v.items()}
+    return str(v)
 
 
 class Daemon:
@@ -45,36 +55,27 @@ class Daemon:
         try:
             obj = self.bus.get_object(paths.DBUS_NAME, paths.DBUS_PATH)
         except dbus.DBusException as e:
-            raise DaemonError("palemu daemon is not available: {}".format(_clean(e)))
+            raise DaemonError("palemu daemon is not available: {}".format(error_text(e)))
         self.iface = dbus.Interface(obj, paths.DBUS_IFACE)
 
     def call(self, method: str, *args, timeout: float = LONG_TIMEOUT):
         try:
             return getattr(self.iface, method)(*args, timeout=timeout)
         except dbus.DBusException as e:
-            raise DaemonError(_clean(e))
-
-    @staticmethod
-    def plain(v):
-        """D-Bus values as plain strings, lists of them and dicts of them."""
-        if isinstance(v, (dbus.Array, list)):
-            return [Daemon.plain(x) for x in v]
-        if isinstance(v, (dbus.Dictionary, dict)):
-            return {str(k): str(x) for k, x in v.items()}
-        return str(v)
+            raise DaemonError(error_text(e))
 
     def info(self) -> dict:
-        return self.plain(self.call("GetInfo", timeout=30))
+        return plain(self.call("GetInfo", timeout=30))
 
     def set_host_firewall(self, answer: str) -> None:
         """Root only: allow or deny opening the host's own firewall for devices."""
         self.call("SetHostFirewall", answer, timeout=60)
 
     def list(self) -> list:
-        return self.plain(self.call("List", timeout=60))
+        return plain(self.call("List", timeout=60))
 
     def get(self, iid: str) -> dict:
-        return self.plain(self.call("Get", iid, timeout=60))
+        return plain(self.call("Get", iid, timeout=60))
 
     def create(self, opts: dict) -> str:
         """Create (or clone, with opts['clone_from']) an instance; returns its number."""
@@ -107,7 +108,7 @@ class Daemon:
 
     def prepare_gpu(self, iid: str) -> dict:
         """{"mode", "renderer"}: see the daemon's PrepareGpu (may download NVIDIA's binaries)."""
-        return self.plain(self.call("PrepareGpu", iid))
+        return plain(self.call("PrepareGpu", iid))
 
     def start(self, iid: str, session: dict) -> None:
         self.call("Start", iid, dbus.Dictionary(session, signature="ss"), timeout=300)
@@ -144,7 +145,7 @@ class Daemon:
 
     def import_device(self, path: str, extras_out: str, opts: dict) -> dict:
         with open(path, "rb") as f, open(extras_out, "wb") as x:
-            return self.plain(self.call("ImportDevice", dbus.types.UnixFd(f), dbus.types.UnixFd(x),
+            return plain(self.call("ImportDevice", dbus.types.UnixFd(f), dbus.types.UnixFd(x),
                                         dbus.Dictionary(opts, signature="ss"), timeout=LONG_TIMEOUT))
 
     def gsf_id(self, iid: str) -> str:
@@ -154,7 +155,7 @@ class Daemon:
         return str(self.call("UpdateImages"))
 
     def images(self) -> list:
-        return self.plain(self.call("Images", timeout=60))
+        return plain(self.call("Images", timeout=60))
 
 
 # -- binder access (CLI only: sync gbinder calls block the whole process) -------

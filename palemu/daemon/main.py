@@ -28,13 +28,13 @@ from gi.repository import GLib
 
 from .. import __version__, catalog, gpu, paths, sharedfolder, stock
 from ..glibcompat import signal_add
-from ..instance import BUSY, Instance
+from ..instance import ACTIVE, BUSY, Instance
 from ..schema import (ADMIN_SETTINGS, CREATE_ONLY, MAX_PROPS, SETTINGS, preset_of, preset_values, validate_adb_key,
                       validate_prop)
 from ..netconfig import describe_blockers
 from . import (clipboard, container, cpus, graphics, images, location, nvidia, rootfs, rotation, sharing, storage,
                streams, wallpaper)
-from .core import ACTIVE, CoreMixin
+from .core import CoreMixin
 from .creating import MAX_PER_USER, CreateMixin
 from .errors import Error
 from .helpers import HelperMixin

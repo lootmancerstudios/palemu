@@ -15,9 +15,8 @@ import time
 from gi.repository import GLib
 
 from .. import paths, stock
-from ..instance import Instance, list_ids
+from ..instance import ACTIVE, Instance, list_ids
 from . import binder, container, images, rootfs, stockguard, storage
-from .core import ACTIVE
 from .util import active_ids, log, lxc_state, open_beneath
 
 TICK_S = 3

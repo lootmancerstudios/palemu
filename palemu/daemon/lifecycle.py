@@ -11,9 +11,8 @@ import dbus
 from gi.repository import GLib
 
 from .. import catalog
-from ..instance import Instance, list_ids
+from ..instance import ACTIVE, Instance, list_ids
 from . import container, cpus, storage
-from .core import ACTIVE
 from .errors import Error
 from .util import active_ids, adb_disconnect, log, lxc_state
 

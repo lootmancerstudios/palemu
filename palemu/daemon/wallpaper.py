@@ -4,8 +4,8 @@ import contextlib
 import os
 from typing import Optional
 
+from ..files import write_atomic
 from ..instance import Instance
-from .util import write_atomic
 
 
 # Android's root is read-only: the wallpaper's directory is bound on vendor_extra, an empty one

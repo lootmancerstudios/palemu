@@ -278,9 +278,15 @@ def profiles_dir() -> str:
     return os.path.join(base, "palemu", "controls")
 
 
+def valid_package(name) -> bool:
+    """An Android package name (com.example.game). Names may come from the guest, which may be
+    compromised: anything else could break out of a file name or a desktop entry's Exec= line."""
+    return isinstance(name, str) and 0 < len(name) <= 255 and bool(PACKAGE_RE.fullmatch(name))
+
+
 def valid_name(name: str) -> bool:
     """A package name (com.example.game) or "default": nothing that could leave the directory."""
-    return name == DEFAULT_PROFILE or (0 < len(name) <= 255 and bool(PACKAGE_RE.fullmatch(name)))
+    return name == DEFAULT_PROFILE or valid_package(name)
 
 
 def profile_path(name: str) -> str:

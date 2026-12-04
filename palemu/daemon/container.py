@@ -13,6 +13,7 @@ import time
 from typing import Callable
 
 from .. import catalog, lxcconfig, paths
+from ..files import write_atomic
 from ..instance import ACTIVE, Instance
 from .network import Network
 from . import binder, images, nvidia, storage
@@ -25,7 +26,7 @@ from .propareas import hide_emulator_props
 from .props import write_props
 from .rootfs import android_of, detect_protocols, ensure_dirs, guard_data, mount_rootfs, select_image, wipe_overlay_rw
 from .stockguard import ensure_stock_stopped, mount_stock_data, release_stock
-from .util import CommandError, attach, log, lxc_state, run, stage_dir, stage_socket, umount_tree, write_atomic
+from .util import CommandError, attach, log, lxc_state, run, stage_dir, stage_socket, umount_tree
 
 
 LXC_WAIT_S = 15             # for the container to reach RUNNING or STOPPED

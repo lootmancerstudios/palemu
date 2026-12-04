@@ -16,13 +16,14 @@ import os
 from typing import Optional
 
 from .. import catalog, devices, gpu, stock
+from ..files import write_atomic
 from ..instance import Instance
 from ..schema import PROTECTED_PROP_RE
 from . import armtrans, images, nvidia, webview
 from .graphics import graphics_key
 from .lxcconf import stock_args
 from .rootfs import android_of, runs_stock_android
-from .util import beneath, bind_file, log, write_atomic
+from .util import beneath, bind_file, log
 from .wallpaper import WALLPAPER_IN_ANDROID, wallpaper_path
 
 GRAPHICS_PROPS = ("ro.hardware.gralloc", "ro.hardware.egl", "ro.hardware.vulkan")

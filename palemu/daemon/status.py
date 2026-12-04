@@ -6,10 +6,9 @@ import subprocess
 import threading
 import time
 
-from ..instance import Instance
+from ..instance import ACTIVE, Instance
 from ..netconfig import host_names
 from . import rootfs, storage
-from .core import ACTIVE
 
 DISK_EVERY_S = 60           # du is slow on a big /data, and List runs on the main loop
 IN_FLIGHT = float("inf")    # a measure's time while du runs: none piles up behind a slow one

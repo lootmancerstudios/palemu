@@ -13,6 +13,7 @@ from typing import Callable
 from gi.repository import Gio, GLib
 
 from .. import paths
+from ..client import error_text, plain
 
 
 def cli_argv(*args: str) -> list:
@@ -21,11 +22,6 @@ def cli_argv(*args: str) -> list:
     if exe:
         return [exe] + list(args)
     return paths.python_module("palemu") + list(args)
-
-
-def _clean(e) -> str:
-    msg = e.get_dbus_message() if isinstance(e, dbus.DBusException) else str(e)
-    return (msg or str(e)).strip().splitlines()[-1]
 
 
 class Backend:
@@ -60,28 +56,19 @@ class Backend:
         """Async D-Bus call; ok(result...) / fail(message)."""
         def reply(*res):
             if ok:
-                ok(*[Backend.plain(r) for r in res])
+                ok(*[plain(r) for r in res])
 
         def error(e):
             self.iface = None if "ServiceUnknown" in str(getattr(e, "get_dbus_name", lambda: "")()) else self.iface
             if fail:
-                fail(_clean(e))
+                fail(error_text(e))
         args = [dbus.Dictionary(a, signature="ss") if isinstance(a, dict) else a for a in args]
         try:
             getattr(self._proxy(), method)(*args, reply_handler=reply, error_handler=error, timeout=timeout)
         except dbus.DBusException as e:
             self.iface = None
             if fail:
-                fail(_clean(e))
-
-    @staticmethod
-    def plain(v):
-        """D-Bus values as plain strings, lists of them and dicts of them."""
-        if isinstance(v, (dbus.Array, list)):
-            return [Backend.plain(x) for x in v]
-        if isinstance(v, (dbus.Dictionary, dict)):
-            return {str(k): str(x) for k, x in v.items()}
-        return str(v)
+                fail(error_text(e))
 
     def restart(self, iid: str, done: Callable[[bool, str], None]) -> None:
         """Stop the session, then start it with saved settings; done(ok, output)."""
