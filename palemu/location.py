@@ -118,11 +118,6 @@ def save(iid: str, d: dict) -> None:
         pass
 
 
-def write_json(path: str, d: dict) -> None:
-    """For session/location.py until it uses files.write_json: atomically, the user's alone."""
-    files.write_json(path, d, 0o600)
-
-
 # -- saved places -----------------------------------------------------------------------------
 
 def places_path() -> str:
