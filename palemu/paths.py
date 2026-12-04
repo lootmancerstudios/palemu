@@ -101,6 +101,16 @@ def user_cache_dir() -> str:
     return os.path.join(_xdg("XDG_CACHE_HOME", "~/.cache"), "palemu")
 
 
+def session_log_path(iid: str) -> str:
+    """A device's session's log where there is no journal (client.run_unit writes it)."""
+    return os.path.join(user_cache_dir(), "session-{}.log".format(iid))
+
+
+def window_log_path(iid: str) -> str:
+    """A device window's own log (its proxy's)."""
+    return os.path.join(user_cache_dir(), "proxy-{}.log".format(iid))
+
+
 def user_config_dir() -> str:
     """The user's own choices: controls, places, whether to look for updates."""
     return os.path.join(_xdg("XDG_CONFIG_HOME", "~/.config"), "palemu")
