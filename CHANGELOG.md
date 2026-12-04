@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.8
+
+**Setup**
+- A kernel without Android's binder driver is found while setup looks at the computer, before
+  anything is installed: Arch's linux-lts (Arch's linux and linux-zen and CachyOS's kernels have
+  it), or an Ubuntu kernel Ubuntu has no extra modules for (one not made by Ubuntu, or one that
+  updates replaced before a restart). Before, setup installed everything first and then stopped.
+- A laptop whose built-in graphics show the screen beside an NVIDIA card is judged the way Palemu
+  itself judges it: Android draws with the built-in graphics, so setup no longer says it will
+  draw on the CPU, offers a newer kernel, or stops when NVIDIA's driver isn't loaded.
+- Ubuntu 25.10 is past its support: setup says so and goes on while Ubuntu still has its
+  packages. When they are gone and the package lists can't be refreshed, it says to upgrade to
+  26.04.
+
 ## 0.7.7
 
 **Updates**
