@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.9
+
+**Fixes**
+- Opening a device's About page asks GitHub again when the last answer is more than an hour old.
+  Before, it showed the answer from as long as a day ago as "Palemu is up to date", missing a
+  release made since. The main window's bar still looks at most once a day.
+
 ## 0.7.8
 
 **Setup**
