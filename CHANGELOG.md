@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.7.11
+
+**Security**
+- Importing a device file can no longer change anything outside the new device: a file that made a
+  link and then a folder at the same path could give the folder's permissions to whatever the link
+  pointed at. What a file unpacks to is also limited, so a small file can't fill the disk.
+- Exporting and cloning read a device's data without following links, so a folder swapped for a
+  link while the copy runs is skipped instead of followed. Clones keep sharing data on filesystems
+  that can (Btrfs, XFS).
+- A running device's screen and sound connections are reachable by root only, not by other
+  accounts on the PC.
+- Setup adds Waydroid's signing key only when the download holds that key and no other.
+
+**Network**
+- Devices reach the internet only: no longer your home network (router, NAS, printers), a VPN's or
+  Tailscale's network, or ports containers publish on the PC. Casting to a TV and playing over the
+  home network from a device don't work.
+- Starting a device puts the firewall rules back in one step, never leaving a gap; if they can't
+  be put in place, the device doesn't start.
+
+**Fixes**
+- Game controls, macros and input sync land where they were placed on a turned device (a portrait
+  phone running a landscape game). Before, touches on one side ended up at the screen's edge.
+- ARM apps see as many cores as the device was given.
+- A restart during a copied device's first start still gives it its own identity, and Android
+  restarting itself no longer starts the device twice.
+- Exporting over an earlier file keeps that file until the new one is complete, and the app asks
+  before stopping a running device to export it (`palemu export --stop` from scripts).
+- Stopping a recording on a paused device keeps its last part, and a recording that can't be put
+  together (a full disk) keeps what was recorded.
+- **Restart Palemu** appears once the update has finished, and checking for updates offline says
+  so instead of "up to date".
+- Unfinished Android downloads are cleaned up; Android's notifications show as plain text, at most
+  20 new ones a minute per device.
+
 ## 0.7.10
 
 **Updating**
