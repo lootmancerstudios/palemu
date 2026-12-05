@@ -340,6 +340,17 @@ class QuietAndTestedTest(SetupBase):
         self.assertEqual(self.run_setup("--no-test"), 0, self.out)
         self.assertNotIn("selftest", self.log)
 
+    def test_an_update_leaves_the_devices_alone(self):
+        """The Update button and `palemu update`: no device created or started to try Android."""
+        self.assertEqual(self.run_setup("--update"), 0, self.out)
+        self.assertNotIn("selftest", self.log)
+        self.assertNotIn("Your first Android device", self.out)
+        self.assertNotIn("Trying it out", self.out)
+        self.assertIn("Palemu is updated. If its window is open, restart it from there", self.out)
+        self.assertEqual(self.run_setup("--update", "--check"), 0, self.out)
+        self.assertIn("would leave your devices as they are", self.out)
+        self.assertNotIn("would start your device", self.out)
+
     def test_check_starts_nothing(self):
         self.assertEqual(self.run_setup("--check"), 0, self.out)
         self.assertIn("would start your device", self.out)

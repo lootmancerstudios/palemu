@@ -14,6 +14,7 @@ password and shows what it changes, the same as a first install.
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import time
@@ -69,6 +70,19 @@ def newest(releases: list) -> Optional[str]:
         if key and (best is None or key > best):
             best = key
     return ".".join(map(str, best)) if best else None
+
+
+def installed(path: Optional[str] = None) -> str:
+    """The version installed now. An update replaces Palemu's files under a window that is still
+    running the version before (__version__), so this reads it from the files; __version__ when
+    they can't be read."""
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "__init__.py")
+    try:
+        with open(path, encoding="utf-8") as f:
+            found = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', f.read(), re.M)
+    except (OSError, ValueError):
+        found = None
+    return found.group(1) if found and version_key(found.group(1)) else __version__
 
 
 def is_newer(version: Optional[str], than: Optional[str] = None) -> bool:
@@ -149,9 +163,10 @@ def known() -> Optional[str]:
 # -- installing it ------------------------------------------------------------------------------
 
 def install_command(version: str) -> str:
-    """The shell line that installs this version: its release's install.sh, with curl or wget."""
+    """The shell line that installs this version: its release's install.sh, with curl or wget.
+    --update: setup leaves the devices alone (it doesn't create or start one to try Android)."""
     url = shlex.quote(INSTALLER_URL.format(version=version))
-    return "{{ curl -sSfL {0} || wget -qO- {0}; }} | sh".format(url)
+    return "{{ curl -sSfL {0} || wget -qO- {0}; }} | sh -s -- --update".format(url)
 
 
 def notes_url(version: str) -> str:
