@@ -132,8 +132,9 @@ class Network:
             self.write_hosts(hosts)
             if self.is_up():
                 self._dnsmasq_reload()
-                # a reload of the host's firewall (firewalld, ufw, Docker) can drop any of our rules
-                run(["sh", paths.NET_SCRIPT, "refresh"], env=self._env(), check=False)
+                # a reload of the host's firewall (firewalld, ufw, Docker) can drop any of our rules;
+                # a device doesn't start without them
+                run(["sh", paths.NET_SCRIPT, "refresh"], env=self._env())
                 self.sync_firewall()
                 return
             bad = self.cfg.overlapping_routes()

@@ -16,7 +16,8 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
 - **Shared folder**: one folder on the PC that every device shows in its storage, to move files
   in and out
 - **Safe by design**: Android can't reach your files (but the one folder you share with it), your
-  disks, your home network or the programs on your PC
+  disks, your home network or the programs on your PC. It reaches the internet only, so casting to
+  a TV or playing with others over the home network doesn't work from a device
 
 ## Install
 
