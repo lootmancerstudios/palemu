@@ -70,6 +70,12 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(updates.latest(now=day + 60, fetch=self.fetch("0.7.9")), "0.7.6")      # not asked again yet
         self.assertEqual(len(self.asked), 2)
 
+    def test_asked_and_offline_says_it_couldn_t_reach_github(self):
+        """Not yesterday's answer, which would say "up to date" about a release made since."""
+        updates.latest(now=0, fetch=self.fetch("0.7.6"))
+        self.assertIsNone(updates.latest(force=True, now=60, fetch=self.fetch(None)))
+        self.assertEqual(updates.latest(now=120, fetch=self.fetch("0.7.9")), "0.7.6")       # still kept
+
     def test_switched_off_it_asks_nothing_unless_told_to(self):
         updates.set_checking(False)
         self.assertFalse(updates.checking())

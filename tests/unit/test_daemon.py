@@ -177,7 +177,8 @@ class WatcherTest(unittest.TestCase):
         self.m.sessions["1"] = {}
         self.m.run_logged = lambda iid, work: work()
         with mock.patch.object(self.m, "_rebooted", return_value=True), \
-                mock.patch.object(self.m, "_restart") as restart, mock.patch.object(self.m, "_stop") as stop, \
+                mock.patch.object(self.m, "_restart", side_effect=lambda iid: self.m.transient.pop(iid)) as restart, \
+                mock.patch.object(self.m, "_stop") as stop, \
                 mock.patch.object(watcher, "lxc_state", return_value="STOPPED"):
             for _ in range(4):
                 self.m.known["1"] = "RUNNING"
@@ -186,11 +187,43 @@ class WatcherTest(unittest.TestCase):
         stop.assert_called_once_with("1")
         self.m.StateChanged.assert_called_once_with("1", "STOPPED")   # the session quits
 
+    def test_one_android_reboot_restarts_once(self):
+        """Android's reboot request and the watcher seeing its container stop are the same reboot."""
+        self.m.sessions["1"] = {}
+        queued = []
+        self.m.run_logged = lambda iid, work: queued.append(work)
+        with mock.patch.object(self.m, "_rebooted", return_value=True):
+            self.m.on_hw_event("1", "reboot")
+            self.m.known["1"] = "RUNNING"
+            self.m._on_observed("1", "STOPPED")       # the stop the reboot made
+        self.assertEqual(len(queued), 1)
+        self.m.transient.clear()
+        with mock.patch.object(self.m, "_rebooted", return_value=True):      # the other way round
+            self.m.known["1"] = "RUNNING"
+            self.m._on_observed("1", "STOPPED")
+            self.m.on_hw_event("1", "reboot")
+        self.assertEqual(len(queued), 2)
+
     def test_deleted_instance_is_ignored_by_on_observed(self):
         with mock.patch.object(watcher, "list_ids", return_value=[]):
             self.m._on_observed("1", "STOPPED")
         self.assertNotIn("1", self.m.known)
         self.m.StateChanged.assert_not_called()
+
+
+class SecondDaemonTest(unittest.TestCase):
+    def test_a_second_daemon_leaves_before_touching_anything(self):
+        with mock.patch.object(main.os, "geteuid", return_value=0), mock.patch.object(main.os, "makedirs"), \
+                mock.patch.object(main, "_setup_logging"), \
+                mock.patch.object(main.stock, "check_version", return_value=""), \
+                mock.patch.object(main.dbus.mainloop.glib, "DBusGMainLoop"), \
+                mock.patch.object(main.dbus.mainloop.glib, "threads_init"), \
+                mock.patch.object(main.dbus, "SystemBus"), \
+                mock.patch.object(main.dbus.service, "BusName",
+                                  side_effect=main.dbus.exceptions.NameExistsException("taken")), \
+                mock.patch.object(main, "Manager") as manager_cls, mock.patch.object(main, "log"):
+            self.assertEqual(main.main(), 1)
+        manager_cls.assert_not_called()             # no reconcile, no helpers, no network
 
 
 class SessionTest(unittest.TestCase):
@@ -217,6 +250,17 @@ class SessionTest(unittest.TestCase):
             m._restart("1")
         self.assertNotIn("1", m.key_fds)
         self.assertRaises(OSError, os.fstat, w)
+
+    def test_a_restart_during_the_first_boot_finishes_it_again(self):
+        """A clone's identity reset and the set-up marking wait for a boot the restart ended."""
+        m = manager()
+        m.sessions["1"] = {"session": {}, "uid": 1000}
+        for name in ("net", "stop_helper", "start_helper", "set_transient", "hosts", "images_in_use",
+                     "_after_start"):
+            setattr(m, name, mock.Mock())
+        with mock.patch.object(main.Instance, "load") as load, mock.patch.object(lifecycle, "container"):
+            m._restart("1")
+        m._after_start.assert_called_once_with(load.return_value)
 
     def test_helper_of_a_stopped_container_is_not_restarted(self):
         m = manager()

@@ -47,9 +47,9 @@ class PinchMixin:
         return mode == "wheel" or (mode == "ctrl" and bool(self.mods & MOD_CONTROL))
 
     def natural_size(self) -> tuple:
-        """Android's display in the HWC's touch coordinates, its natural orientation."""
-        w, h = self.res
-        return (h, w) if self.turn & 1 else (w, h)
+        """Android's display in the HWC's touch coordinates, its natural orientation: its mode as
+        it is, however the picture is turned (view() is the turned one)."""
+        return tuple(self.res)
 
     def pinch_by(self, factor: float, at: Optional[tuple] = None) -> None:
         """Pinch Android's display by factor (above 1 spreads the fingers: zoom in) around at,

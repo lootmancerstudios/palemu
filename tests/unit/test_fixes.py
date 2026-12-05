@@ -40,7 +40,8 @@ ARM_FEATURES = "neon vfp half thumb fastmult edsp vfpv3 vfpv4 idiva idivt tls ae
 
 
 def instance(tmp, **settings):
-    return SimpleNamespace(id="3", dir=tmp, rootfs=tmp + "/rootfs", get=lambda k: settings.get(k, ""))
+    return SimpleNamespace(id="3", dir=tmp, rootfs=tmp + "/rootfs", lxc_dir=tmp + "/lxc",
+                           get=lambda k: settings.get(k, ""))
 
 
 def arm_cpuinfo(cores, features):
@@ -208,12 +209,23 @@ class HoudiniCpuinfoTest(unittest.TestCase):
             self.assertEqual(arm64.read_bytes(), X86_CPUINFO)
 
     def test_core_count_follows_the_cpus_setting(self):
-        for cpus, cores in (("3", 3), ("2.6", 3), ("0.2", 1), ("", 4), ("lots", 4)):
+        for cpus, cores in (("3", 3), ("2.6", 3), ("2.5", 3), ("2.1", 3), ("0.2", 1), ("", 4), ("lots", 4)):
             with self.subTest(cpus=cpus), tempfile.TemporaryDirectory() as tmp:
                 inst = instance(tmp, cpus=cpus)
                 guest_file(inst, "system/etc/cpuinfo.arm64.txt", X86_CPUINFO)
                 text = self.fix(inst)["cpuinfo.arm64.txt"]
                 self.assertEqual(text, arm_cpuinfo(cores, ARM64_FEATURES))
+
+    def test_core_count_is_the_cpus_it_was_pinned_to(self):
+        """As /proc/cpuinfo counts them (lxcconf): ARM apps must see the same number of cores."""
+        from palemu import lxcconfig
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = instance(tmp, cpus="2")
+            os.makedirs(inst.lxc_dir)
+            with open(os.path.join(inst.lxc_dir, "config"), "w") as f:
+                f.write("{} = 0-4,7\n".format(lxcconfig.CPUSET_KEY))
+            guest_file(inst, "system/etc/cpuinfo.arm64.txt", X86_CPUINFO)
+            self.assertEqual(self.fix(inst)["cpuinfo.arm64.txt"], arm_cpuinfo(6, ARM64_FEATURES))
 
     def test_missing_templates_are_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:

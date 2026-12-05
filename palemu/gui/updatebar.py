@@ -33,7 +33,9 @@ class UpdateMixin:
         self.installed: Optional[str] = None     # a newer Palemu installed since this window opened
         self._watching = 0
         # updated from a terminal (palemu update) while the window was in the background
-        self.connect("notify::is-active", lambda *_: self.is_active() and self._installed_since())
+        # (while an update from this window runs, its watch decides, once setup is done)
+        self.connect("notify::is-active",
+                     lambda *_: self.is_active() and not self._watching and self._installed_since())
         GLib.timeout_add_seconds(2, self._look_once)
         GLib.timeout_add_seconds(RECHECK_S, self._look_again)
         return self.banner
@@ -51,9 +53,13 @@ class UpdateMixin:
         updating.look(force, lambda latest: self._show_update(latest, force))
 
     def _show_update(self, latest: Optional[str], told: bool) -> None:
-        if self._installed_since():
+        if not self._watching and self._installed_since():
             if told:
                 self.toast("Palemu {} is installed: restart Palemu to use it".format(self.installed))
+            return
+        if told and not latest:
+            # asked, and GitHub didn't answer: what the bar shows stays as it was
+            self.toast("Couldn't reach GitHub to check for updates")
             return
         version = latest if updates.is_newer(latest) else None
         self.newer = version
@@ -77,11 +83,14 @@ class UpdateMixin:
             updating.confirm(self, self.newer, sum(1 for i in self.instances if i["state"] in ACTIVE),
                              started=self._watch_install)
 
-    def _installed_since(self) -> bool:
+    def _installed_since(self, finished_after: float = 0.0) -> bool:
         """Whether a newer Palemu has been installed under this window; if so the banner says so,
-        and offers to restart into it."""
+        and offers to restart into it. finished_after: only once setup has also finished an update
+        since then (its files are in place before it is done)."""
         have = updates.installed()
         if not updates.is_newer(have):
+            return False
+        if finished_after and updates.update_finished_at() < finished_after:
             return False
         if have != self.installed:
             self.installed = have
@@ -96,9 +105,10 @@ class UpdateMixin:
         if self._watching:
             GLib.source_remove(self._watching)
         until = time.monotonic() + WATCH_FOR_S
+        since = time.time()
 
         def look() -> bool:
-            if self._installed_since() or time.monotonic() > until:
+            if self._installed_since(finished_after=since) or time.monotonic() > until:
                 self._watching = 0
                 return GLib.SOURCE_REMOVE
             return GLib.SOURCE_CONTINUE

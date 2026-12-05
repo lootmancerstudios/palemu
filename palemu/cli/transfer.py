@@ -93,9 +93,13 @@ def cmd_export(o) -> None:
     if os.path.isdir(path):
         path = os.path.join(path, _file_name(info["name"]))
     if info["state"] != "STOPPED":
-        if sys.stdin.isatty() and input("#{} is running: stop it to export it? [Y/n] ".format(o.id)).strip().lower() \
-                not in ("", "y", "yes"):
-            die("not exported")
+        if not getattr(o, "stop", False):
+            # asked only of someone at a terminal; the app asks itself, then says --stop
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                die("#{} is running: stop it first, or add --stop".format(o.id))
+            if input("#{} is running: stop it to export it? [Y/n] ".format(o.id)).strip().lower() \
+                    not in ("", "y", "yes"):
+                die("not exported")
         print("Stopping #{}...".format(o.id))
         stop_session(o.id)
         if d.get(o.id)["state"] != "STOPPED":
@@ -107,11 +111,7 @@ def cmd_export(o) -> None:
         try:
             size = d.export_device(o.id, path, extras)
         except DaemonError as e:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-            die(e)
+            die(e)              # what was at path before is still there
     print("Saved {} ({}).".format(path, _human(size)))
     print("It holds the device's sign-ins: keep it as private as an unlocked phone.")
 

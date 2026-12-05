@@ -115,6 +115,16 @@ class ImageStoreTest(unittest.TestCase):
         images.gc(lambda: [("200-201", "16")])                  # it switched
         self.assertEqual(images.available(), ["200-201", "300-301"])
 
+    def test_an_unfinished_download_goes_once_no_install_runs(self):
+        os.makedirs(os.path.join(self.tmp.name, "400-401.tmp"))
+        os.makedirs(os.path.join(self.tmp.name, "500-501.stock.tmp"))
+        os.symlink("300-301", os.path.join(self.tmp.name, "current.tmp"))     # a switch's, not a download's
+        with images._install_lock:                                  # an install is at it: left alone
+            images.gc(lambda: [])
+        self.assertTrue(os.path.isdir(os.path.join(self.tmp.name, "400-401.tmp")))
+        images.gc(lambda: [])
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), ["current.tmp"])
+
     def test_update_keeps_the_new_builds(self):
         self.make_set("100-101", android="16", built="100")
         self.make_set("300-301", stock="true", built="300")

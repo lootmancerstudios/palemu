@@ -271,14 +271,21 @@ class RecordingMixin:
         rec["video"].join(timeout=STOP_TIMEOUT_S)
         rec["audio"].stop.set()
         rec["audio"].join(timeout=5)
+        ok, err = False, ""
         try:
             ok, err = _assemble(rec["video"].segments, os.path.join(rec["work"], "audio.raw"),
                                 rec["audio"].started, rec["work"], rec["path"])
         finally:
-            shutil.rmtree(rec["work"], ignore_errors=True)
+            # what was recorded stays where it is when it couldn't be joined (a full disk): the
+            # only copy of it
+            if ok or not rec["video"].segments:
+                shutil.rmtree(rec["work"], ignore_errors=True)
         if ok:
             note = "" if rec["audio"].found else " (no sound: the device played none)"
             notify("Recording saved" + note, rec["path"])
+        elif rec["video"].segments:
+            notify("The recording failed", "{}. What was recorded is kept in {}".format(
+                err or "it couldn't be put together", rec["work"]), "dialog-error-symbolic")
         else:
             notify("The recording failed", err or "nothing was recorded", "dialog-error-symbolic")
 

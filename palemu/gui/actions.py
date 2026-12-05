@@ -186,15 +186,28 @@ class ActionsMixin:
                 return
             if not path.endswith(".palemu"):
                 path += ".palemu"
-            self.toast("Exporting “{}”… (a few minutes)".format(info["name"]), timeout=LONG_TOAST_S)
-
-            def then(ok):
-                if ok:
-                    self.toast("Saved to {}. It holds the device's sign-ins: keep it private".format(path),
-                               timeout=LONG_TOAST_S)
-            self._cli(info["id"], ["export", info["id"], path], "Export failed", then=then)
+            if info["state"] == "STOPPED":
+                self._export_now(info, path, [])
+                return
+            ask = Adw.AlertDialog(heading="Stop “{}” to export it?".format(info["name"]),
+                                  body="A device is saved while it is stopped.")
+            ask.add_response("cancel", "Cancel")
+            ask.add_response("stop", "Stop and Export")
+            ask.set_response_appearance("stop", Adw.ResponseAppearance.SUGGESTED)
+            ask.set_default_response("stop")
+            ask.connect("response", lambda _d, r: r == "stop" and self._export_now(info, path, ["--stop"]))
+            ask.present(self)
         Gtk.FileDialog(title="Export “{}”".format(info["name"]),
                        initial_name=paths.safe_name(info["name"], "device") + ".palemu").save(self, None, picked)
+
+    def _export_now(self, info: dict, path: str, extra: list) -> None:
+        self.toast("Exporting “{}”… (a few minutes)".format(info["name"]), timeout=LONG_TOAST_S)
+
+        def then(ok):
+            if ok:
+                self.toast("Saved to {}. It holds the device's sign-ins: keep it private".format(path),
+                           timeout=LONG_TOAST_S)
+        self._cli(info["id"], ["export", info["id"], path] + extra, "Export failed", then=then)
 
     def import_device(self) -> None:
         def picked(dialog, res):

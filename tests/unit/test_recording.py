@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import io
 import os
+import shutil
 import struct
 import tempfile
 import time
@@ -81,6 +82,41 @@ class SegmentTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-ss") + 1], "182.500")
         self.assertEqual(cmd[cmd.index("-t") + 1], "179.900")
         self.assertLess(cmd.index("-ss"), cmd.index("audio.raw"))          # seeks the sound, not the picture
+
+
+class StopTest(unittest.TestCase):
+    def test_a_paused_device_finishes_its_last_segment(self):
+        """Its window closed paused it: screenrecord can only finish its file awake."""
+        import subprocess
+        from palemu.daemon import container, streams, util
+        p = mock.Mock()
+        p.wait.return_value = 0
+        calls = []
+
+        def slow_pkill(*a, **kw):           # lxc-attach into a device that answers late
+            calls.append("finish")
+            raise subprocess.TimeoutExpired("pkill", 10)
+        with mock.patch.object(util, "lxc_state", return_value="FROZEN"), \
+                mock.patch.object(container, "unfreeze", lambda i: calls.append("wake")), \
+                mock.patch.object(container, "freeze", lambda i: calls.append("pause")), \
+                mock.patch.object(streams.subprocess, "run", side_effect=slow_pkill):
+            streams._finish_segment(mock.Mock(id="2"), ["lxc-attach"], p)
+        self.assertEqual(calls, ["wake", "finish", "pause"])
+        p.wait.assert_called_once()                     # a slow pkill doesn't lose the segment
+
+    def test_what_couldn_t_be_joined_is_kept(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work, True)
+        seg = os.path.join(work, "segment-000.mp4")
+        open(seg, "wb").close()
+        rec = {"video": mock.Mock(segments=[(seg, 0.0)]), "audio": mock.Mock(started=0.0, found=True),
+               "work": work, "path": os.path.join(work, "out.mp4"), "since": 0}
+        me = mock.Mock(rec=rec)
+        with mock.patch.object(R, "_assemble", return_value=(False, "No space left on device")), \
+                mock.patch("palemu.session.notices.notify") as notify:
+            R.RecordingMixin.stop_recording(me)
+        self.assertTrue(os.path.exists(seg))
+        self.assertIn(work, notify.call_args.args[1])
 
 
 class SavedFileTest(unittest.TestCase):

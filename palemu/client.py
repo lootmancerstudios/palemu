@@ -147,11 +147,22 @@ class Daemon:
 
     def export_device(self, iid: str, path: str, extras: str) -> int:
         """Save a stopped device into path (created 0600: it holds sign-ins), with the extras
-        tar of the user's controls and macros."""
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
-        with os.fdopen(fd, "wb") as f, open(extras, "rb") as x:
-            return int(self.call("ExportDevice", iid, dbus.types.UnixFd(f), dbus.types.UnixFd(x),
-                                 timeout=LONG_TIMEOUT))
+        tar of the user's controls and macros. Written beside it first: a file already at path (an
+        earlier save) stays as it was until the new one is complete."""
+        part = path + ".part"
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as f, open(extras, "rb") as x:
+                size = int(self.call("ExportDevice", iid, dbus.types.UnixFd(f), dbus.types.UnixFd(x),
+                                     timeout=LONG_TIMEOUT))
+        except BaseException:
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+            raise
+        os.replace(part, path)
+        return size
 
     def import_device(self, path: str, extras_out: str, opts: dict) -> dict:
         with open(path, "rb") as f, open(extras_out, "wb") as x:

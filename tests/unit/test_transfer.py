@@ -256,6 +256,54 @@ class RefusedTest(TempDirs):
         self.assertEqual(m["properties"], {"ro.product.model": "Pixel 7"})
 
 
+class ExportFileTest(TempDirs):
+    """A save over an earlier one: the earlier file stays until the new one is complete."""
+
+    def daemon(self, call):
+        from palemu import client
+        d = client.Daemon.__new__(client.Daemon)
+        d.call = call
+        return d
+
+    def test_a_failed_save_keeps_the_earlier_file(self):
+        from palemu.client import DaemonError
+        path = os.path.join(self.tmp, "Phone.palemu")
+        with open(path, "wb") as f:
+            f.write(b"yesterday's phone")
+        extras = os.path.join(self.tmp, "extras.tar")
+        open(extras, "wb").close()
+
+        def full_disk(*a, **kw):
+            raise DaemonError("No space left on device")
+        with self.assertRaises(DaemonError):
+            self.daemon(full_disk).export_device("2", path, extras)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"yesterday's phone")
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["Phone.palemu", "extras.tar"])
+        self.assertFalse(os.path.exists(path + ".part"))
+
+        def saves(_name, _iid, f, _x, timeout):
+            os.write(f.take(), b"today's phone")
+            return 13
+        self.assertEqual(self.daemon(saves).export_device("2", path, extras), 13)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"today's phone")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+    def test_a_running_device_is_stopped_only_when_asked(self):
+        """The app asks itself and says --stop; without a terminal nobody is asked."""
+        d = mock.Mock()
+        d.get.return_value = {"name": "Farm", "state": "RUNNING"}
+        o = mock.Mock(id="2", file=os.path.join(self.tmp, "x.palemu"), stop=False)
+        with mock.patch.object(cli, "daemon", return_value=d), mock.patch.object(cli.sys.stdin, "isatty",
+                                                                               return_value=False), \
+                mock.patch.object(cli, "stop_session") as stop, self.assertRaises(SystemExit), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            cli.cmd_export(o)
+        self.assertIn("--stop", err.getvalue())
+        stop.assert_not_called()
+
+
 class ExtrasTest(TempDirs):
     def test_only_the_device_s_apps_travel_and_merging_keeps_what_is_here(self):
         cm.save("com.example.game", [cm.Control("tap", 0.5, 0.5, key=57)])

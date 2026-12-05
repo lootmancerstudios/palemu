@@ -9,9 +9,11 @@ waydroid.*.desktop files.
 Registration uses add_service_sync() (the async variant is broken in python3-gbinder); only this
 device's session process can be affected by a stalled call.
 """
+import collections
 import logging
 import shutil
 import subprocess
+import time
 from typing import Callable, Optional
 
 import dbus
@@ -144,6 +146,22 @@ def clipboard_service(sm, x11: bool = False, mode: str = "focus",
 
 # -- notifications ----------------------------------------------------------------------------
 
+NEW_NOTIFICATIONS_MAX = 20          # a minute, per device: an app can't flood the desktop
+IMAGE_SIDE_MAX = 1024
+
+
+def body_text(body: str) -> str:
+    """Android's text as text: notification servers read the body as markup (links, images)."""
+    return body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def image_ok(w: int, h: int, stride: int, alpha: bool, data) -> bool:
+    """A picture the notification server can read: its sizes as the data has them, and not huge."""
+    channels = 4 if alpha else 3
+    return (0 < w <= IMAGE_SIDE_MAX and 0 < h <= IMAGE_SIDE_MAX and stride >= w * channels
+            and len(data) == stride * h)
+
+
 class Notifications:
     """Android's notifications on the desktop, labelled with the device's name; their actions
     go back to Android's listeners."""
@@ -154,6 +172,7 @@ class Notifications:
         self.Callback = t.interfaces.INotificationCallback.INotificationCallback
         self.inst_id = inst_id
         self.inst_name = inst_name
+        self.recent = collections.deque()  # when the last new ones came (NEW_NOTIFICATIONS_MAX)
         self.listeners = []
         self.pending_tokens = {}
         self.signals = []
@@ -230,6 +249,8 @@ class Notifications:
     def _notify(self, replaces_id: int, app_name: str, package_name: str, summary: str, body: str,
                 actions: list, image, category: str, suppress_sound: bool, expire_timeout: int,
                 resident: bool, transient: bool, urgency: int) -> int:
+        if not replaces_id and not self._room_for_one():
+            return self.I.ID_NONE
         hints = {
             "desktop-entry": "palemu.{}".format(self.inst_id),
             "resident": dbus.Boolean(resident),
@@ -239,17 +260,31 @@ class Notifications:
         }
         if category:
             hints["category"] = category
-        if image:
+        if image and image_ok(*image):
             w, h, stride, alpha, data = image
             hints["image-data"] = dbus.Struct([w, h, stride, alpha, 8, 4 if alpha else 3,
                                                dbus.Array(data, signature="y")])
         flat = [s for a in actions for s in a]
         label = "{} ({})".format(app_name or package_name, self.inst_name)
         try:
-            return int(self.proxy.Notify(label, replaces_id, "", summary, body, flat, hints, expire_timeout))
+            return int(self.proxy.Notify(label, replaces_id, "", summary, body_text(body or ""), flat, hints,
+                                         expire_timeout))
         except dbus.DBusException as e:
             log.warning("failed to post notification: %s", e)
             return self.I.ID_NONE
+
+    def _room_for_one(self, now: Optional[float] = None) -> bool:
+        """A new notification (not an update of one shown) within the minute's allowance."""
+        now = time.monotonic() if now is None else now
+        while self.recent and now - self.recent[0] > 60:
+            self.recent.popleft()
+        if len(self.recent) >= NEW_NOTIFICATIONS_MAX:
+            if len(self.recent) == NEW_NOTIFICATIONS_MAX:
+                log.info("%s: too many notifications, holding the rest back for a minute", self.inst_id)
+                self.recent.append(now)         # logged once
+            return False
+        self.recent.append(now)
+        return True
 
     def close(self) -> None:
         for s in self.signals:

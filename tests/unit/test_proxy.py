@@ -347,6 +347,19 @@ class RotationTest(unittest.TestCase):
         # (200, 100) of the landscape picture is (620, 200) of Android's portrait screen
         self.assertEqual((P.fixed_to_float(enter[2]), P.fixed_to_float(enter[3])), (620.0, 200.0))
 
+    def test_controls_land_where_the_mouse_would(self):
+        """Game controls, macros and input sync place touches on the picture as shown: turned, they
+        must reach the same touch point the mouse does, and come back to where they were placed."""
+        s = self.h.s
+        self.turn(1)
+        # the mouse at (200, 100) of the landscape picture touches (620, 200) (test_input_turned_back)
+        x, y = s.view_to_touch(200 / 1280, 100 / 720)
+        self.assertEqual((round(x, 3), round(y, 3)), (620.0, 200.0))
+        for fx, fy in ((0.9, 0.2), (0.1, 0.95), (0.5, 0.5)):
+            tx, ty = s.view_to_touch(fx, fy)
+            self.assertEqual(s._finger_clamp(tx, ty), (tx, ty))         # inside Android's display
+            self.assertEqual(tuple(round(v, 6) for v in s.touch_to_view(tx, ty)), (fx, fy))
+
     def test_android11_pointer_stays_turned(self):
         """Android 11's mouse takes positions in the turned frame; touches are still turned back."""
         self.h.s.cfg.logical_pointer = True

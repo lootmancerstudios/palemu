@@ -89,6 +89,8 @@ class LifecycleMixin:
                 return
             with self.locks[iid]:
                 inst = Instance.load(iid)
+                if inst.cfg["instance"].get("set_up") == "true":
+                    return              # a wait from before a restart got there first
                 container.finish_setup(inst)
                 inst.cfg["instance"]["set_up"] = "true"
                 inst.save()
@@ -103,6 +105,8 @@ class LifecycleMixin:
                 return
             time.sleep(ID_RESET_DELAY_S)
             with self.locks[iid]:
+                if Instance.load(iid).cfg["instance"].get("pending_id_reset") != "true":
+                    return              # a wait from before a restart got there first
                 res = storage.reset_ids_online(iid)
                 inst = Instance.load(iid)
                 inst.cfg["instance"]["pending_id_reset"] = "false"
@@ -185,6 +189,8 @@ class LifecycleMixin:
                 container.cleanup(inst)  # #0 didn't come back: give stock Waydroid back
                 raise
             self.start_helper(Instance.load(iid))
+            # a restart during the first boot ends the waits the start began: begin them again
+            self._after_start(Instance.load(iid))
         finally:
             self.picked.discard(iid)
             self.set_transient(iid, None)

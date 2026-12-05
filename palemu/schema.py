@@ -146,7 +146,10 @@ def _zoom(v) -> str:
     s = str(v).strip().lower().rstrip("%")
     if s in ("", "auto"):
         return "auto"
-    n = int(round(float(s)))
+    try:
+        n = int(round(float(s)))
+    except (OverflowError, ValueError):     # "inf", "nan", words
+        n = 0
     if n < 25 or n > 200:
         raise ValueError("zoom must be auto or 25-200 (%)")
     return str(n)

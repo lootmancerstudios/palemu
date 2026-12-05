@@ -673,13 +673,15 @@ def main() -> int:
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     dbus.mainloop.glib.threads_init()
     bus = dbus.SystemBus()
-    mgr = Manager(bus)
-    mgr.reconcile()
+    # the name first: a second daemon (started by hand) must leave before it cleans up what the
+    # running one is doing (clones being filled, devices starting). Calls wait for the main loop.
     try:
         name = dbus.service.BusName(paths.DBUS_NAME, bus, do_not_queue=True)  # noqa: F841
     except dbus.exceptions.NameExistsException:
         log.error("another palemu daemon is running")
         return 1
+    mgr = Manager(bus)
+    mgr.reconcile()
     mgr.watch_states()
     loop = GLib.MainLoop()
     signal_add(signal.SIGTERM, loop.quit)

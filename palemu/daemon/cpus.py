@@ -4,6 +4,7 @@
 Emulator checks read /proc/cpuinfo for intel, amd or hypervisor, so each device sees an ARM64
 phone's instead (lxcconf.py binds it, fixes.py puts it over Houdini's templates).
 """
+import math
 import os
 import threading
 
@@ -100,7 +101,8 @@ def cpu_count(inst: Instance, cpuset: str = "") -> int:
     if cpuset:
         return max(1, len(lxcconfig.parse_cpus(cpuset)))
     try:
-        return max(1, int(round(float(inst.get("cpus")))))
+        # as many as pick_cpus pins for it: a part of a core is a whole one
+        return max(1, math.ceil(float(inst.get("cpus"))))
     except ValueError:
         return 4
 

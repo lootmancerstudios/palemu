@@ -10,7 +10,7 @@ import os
 from typing import BinaryIO, Optional
 
 from ..instance import Instance, sound_name
-from .cpus import HOUDINI_FEATURES, cpu_count, cpuinfo_text
+from .cpus import HOUDINI_FEATURES, cpu_count, cpuinfo_text, pinned_cpus
 from .util import bind_mount, log, open_file_beneath
 
 
@@ -291,8 +291,10 @@ def fix_property_contexts(inst: Instance) -> None:
 
 def fix_cpuinfo(inst: Instance) -> None:
     """Bind the fake ARM64 cpuinfo over Houdini's cpuinfo templates in /system/etc (cpus.py)."""
+    # the CPUs this start pinned it to (its LXC config is written first), as /proc/cpuinfo shows
+    count = cpu_count(inst, ",".join(map(str, pinned_cpus(inst))))
     for name, features in HOUDINI_FEATURES.items():
-        data = cpuinfo_text(cpu_count(inst), features).encode()
+        data = cpuinfo_text(count, features).encode()
         try:
             src = open_file_beneath(inst.rootfs, "system/etc/" + name)
         except (FileNotFoundError, ValueError):

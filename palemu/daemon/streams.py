@@ -208,19 +208,40 @@ def record_screen(inst: Instance, fd: int, stop) -> None:
             while p.poll() is None and not stop.is_set() and not gone.poll(0):
                 time.sleep(0.2)
             if p.poll() is None:
-                # SIGINT: screenrecord finishes its file (killing lxc-attach wouldn't reach it)
-                subprocess.run(base + ["/system/bin/pkill", "-INT", "-x", "screenrecord"],
-                               stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
-                try:
-                    p.wait(timeout=STOP_WAIT_S)
-                except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait()
+                _finish_segment(inst, base, p)
             pid = container_pid(inst.id)
             if pid is None or not _send_segment(pid, fd, start):
                 return
     finally:
         os.close(fd)
+
+
+def _finish_segment(inst: Instance, base: list, p: subprocess.Popen) -> None:
+    """screenrecord asked to end its file. A paused device (its window closed) can't: it is woken
+    for that, then paused again, or the segment (up to three minutes) would be lost."""
+    from .container import freeze, unfreeze
+    from .util import lxc_state
+    paused = lxc_state(inst.id) in ("FROZEN", "FREEZING")
+    try:
+        if paused:
+            unfreeze(inst)
+        # SIGINT: screenrecord finishes its file (killing lxc-attach wouldn't reach it)
+        try:
+            subprocess.run(base + ["/system/bin/pkill", "-INT", "-x", "screenrecord"],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
+        except subprocess.TimeoutExpired:
+            log.warning("%s: couldn't ask screenrecord to finish", inst.id)
+        try:
+            p.wait(timeout=STOP_WAIT_S)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    finally:
+        if paused:
+            try:
+                freeze(inst)
+            except Exception:  # noqa: BLE001  it stays awake: better than a lost recording
+                log.warning("%s: couldn't pause it again after the recording", inst.id)
 
 
 def _send_segment(pid: int, fd: int, start: float) -> bool:

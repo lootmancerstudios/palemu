@@ -102,6 +102,7 @@ def _instance_commands(sub) -> None:
     c = sub.add_parser("export", help="save a device to one file, to keep or move to another PC")
     c.add_argument("id")
     c.add_argument("file", nargs="?", help="where (default ~/<name>.palemu)")
+    c.add_argument("--stop", action="store_true", help="stop the device first if it runs, without asking")
     c.set_defaults(fn=cmd_export)
 
     c = sub.add_parser("import", help="make a device from an exported file")

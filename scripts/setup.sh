@@ -690,6 +690,8 @@ if [ "$UPDATE" = 1 ]; then
     if [ "$CHECK" = 1 ]; then
         echo "    would leave your devices as they are"
     else
+        # for Palemu's window, which offers to restart once the update is complete, not before
+        mkdir -p "$(dirname "$LOG")" && touch "$(dirname "$LOG")/updated" || true
         echo "    $APP is updated. If its window is open, restart it from there to use the new version."
     fi
     exit 0
