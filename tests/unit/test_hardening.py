@@ -286,40 +286,6 @@ class CloneOrderTest(unittest.TestCase):
         self.assertIn("copy /x/2/overlay_rw", order)
 
 
-class NotificationTest(unittest.TestCase):
-    """Android's notifications are an app's words: shown as text, with a picture the server can
-    read, and not so many that they flood the desktop."""
-
-    def notifications(self):
-        from palemu.session import services
-        n = services.Notifications.__new__(services.Notifications)
-        n.inst_id, n.inst_name, n.I = "2", "Farm", types.SimpleNamespace(ID_NONE=0)
-        n.recent = __import__("collections").deque()
-        n.proxy = mock.Mock()
-        n.proxy.Notify.return_value = 7
-        return services, n
-
-    def post(self, n, replaces=0, body="hi", image=None):
-        return n._notify(replaces, "Game", "com.game", "Title", body, [], image, "", False, -1, False, False, 1)
-
-    def test_text_and_pictures(self):
-        services, n = self.notifications()
-        self.post(n, body='<a href="https://x">claim</a> & win')
-        self.assertEqual(n.proxy.Notify.call_args.args[4], '&lt;a href="https://x"&gt;claim&lt;/a&gt; &amp; win')
-        self.post(n, image=(2, 2, 8, True, b"\0" * 16))
-        self.assertIn("image-data", n.proxy.Notify.call_args.args[6])
-        self.post(n, image=(4096, 4096, 16, True, b"\0" * 16))            # sizes the data doesn't have
-        self.assertNotIn("image-data", n.proxy.Notify.call_args.args[6])
-
-    def test_a_flood_is_held_back_but_updates_go_on(self):
-        services, n = self.notifications()
-        shown = [self.post(n) for _ in range(services.NEW_NOTIFICATIONS_MAX + 5)]
-        self.assertEqual(shown.count(0), 5)
-        self.assertEqual(self.post(n, replaces=7), 7)                    # a progress bar moving
-        n.recent.clear()                                                 # a minute later
-        self.assertEqual(self.post(n), 7)
-
-
 class CopyIntoGuardTest(unittest.TestCase):
     """A guarded data dir is a directory bound onto itself: os.path.ismount() can't see that."""
 
@@ -440,6 +406,40 @@ class CloneSignOutTest(unittest.TestCase):
                                else res["clear"] if "clear" in cmd else mock.Mock(stdout="")):
             with self.assertRaises(RuntimeError):
                 storage.reset_ids_online("2")
+
+
+class NotificationTest(unittest.TestCase):
+    """Android's notifications are an app's words: shown as text, with a picture the server can
+    read, and not so many that they flood the desktop."""
+
+    def notifications(self):
+        from palemu.session import services
+        n = services.Notifications.__new__(services.Notifications)
+        n.inst_id, n.inst_name, n.I = "2", "Farm", types.SimpleNamespace(ID_NONE=0)
+        n.recent = __import__("collections").deque()
+        n.proxy = mock.Mock()
+        n.proxy.Notify.return_value = 7
+        return services, n
+
+    def post(self, n, replaces=0, body="hi", image=None):
+        return n._notify(replaces, "Game", "com.game", "Title", body, [], image, "", False, -1, False, False, 1)
+
+    def test_text_and_pictures(self):
+        services, n = self.notifications()
+        self.post(n, body='<a href="https://x">claim</a> & win')
+        self.assertEqual(n.proxy.Notify.call_args.args[4], '&lt;a href="https://x"&gt;claim&lt;/a&gt; &amp; win')
+        self.post(n, image=(2, 2, 8, True, b"\0" * 16))
+        self.assertIn("image-data", n.proxy.Notify.call_args.args[6])
+        self.post(n, image=(4096, 4096, 16, True, b"\0" * 16))            # sizes the data doesn't have
+        self.assertNotIn("image-data", n.proxy.Notify.call_args.args[6])
+
+    def test_a_flood_is_held_back_but_updates_go_on(self):
+        services, n = self.notifications()
+        shown = [self.post(n) for _ in range(services.NEW_NOTIFICATIONS_MAX + 5)]
+        self.assertEqual(shown.count(0), 5)
+        self.assertEqual(self.post(n, replaces=7), 7)                    # a progress bar moving
+        n.recent.clear()                                                 # a minute later
+        self.assertEqual(self.post(n), 7)
 
 
 if __name__ == "__main__":
