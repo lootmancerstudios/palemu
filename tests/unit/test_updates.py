@@ -105,7 +105,20 @@ class InstallTest(unittest.TestCase):
     def test_the_install_command_fetches_that_release_with_curl_or_wget(self):
         cmd = updates.install_command("0.7.6")
         url = "https://github.com/lootmancerstudios/palemu/releases/download/v0.7.6/install.sh"
-        self.assertEqual(cmd, "{{ curl -sSfL {0} || wget -qO- {0}; }} | sh".format(url))
+        self.assertEqual(cmd, "{{ curl -sSfL {0} || wget -qO- {0}; }} | sh -s -- --update".format(url))
+
+    def test_the_version_installed_is_read_from_the_files(self):
+        """A window still running the version before an update sees the one installed under it."""
+        with tempfile.TemporaryDirectory() as d:
+            init = os.path.join(d, "__init__.py")
+            with open(init, "w") as f:
+                f.write('"""Palemu."""\nHOMEPAGE = "x"\n__version__ = "0.8.0"\n')
+            self.assertEqual(updates.installed(init), "0.8.0")
+            with open(init, "w") as f:
+                f.write("half written")
+            self.assertEqual(updates.installed(init), updates.__version__)
+        self.assertEqual(updates.installed(os.path.join(d, "gone.py")), updates.__version__)
+        self.assertEqual(updates.installed(), updates.__version__)     # these files, this version
 
     def test_a_terminal_that_stays_open_at_the_end(self):
         installed = {"gnome-terminal": "/usr/bin/gnome-terminal", "xterm": "/usr/bin/xterm"}

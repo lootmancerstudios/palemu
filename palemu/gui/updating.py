@@ -29,8 +29,10 @@ def look(force: bool, then: Callable[[Optional[str]], None], max_age: float = up
     threading.Thread(target=run, daemon=True, name="update-check").start()
 
 
-def confirm(parent: Gtk.Widget, version: str, running: int) -> None:
-    """Ask before installing version; running: how many devices it would stop."""
+def confirm(parent: Gtk.Widget, version: str, running: int,
+            started: Optional[Callable[[], None]] = None) -> None:
+    """Ask before installing version; running: how many devices it would stop; started() once
+    its terminal is open."""
     body = "A terminal opens and installs it; it asks for your password there."
     if running:
         body += " {} running now will stop while Palemu restarts.".format(
@@ -40,21 +42,24 @@ def confirm(parent: Gtk.Widget, version: str, running: int) -> None:
         dlg.add_response(rid, label)
     dlg.set_response_appearance("update", Adw.ResponseAppearance.SUGGESTED)
     dlg.set_default_response("update")
-    dlg.connect("response", lambda _d, answer: _answer(parent, answer, version))
+    dlg.connect("response", lambda _d, answer: _answer(parent, answer, version, started))
     dlg.present(parent)
 
 
-def _answer(parent: Gtk.Widget, answer: str, version: str) -> None:
+def _answer(parent: Gtk.Widget, answer: str, version: str, started: Optional[Callable[[], None]]) -> None:
     if answer == "notes":
         Gtk.UriLauncher.new(updates.notes_url(version)).launch(parent.get_root(), None, None, None)
     elif answer == "update":
-        install(parent, version)
+        install(parent, version, started)
 
 
-def install(parent: Gtk.Widget, version: str) -> None:
-    """A terminal running version's installer, or the command to copy when there's no terminal."""
+def install(parent: Gtk.Widget, version: str, started: Optional[Callable[[], None]] = None) -> None:
+    """A terminal running version's installer, or the command to copy when there's no terminal;
+    started() either way, as the command may be run from the copy."""
     command = updates.install_command(version)
     argv = updates.terminal_argv(command)
+    if started:
+        started()
     if argv:
         try:
             subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL,

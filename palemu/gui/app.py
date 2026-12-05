@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """GTK4/libadwaita instance manager."""
+import os
 import sys
 
 import gi
@@ -16,6 +17,7 @@ class Application(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.win = None
+        self.restart_after = False    # set by the update banner: start again once closed, as installed now
 
     def do_activate(self) -> None:
         """One main window, with the app menu's actions, raised on each activation."""
@@ -53,7 +55,23 @@ class Application(Adw.Application):
 
 def main() -> int:
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
-    return Application().run(sys.argv[:1])
+    app = Application()
+    rc = app.run(sys.argv[:1])
+    if app.restart_after:
+        restart(app)
+    return rc
+
+
+def restart(app: Gio.Application, execv=os.execv) -> None:
+    """Start this window again, the same way it was started, with the files installed now. Its
+    name on the session bus is let go first, or the new one would hand itself to this one."""
+    conn = app.get_dbus_connection()
+    if conn is not None:
+        try:
+            conn.close_sync(None)
+        except GLib.Error:
+            pass
+    execv(sys.executable, list(sys.orig_argv))
 
 
 if __name__ == "__main__":

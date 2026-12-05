@@ -9,6 +9,8 @@
 #                                       beside yours. Without this the kernel is never touched
 #   sh scripts/setup.sh --verbose       show what the package manager prints (it goes to a log)
 #   sh scripts/setup.sh --no-test       don't start a device at the end to see that Android runs
+#   sh scripts/setup.sh --update        updating Palemu (its Update button, `palemu update`): leave
+#                                       the devices alone, neither creating nor starting one
 #
 # Supported: Ubuntu 24.04, 25.10 and 26.04 (and their flavours), Arch Linux and its derivatives
 # (CachyOS, EndeavourOS, Manjaro). GPUs: AMD, Intel and NVIDIA (proprietary driver).
@@ -55,6 +57,7 @@ CHECK=0
 WITH_KERNEL=0
 VERBOSE=0
 TEST=1
+UPDATE=0
 for a in "$@"; do
     case "$a" in
         --yes|-y) YES=1 ;;
@@ -62,7 +65,8 @@ for a in "$@"; do
         --with-kernel) WITH_KERNEL=1 ;;
         --verbose) VERBOSE=1 ;;
         --no-test) TEST=0 ;;
-        -h|--help) sed -n '4,22p' "$0"; exit 0 ;;
+        --update) UPDATE=1; TEST=0 ;;
+        -h|--help) sed -n '4,24p' "$0"; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done
@@ -672,6 +676,18 @@ if [ "$REBOOT" = 1 ]; then
     note "restart the computer to start the new kernel, then run this again to finish:"
     printf '      sh %s\n' "$0"
     finished=1
+    exit 0
+fi
+
+# An update leaves the devices as they are: none is created, and none is started to try Android
+if [ "$UPDATE" = 1 ]; then
+    finished=1
+    step "Done"
+    if [ "$CHECK" = 1 ]; then
+        echo "    would leave your devices as they are"
+    else
+        echo "    $APP is updated. If its window is open, restart it from there to use the new version."
+    fi
     exit 0
 fi
 
