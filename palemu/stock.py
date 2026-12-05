@@ -194,13 +194,18 @@ def read_prop_file(path: str, key: str) -> str:
     """A property's value in a build.prop-style file, or ""."""
     try:
         with open(path) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                k, _, v = line.partition("=")
-                if k == key:
-                    return v
+            return prop_in(f, key)
     except OSError:
-        pass
+        return ""
+
+
+def prop_in(lines, key: str) -> str:
+    """A property's value among build.prop-style lines, or ""."""
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        k, _, v = line.partition("=")
+        if k == key:
+            return v
     return ""

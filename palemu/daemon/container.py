@@ -105,7 +105,7 @@ def _stage_session(inst: Instance, session_in: dict, uid: int, mode: str) -> Non
     container's config binds in: Wayland, PulseAudio if any, and Venus for NVIDIA."""
     stage = paths.staging_dir(inst.id)
     umount_tree(stage)
-    os.makedirs(stage, mode=0o755, exist_ok=True)
+    private_stage(stage)
     wl = os.path.join(stage, "wayland-0")
     stage_socket(session_in["wayland_socket"], wl, uid)
     pulse = ""
@@ -122,6 +122,15 @@ def _stage_session(inst: Instance, session_in: dict, uid: int, mode: str) -> Non
         stage_dir(session_in.get("venus_dir", ""), venus, uid)
     write_atomic(os.path.join(inst.lxc_dir, "config_session"),
                  lxcconfig.session_entries(wl, pulse, inst.data_dir, venus))
+
+
+def private_stage(stage: str) -> None:
+    """The staging dir and the one above it, root's alone: the sockets bound there are the user's
+    desktop and sound, which no other account may reach (LXC, as root, binds them in)."""
+    os.makedirs(stage, mode=0o700, exist_ok=True)
+    for d in (os.path.dirname(stage), stage):
+        os.chown(d, 0, 0, follow_symlinks=False)
+        os.chmod(d, 0o700)
 
 
 def _match_shader_caches(inst: Instance, key: str) -> None:

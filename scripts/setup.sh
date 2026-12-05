@@ -398,9 +398,13 @@ waydroid_key() {
     fi
     TMPKEY="$(mktemp)"
     fetch "$WAYDROID_KEY_URL" "$TMPKEY" || { rm -f "$TMPKEY"; die "couldn't download Waydroid's signing key"; }
-    FPR="$(gpg --show-keys --with-colons "$TMPKEY" 2>/dev/null | awk -F: '$1 == "fpr" {print $10; exit}')"
-    [ "$FPR" = "$WAYDROID_KEY_FPR" ] || { rm -f "$TMPKEY"; die "Waydroid's signing key isn't the expected one
-    (got ${FPR:-nothing}, expected $WAYDROID_KEY_FPR): not adding the repository"; }
+    # the file becomes the keyring apt trusts for that repository: it must hold Waydroid's key and
+    # nothing else (a second key in it could sign packages too)
+    KEYS="$(gpg --show-keys --with-colons "$TMPKEY" 2>/dev/null)"
+    COUNT="$(echo "$KEYS" | grep -c '^pub:')" || true
+    FPR="$(echo "$KEYS" | awk -F: '$1 == "fpr" {print $10; exit}')"
+    [ "$COUNT" = 1 ] && [ "$FPR" = "$WAYDROID_KEY_FPR" ] || { rm -f "$TMPKEY"; die "Waydroid's signing key isn't the expected one
+    (got ${FPR:-nothing} and $COUNT key(s), expected only $WAYDROID_KEY_FPR): not adding the repository"; }
     sudo install -Dm644 "$TMPKEY" "$WAYDROID_KEYRING"
     rm -f "$TMPKEY"
 }

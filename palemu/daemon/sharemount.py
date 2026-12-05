@@ -148,8 +148,13 @@ def take_out() -> None:
 def put_in(tree: int, android_id: int) -> None:
     try:
         os.mkdir(LOWER, 0o770)
-        os.chown(LOWER, android_id, MEDIA_RW)
-        os.chmod(LOWER, 0o2770)
+        # through what was made: the media provider may swap the path for a link meanwhile
+        made = os.open(LOWER, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            os.fchown(made, android_id, MEDIA_RW)
+            os.fchmod(made, 0o2770)
+        finally:
+            os.close(made)
     except FileExistsError:
         pass
     except OSError as e:
