@@ -9,19 +9,22 @@
 #   - an nftables table named "palemu" (never "lxc")
 #
 # What instances may do:
-#   - reach the internet and the LAN (masqueraded as the host)
+#   - reach the internet (masqueraded as the host), but no private address: not the home network
+#     (router, NAS, printers), not a VPN's or Tailscale's network, not containers on the host
 #   - ask the host for DHCP and DNS; nothing else on the host
 #   - nothing reaches an instance unless it asked (the LAN can't reach its adb port)
 #   - with isolation on, instances can't reach each other, on the bridge or through the host
 #
-# Usage: palemu-net.sh {setup|teardown|refresh|run-dnsmasq|start-dnsmasq|reload|close-firewall}
+# Usage: palemu-net.sh {setup|teardown|refresh|run-dnsmasq|start-dnsmasq|reload|close-firewall|rules}
 #   setup           create the bridge and firewall rules
 #   teardown        remove firewall rules and the bridge
-#   refresh         put back firewall rules a reload of the host's firewall dropped
+#   refresh         put back firewall rules a reload of the host's firewall dropped: each chain
+#                   replaced in one step, so nothing is let through meanwhile
 #   run-dnsmasq     exec dnsmasq in the foreground (for a systemd service)
 #   start-dnsmasq   start dnsmasq in the background (no systemd)
 #   reload          make a running dnsmasq re-read the static hosts file
 #   close-firewall  remove the rules the daemon added to the host's own nftables tables
+#   rules {iptables|nft}  print the rules setup and refresh apply
 #
 # Configuration comes from the environment (normally an EnvironmentFile
 # written by the daemon); every variable has a default.
@@ -42,6 +45,11 @@
 CH_IN=PLM-INPUT
 CH_FWD=PLM-FORWARD
 CH_NAT=PLM-POSTROUTING
+
+# Where devices may not go: private addresses (the home network, and the networks of VPNs and
+# containers, RFC 1918), carrier-grade NAT (Tailscale), link-local and multicast. The devices' own
+# subnet is one of these; traffic between devices is decided before (between_instances).
+PRIVATE_NETS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 224.0.0.0/4"
 
 # The host's default iptables, as Docker, ufw and libvirt use: with both backends present, rules in
 # the other one can't help, since a DROP in either backend wins (Docker's FORWARD policy on Arch).
@@ -103,27 +111,37 @@ new_chain() {
     ipt -t "$1" -N "$2" 2>/dev/null || ipt -t "$1" -F "$2"
 }
 
+# Our chains, as iptables-restore reads them. With --noflush, a chain named here is created or
+# emptied and filled again within its table's COMMIT: one step, never a moment without the rules.
+ipt_rules() {
+    echo "*filter"
+    echo ":$CH_IN - [0:0]"
+    echo "-A $CH_IN -p udp --dport 67 -j ACCEPT"
+    echo "-A $CH_IN -d $PLM_ADDR -p udp --dport 53 -j ACCEPT"
+    echo "-A $CH_IN -d $PLM_ADDR -p tcp --dport 53 -j ACCEPT"
+    echo "-A $CH_IN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+    echo "-A $CH_IN -j DROP"
+    echo ":$CH_FWD - [0:0]"
+    echo "-A $CH_FWD -i $PLM_BRIDGE -o $PLM_BRIDGE -j $(between_instances)"
+    for net in $PRIVATE_NETS; do
+        echo "-A $CH_FWD -i $PLM_BRIDGE -d $net -j REJECT"
+    done
+    echo "-A $CH_FWD -i $PLM_BRIDGE -j ACCEPT"
+    echo "-A $CH_FWD -o $PLM_BRIDGE -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+    echo "-A $CH_FWD -o $PLM_BRIDGE -j DROP"
+    echo "COMMIT"
+    echo "*nat"
+    echo ":$CH_NAT - [0:0]"
+    echo "-A $CH_NAT -s $PLM_NETWORK ! -d $PLM_NETWORK -j MASQUERADE"
+    echo "COMMIT"
+}
+
 ipt_up() {
-    new_chain filter "$CH_IN"
-    ipt -A "$CH_IN" -p udp --dport 67 -j ACCEPT
-    ipt -A "$CH_IN" -p udp --dport 53 -j ACCEPT
-    ipt -A "$CH_IN" -p tcp --dport 53 -j ACCEPT
-    ipt -A "$CH_IN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-    ipt -A "$CH_IN" -j DROP
-
-    new_chain filter "$CH_FWD"
-    ipt -A "$CH_FWD" -i "$PLM_BRIDGE" -o "$PLM_BRIDGE" -j "$(between_instances)"
-    ipt -A "$CH_FWD" -i "$PLM_BRIDGE" -j ACCEPT
-    ipt -A "$CH_FWD" -o "$PLM_BRIDGE" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-    ipt -A "$CH_FWD" -o "$PLM_BRIDGE" -j DROP
-
-    new_chain nat "$CH_NAT"
-    ipt -t nat -A "$CH_NAT" -s "$PLM_NETWORK" ! -d "$PLM_NETWORK" -j MASQUERADE
-
-    ensure_jump filter INPUT -i "$PLM_BRIDGE" -j "$CH_IN"
-    ensure_jump filter FORWARD -o "$PLM_BRIDGE" -j "$CH_FWD"
-    ensure_jump filter FORWARD -i "$PLM_BRIDGE" -j "$CH_FWD"
-    ensure_jump nat POSTROUTING -s "$PLM_NETWORK" -j "$CH_NAT"
+    ipt_rules | "${IPTABLES_BIN}-restore" $IPT_LOCK --noflush || return 1
+    ensure_jump filter INPUT -i "$PLM_BRIDGE" -j "$CH_IN" || return 1
+    ensure_jump filter FORWARD -o "$PLM_BRIDGE" -j "$CH_FWD" || return 1
+    ensure_jump filter FORWARD -i "$PLM_BRIDGE" -j "$CH_FWD" || return 1
+    ensure_jump nat POSTROUTING -s "$PLM_NETWORK" -j "$CH_NAT" || return 1
 }
 
 ipt_down() {
@@ -136,6 +154,10 @@ ipt_down() {
         ipt -t "$1" -F "$2" 2>/dev/null || true
         ipt -t "$1" -X "$2" 2>/dev/null || true
     done
+    ipt_old_down
+}
+
+ipt_old_down() {
     # Rules earlier versions added straight to the built-in chains
     for proto in udp tcp; do
         for port in 67 53; do
@@ -151,17 +173,21 @@ ipt_down() {
 
 # --- nftables -----------------------------------------------------------------------------
 
-nft_setup() {
+# One nft run is one transaction: the tables are emptied and filled again in one step
+nft_rules() {
     verdict="$(between_instances | tr 'A-Z' 'a-z')"
-    nft "add table inet ${PLM_NFT_TABLE};
+    private="$(echo $PRIVATE_NETS | sed 's/ /, /g')"
+    echo "add table inet ${PLM_NFT_TABLE};
 flush table inet ${PLM_NFT_TABLE};
 add chain inet ${PLM_NFT_TABLE} input { type filter hook input priority 0; };
-add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} udp dport { 53, 67 } accept;
-add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} tcp dport 53 accept;
+add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} udp dport 67 accept;
+add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} ip daddr ${PLM_ADDR} udp dport 53 accept;
+add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} ip daddr ${PLM_ADDR} tcp dport 53 accept;
 add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} ct state established,related accept;
 add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} drop;
 add chain inet ${PLM_NFT_TABLE} forward { type filter hook forward priority 0; };
 add rule inet ${PLM_NFT_TABLE} forward iifname ${PLM_BRIDGE} oifname ${PLM_BRIDGE} ${verdict};
+add rule inet ${PLM_NFT_TABLE} forward iifname ${PLM_BRIDGE} ip daddr { ${private} } reject;
 add rule inet ${PLM_NFT_TABLE} forward iifname ${PLM_BRIDGE} accept;
 add rule inet ${PLM_NFT_TABLE} forward oifname ${PLM_BRIDGE} ct state established,related accept;
 add rule inet ${PLM_NFT_TABLE} forward oifname ${PLM_BRIDGE} drop;
@@ -169,6 +195,10 @@ add table ip ${PLM_NFT_TABLE};
 flush table ip ${PLM_NFT_TABLE};
 add chain ip ${PLM_NFT_TABLE} postrouting { type nat hook postrouting priority 100; };
 add rule ip ${PLM_NFT_TABLE} postrouting ip saddr ${PLM_NETWORK} ip daddr != ${PLM_NETWORK} counter masquerade"
+}
+
+nft_setup() {
+    nft "$(nft_rules)"
 }
 
 nft_teardown() {
@@ -195,10 +225,10 @@ close_firewall() {
 # ufw, Docker restarting) can drop any of it.
 firewall_up() {
     if use_nft; then
-        nft_setup
+        nft_setup || return 1
     else
-        ipt_down
-        ipt_up
+        ipt_old_down
+        ipt_up || return 1
     fi
     # firewalld rejects DHCP, DNS and forwarding on interfaces it doesn't know (its default zone):
     # put the bridge in "trusted", as Docker and libvirt put theirs in zones of their own. Our input
@@ -300,7 +330,7 @@ teardown() {
 
 refresh() {
     [ -f "${PLM_VARRUN}/network_up" ] && [ -d "/sys/class/net/${PLM_BRIDGE}" ] || return 0
-    firewall_up
+    firewall_up || { echo "couldn't put palemu's firewall rules back" >&2; exit 1; }
 }
 
 run_dnsmasq() {
@@ -334,8 +364,9 @@ case "$1" in
     start-dnsmasq) run_dnsmasq ;;
     reload) reload ;;
     close-firewall) close_firewall ;;
+    rules) if [ "$2" = nft ]; then nft_rules; else ipt_rules; fi ;;
     *)
-        echo "Usage: $0 {setup|teardown|refresh|run-dnsmasq|start-dnsmasq|reload|close-firewall}" >&2
+        echo "Usage: $0 {setup|teardown|refresh|run-dnsmasq|start-dnsmasq|reload|close-firewall|rules}" >&2
         exit 2
         ;;
 esac
