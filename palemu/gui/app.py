@@ -58,19 +58,13 @@ def main() -> int:
     app = Application()
     rc = app.run(sys.argv[:1])
     if app.restart_after:
-        restart(app)
+        restart()
     return rc
 
 
-def restart(app: Gio.Application, execv=os.execv) -> None:
-    """Start this window again, the same way it was started, with the files installed now. Its
-    name on the session bus is let go first, or the new one would hand itself to this one."""
-    conn = app.get_dbus_connection()
-    if conn is not None:
-        try:
-            conn.close_sync(None)
-        except GLib.Error:
-            pass
+def restart(execv=os.execv) -> None:
+    """Start this window again, the same way it was started, with the files installed now. run()
+    has returned: the app has already let go of its name on the session bus."""
     execv(sys.executable, list(sys.orig_argv))
 
 

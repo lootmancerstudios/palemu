@@ -225,6 +225,28 @@ def gc(in_use) -> None:
             if d not in keep:
                 log.info("removing unused image set %s", d)
                 shutil.rmtree(image_dir(d), ignore_errors=True)
+        _sweep_unfinished()
+
+
+def _sweep_unfinished() -> None:
+    """What an interrupted download or copy left (install's <set>.tmp, the stock copy's
+    <set>.stock.tmp): gigabytes available() never lists. Only while no install runs, as it would be
+    using its own; the stock copy works under `lock`, which the caller holds."""
+    if not _install_lock.acquire(blocking=False):
+        return
+    try:
+        try:
+            names = os.listdir(paths.IMAGES_DIR)
+        except FileNotFoundError:
+            return
+        for name in names:
+            p = os.path.join(paths.IMAGES_DIR, name)
+            if name.endswith(".tmp") and not name.startswith("current") and os.path.isdir(p) \
+                    and not os.path.islink(p):
+                log.info("removing an unfinished image download (%s)", name)
+                shutil.rmtree(p, ignore_errors=True)
+    finally:
+        _install_lock.release()
 
 
 # -- Android versions (catalog) -----------------------------------------------------------

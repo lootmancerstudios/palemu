@@ -81,6 +81,11 @@ class HelperMixin:
                 return False
             self.apply_action(iid, inst.get("idle_action"))
         elif word == "reboot":
+            if self.transient.get(iid):
+                return False    # already restarting (the watcher saw it stop first), or stopping
+            # restarting from now: the watcher, seeing the container stop meanwhile, must not
+            # start it a second time (stopped_alone counts only instances with no transient state)
+            self.set_transient(iid, "STARTING")
             self.run_logged(iid, lambda: self._restart(iid))
         elif word == "upgrade":
             log.warning("%s: in-Android OTA upgrade refused (images are shared); "

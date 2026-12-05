@@ -347,6 +347,8 @@ class QuietAndTestedTest(SetupBase):
         self.assertNotIn("Your first Android device", self.out)
         self.assertNotIn("Trying it out", self.out)
         self.assertIn("Palemu is updated. If its window is open, restart it from there", self.out)
+        # Palemu's window offers the restart once this is there (updates.update_finished_at)
+        self.assertTrue((self.t / "home" / ".cache" / "palemu" / "updated").exists())
         self.assertEqual(self.run_setup("--update", "--check"), 0, self.out)
         self.assertIn("would leave your devices as they are", self.out)
         self.assertNotIn("would start your device", self.out)

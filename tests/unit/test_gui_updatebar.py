@@ -2,6 +2,7 @@
 """The main window's update banner: a newer Palemu out, then installed under the window, which
 offers to restart into it."""
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -61,14 +62,28 @@ class UpdateBannerTest(unittest.TestCase):
         self.assertTrue(app.restart_after)
         app.quit.assert_called_once_with()
 
+    def test_asked_while_offline_leaves_the_bar_as_it_was(self):
+        w = self.window()
+        with self.installed(updatebar.updates.__version__):
+            w._show_update("99.0", told=False)
+            w._show_update(None, told=True)                 # ⋮ → Check, and GitHub didn't answer
+        self.assertTrue(w.banner.get_revealed())
+        self.assertIn("Couldn't reach GitHub", w.toasted)
+
     def test_watching_stops_once_it_is_installed(self):
         w = self.window()
         with mock.patch.object(updatebar.GLib, "timeout_add_seconds", return_value=7) as timeout:
             w._watch_install()
         look = timeout.call_args.args[1]
-        with self.installed(updatebar.updates.__version__):
+        done = mock.patch.object(updatebar.updates, "update_finished_at", return_value=time.time() + 60)
+        with self.installed(updatebar.updates.__version__), done:
             self.assertTrue(look())                     # not yet: look again
-        with self.installed("99.0"):
+        # the new files are in, but setup is still at work: not yet either
+        with self.installed("99.0"), mock.patch.object(updatebar.updates, "update_finished_at", return_value=0.0):
+            self.assertTrue(look())
+            w.notify("is-active")                       # nor when the window comes to the front
+        self.assertNotEqual(w.banner.get_title(), "Palemu 99.0 is installed")
+        with self.installed("99.0"), done:
             self.assertFalse(look())
         self.assertEqual(w.banner.get_title(), "Palemu 99.0 is installed")
 
@@ -76,9 +91,8 @@ class UpdateBannerTest(unittest.TestCase):
 @unittest.skipIf(updatebar is None, "needs GTK 4 and libadwaita")
 class RestartTest(unittest.TestCase):
     def test_it_starts_again_the_way_it_was_started(self):
-        app, execv = mock.Mock(), mock.Mock()
-        guiapp.restart(app, execv=execv)
-        app.get_dbus_connection.return_value.close_sync.assert_called_once_with(None)
+        execv = mock.Mock()
+        guiapp.restart(execv=execv)
         execv.assert_called_once_with(sys.executable, list(sys.orig_argv))
 
 

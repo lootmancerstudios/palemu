@@ -85,6 +85,15 @@ def installed(path: Optional[str] = None) -> str:
     return found.group(1) if found and version_key(found.group(1)) else __version__
 
 
+def update_finished_at() -> float:
+    """When setup last finished an update (--update touches this file), or 0. An update puts the
+    new files in place before setup is done with the rest."""
+    try:
+        return os.stat(os.path.join(paths.user_cache_dir(), "updated")).st_mtime
+    except OSError:
+        return 0.0
+
+
 def is_newer(version: Optional[str], than: Optional[str] = None) -> bool:
     """Whether version is past than (this Palemu's own by default)."""
     a, b = version_key(version or ""), version_key(than or __version__)
@@ -128,7 +137,8 @@ def latest(force: bool = False, now: Optional[float] = None, fetch: Callable = _
            max_age: float = CHECK_EVERY_S) -> Optional[str]:
     """The newest Palemu known: asked of GitHub when the last answer is max_age old (a day unless
     said otherwise) or force, else the last answer. None if checking is off (and not forced) or
-    nothing is known."""
+    nothing is known, and when someone asked (force) and GitHub couldn't be reached: the last answer
+    would say "up to date" about a release it can't know of."""
     if not force and not checking():
         return None
     now = time.time() if now is None else now
@@ -145,6 +155,8 @@ def latest(force: bool = False, now: Optional[float] = None, fetch: Callable = _
         files.write_json(_cache_path(), cache, makedirs=True)
     except OSError:
         pass
+    if force and not found:
+        return None
     return cache.get("latest")
 
 

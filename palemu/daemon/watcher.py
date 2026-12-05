@@ -85,6 +85,7 @@ class WatcherMixin:
         stopped_alone = st == "STOPPED" and prev in ACTIVE and iid not in self.transient
         if stopped_alone and self._rebooted(iid) and self._reboot_allowed(iid):
             log.info("%s: android rebooted, starting it again", iid)
+            self.set_transient(iid, "STARTING")     # and Android's own reboot request no second time
             self.run_logged(iid, lambda: self._restart(iid))
             return False   # no STOPPED: the session would quit and take the instance down with it
         if stopped_alone:
