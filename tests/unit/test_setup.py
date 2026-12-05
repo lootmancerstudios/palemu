@@ -87,7 +87,10 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 1 1 %s
     "is-enabled lxc-net") [ -f "$T/lxc-net" ] && echo enabled || echo not-found ;;
 esac''',
     "curl": r'''echo key > "$4"''',
-    "gpg": r'''echo "fpr:::::::::7CE0331F71E0A238BB1002D70E406D181DCEE19C:"''',
+    "gpg": r'''if [ -f "$T/gpg-keys" ]; then cat "$T/gpg-keys"; else
+    echo "pub:-:4096:1:0E406D181DCEE19C:1691020800:::-:::scESC::::::23::0:"
+    echo "fpr:::::::::7CE0331F71E0A238BB1002D70E406D181DCEE19C:"
+fi''',
     "waydroid": r'''echo "waydroid $*" >> "$T/log"''',
     "pacman": r'''case "$1" in -Qu|-Qq) exit 1 ;; esac
 echo "pacman $*" >> "$T/log"''',
@@ -579,6 +582,18 @@ class UbuntuReleasesTest(SetupBase):
         self.assertIn("install -Dm644", self.log)      # with Waydroid's key, checked, where it was missing
         self.assertEqual(self.written().strip(),
                          "deb [signed-by=/usr/share/keyrings/waydroid.gpg] https://repo.waydro.id/ resolute main")
+
+    def test_waydroid_s_key_must_come_alone(self):
+        """A second key beside Waydroid's in the download could sign packages apt would trust."""
+        (self.t / "gpg-keys").write_text(
+            "pub:-:4096:1:0E406D181DCEE19C:1691020800:::-:::scESC::::::23::0:\n"
+            "fpr:::::::::7CE0331F71E0A238BB1002D70E406D181DCEE19C:\n"
+            "pub:-:4096:1:1111111111111111:1691020800:::-:::scESC::::::23::0:\n"
+            "fpr:::::::::AAAA1111111111111111111111111111111111:\n")
+        self.on("resolute")
+        self.assertEqual(self.run_setup(), 1, self.out)
+        self.assertIn("isn't the expected one", self.out)
+        self.assertNotIn("install -Dm644", self.log)
 
     def test_a_repository_already_right_is_left(self):
         """However it was written: Waydroid's own instructions name the architecture too."""

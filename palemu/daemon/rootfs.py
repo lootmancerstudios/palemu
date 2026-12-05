@@ -15,10 +15,15 @@ from ..instance import Instance
 from . import armtrans, images, magisk, sharing, webview
 from .fixes import (fix_angle, fix_cpuinfo, fix_heap, fix_hwc, fix_init, fix_ndk_translation, fix_property_contexts,
                     write_sound_rc, write_zygote_restart_rc)
-from .util import beneath, bind, chown_tree_top, guard_mount, is_mount, log, mount_image, mount_overlay, umount_tree
+from .util import (beneath, bind, chown_tree_top, guard_mount, is_mount, log, mount_image, mount_overlay,
+                   open_file_beneath, umount_tree)
+
+DATA_MODE = 0o771           # Android's own for /data
 
 
-def ensure_dirs(inst: Instance) -> None:
+def ensure_dirs(inst: Instance, own_data: bool = True) -> None:
+    """own_data False: a new data dir stays root's (0700) while the daemon fills it (a clone, an
+    import), so its owner can't change it under the copy; the fill gives it to the owner."""
     # Only root and the owner's group may enter the instance directory: inside data/,
     # files belong to raw Android uids that can match other host users' uids.
     pw = pwd.getpwuid(inst.owner_uid)
@@ -37,7 +42,17 @@ def ensure_dirs(inst: Instance) -> None:
             os.chmod(p, 0o700)
     os.makedirs(inst.lxc_dir, exist_ok=True)
     if not os.path.isdir(inst.data_dir):
-        chown_tree_top(inst.data_dir, inst.owner_uid, pw.pw_gid, 0o771)
+        if own_data:
+            chown_tree_top(inst.data_dir, inst.owner_uid, pw.pw_gid, DATA_MODE)
+        else:
+            chown_tree_top(inst.data_dir, 0, 0, 0o700)
+
+
+def give_data(inst: Instance) -> None:
+    """A filled data dir to its owner (see ensure_dirs)."""
+    pw = pwd.getpwuid(inst.owner_uid)
+    os.chown(inst.data_dir, inst.owner_uid, pw.pw_gid, follow_symlinks=False)
+    os.chmod(inst.data_dir, DATA_MODE)
 
 
 def guard_data(inst: Instance) -> None:
@@ -155,8 +170,23 @@ def mount_rootfs(inst: Instance, images_dir: str, gpu_layers=()) -> Optional[str
     return arm
 
 
+PROP_FILE_MAX = 4 << 20
+
+
+def rootfs_prop(inst: Instance, rel: str, key: str) -> str:
+    """A property in a build.prop in the device's root, or "". With system_writable, Android can
+    make that file a link to a host file, a FIFO or a device: it is opened beneath the root,
+    only as a regular file, and read up to a size."""
+    try:
+        with open_file_beneath(inst.rootfs, rel) as f:
+            data = f.read(PROP_FILE_MAX)
+    except (OSError, ValueError):
+        return ""
+    return stock.prop_in(data.decode("utf-8", "replace").splitlines(), key)
+
+
 def detect_protocols(inst: Instance) -> None:
-    sdk = stock.read_prop_file(inst.rootfs + "/system/build.prop", "ro.build.version.sdk")
+    sdk = rootfs_prop(inst, "system/build.prop", "ro.build.version.sdk")
     try:
         sdk = int(sdk)
     except ValueError:

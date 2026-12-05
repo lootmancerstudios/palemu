@@ -10,7 +10,7 @@ from palemu.daemon import util
 from palemu.schema import ADMIN_SETTINGS, validate_prop, validate_setting
 from palemu.session import desktop, services
 
-from palemu.daemon import creating, main
+from palemu.daemon import main
 
 from .test_daemon import manager, now
 
@@ -258,8 +258,8 @@ class CloneOrderTest(unittest.TestCase):
             mock.patch.object(main.os.path, "exists", return_value=False),
             mock.patch.object(main.os.path, "isdir", return_value=False),
             mock.patch.object(main.os, "chown"),
-            mock.patch.object(creating.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_gid=1000)),
-            mock.patch.object(main.rootfs, "ensure_dirs", side_effect=lambda i: order.append("dirs")),
+            mock.patch.object(main.rootfs, "give_data"),
+            mock.patch.object(main.rootfs, "ensure_dirs", side_effect=lambda i, **kw: order.append("dirs")),
             mock.patch.object(main.rootfs, "guard_data", side_effect=lambda i: order.append("guard")),
             mock.patch.object(main.storage, "copy_data", side_effect=lambda a, b: order.append("copy " + b)),
             mock.patch.object(main.storage, "reset_ids_offline"),
@@ -286,6 +286,48 @@ class CloneOrderTest(unittest.TestCase):
         self.assertIn("copy /x/2/overlay_rw", order)
 
 
+class PrivateStageTest(unittest.TestCase):
+    """A running device's Wayland and sound sockets are bound under the staging dir: no other
+    account may reach them."""
+
+    def test_the_staging_dir_and_its_parent_are_root_s_alone(self):
+        from palemu.daemon import container
+        with tempfile.TemporaryDirectory() as d:
+            parent = os.path.join(d, "instances")
+            os.makedirs(parent, mode=0o755)
+            os.chmod(parent, 0o755)
+            stage = os.path.join(parent, "3")
+            with mock.patch.object(container.os, "chown") as chown:
+                container.private_stage(stage)
+            for p in (parent, stage):
+                self.assertEqual(os.stat(p).st_mode & 0o777, 0o700)
+                chown.assert_any_call(p, 0, 0, follow_symlinks=False)
+
+
+class RootfsPropTest(unittest.TestCase):
+    """build.prop in a device's root is Android's to change (system_writable): never a link out,
+    a FIFO to hang on, or a file of any size."""
+
+    def test_only_a_regular_file_beneath_the_root(self):
+        from palemu.daemon import rootfs
+        with tempfile.TemporaryDirectory() as d:
+            inst = types.SimpleNamespace(rootfs=os.path.join(d, "root"))
+            os.makedirs(os.path.join(inst.rootfs, "system"))
+            prop = os.path.join(inst.rootfs, "system", "build.prop")
+            with open(prop, "w") as f:
+                f.write("# build\nro.build.version.sdk=33\n")
+            self.assertEqual(rootfs.rootfs_prop(inst, "system/build.prop", "ro.build.version.sdk"), "33")
+            outside = os.path.join(d, "host.prop")
+            with open(outside, "w") as f:
+                f.write("ro.build.version.sdk=99\n")
+            os.unlink(prop)
+            os.symlink(outside, prop)
+            self.assertEqual(rootfs.rootfs_prop(inst, "system/build.prop", "ro.build.version.sdk"), "")
+            os.unlink(prop)
+            os.mkfifo(prop)
+            self.assertEqual(rootfs.rootfs_prop(inst, "system/build.prop", "ro.build.version.sdk"), "")
+
+
 class CopyIntoGuardTest(unittest.TestCase):
     """A guarded data dir is a directory bound onto itself: os.path.ismount() can't see that."""
 
@@ -295,11 +337,11 @@ class CopyIntoGuardTest(unittest.TestCase):
             dst = os.path.join(d, "data")
             os.makedirs(dst)
             with mock.patch.object(storage, "is_mount", return_value=True), \
-                    mock.patch.object(storage, "run") as run, \
+                    mock.patch.object(storage, "copy_tree") as copy, \
                     mock.patch.object(storage.shutil, "rmtree") as rmtree:
                 storage.copy_data("/src", dst)
             rmtree.assert_not_called()
-            self.assertEqual(run.call_args[0][0][-1], dst + "/")
+            copy.assert_called_once_with("/src", dst)
 
     def test_refuses_a_guarded_dir_that_is_not_empty(self):
         from palemu.daemon import storage
