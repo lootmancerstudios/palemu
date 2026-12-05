@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.10
+
+**Updating**
+- Updating (the Update button, or `palemu update`) leaves your devices alone: setup no longer
+  starts a device at the end to try Android, as it does on a first install.
+- Once the update is installed, the main window's bar says so and offers **Restart Palemu**, which
+  reopens the window on the new version. Before, the window went on saying the update was out.
+  It notices an update made from a terminal too, when you come back to it.
+- The update that installs this version still starts a device once, as the version before it
+  asks for that; updates from this version on don't.
+
 ## 0.7.9
 
 **Fixes**
