@@ -240,6 +240,8 @@ SETTINGS = {
                  "from the window's toolbar (F12 switches them off while playing) (restart)"),
     "agent": (_choice(("on", "off")), "off", "AI agent access: `palemu mcp` may see and use this device "
               "(its screen, taps and keys, apps, macros and controls) while its window is open"),
+    "cast": (_choice(("on", "off")), "off", "cast to TVs: the device finds the Chromecasts and Google TVs on "
+             "this PC's network and may reach those (only on Cast's ports), nothing else on it"),
     "android": (_choice(tuple(catalog.VERSIONS)), catalog.DEFAULT,
                 "Android version: " + "|".join(catalog.VERSIONS) + " (chosen at creation)"),
     "gpu": (_gpu, "auto", "graphics: auto (the GPU that shows the desktop, if usable; NVIDIA if none does) | "

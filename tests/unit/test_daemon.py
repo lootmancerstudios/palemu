@@ -24,6 +24,7 @@ def manager():
     m.syncing, m.reboots = threading.Event(), {}
     m.StateChanged, m.ConfigChanged = mock.Mock(), mock.Mock()
     m.shares = main.sharing.Shares()
+    m.net, m.cast_relay = mock.Mock(), None
     return m
 
 
@@ -224,6 +225,50 @@ class SecondDaemonTest(unittest.TestCase):
                 mock.patch.object(main, "Manager") as manager_cls, mock.patch.object(main, "log"):
             self.assertEqual(main.main(), 1)
         manager_cls.assert_not_called()             # no reconcile, no helpers, no network
+
+
+class CastTickTest(unittest.TestCase):
+    """The relay runs while a running device has Cast to TVs on; the firewall follows."""
+
+    def setUp(self):
+        self.m = manager()
+        self.m.net = mock.Mock()
+        self.m.net.cfg.gateway, self.m.net.cfg.network = "192.168.241.1", "192.168.241.0/24"
+        self.m.net.ip_for.side_effect = lambda inst: "192.168.241.1" + inst.id
+        self.settings = {"1": "on", "2": "off"}
+        load = mock.patch.object(watcher.Instance, "load",
+                                 side_effect=lambda iid: mock.Mock(id=iid, get=lambda k: self.settings[iid]))
+        load.start()
+        self.addCleanup(load.stop)
+        relay_cls = mock.patch.object(watcher.cast, "CastRelay")
+        self.relay_cls = relay_cls.start()
+        self.addCleanup(relay_cls.stop)
+        self.relay = self.relay_cls.return_value
+        self.relay.bridge_addr = "192.168.241.1"
+        self.relay.found.return_value = ("192.168.86.30",)
+
+    def test_start_follow_and_stop(self):
+        self.m._cast_tick({"2"})                                    # nobody casts
+        self.relay_cls.assert_not_called()
+        self.m.net.set_cast.assert_called_with((), ())
+        self.m._cast_tick({"1", "2"})                               # #1 started with Cast on
+        self.relay.start.assert_called_once_with({"192.168.241.11"})
+        self.m.net.set_cast.assert_called_with({"192.168.241.11"}, ("192.168.86.30",))
+        self.settings["2"] = "on"                                   # switched on while running
+        self.m._cast_tick({"1", "2"})
+        self.relay.set_devices.assert_called_with({"192.168.241.11", "192.168.241.12"})
+        self.m._cast_tick(set())                                    # both stopped
+        self.relay.stop.assert_called_once()
+        self.assertIsNone(self.m.cast_relay)
+        self.m.net.set_cast.assert_called_with((), ())
+
+    def test_a_relay_that_can_t_listen_is_tried_again_later(self):
+        self.relay.start.side_effect = OSError("Address already in use")
+        with mock.patch.object(watcher, "log"):
+            self.m._cast_tick({"1"})
+            self.m._cast_tick({"1"})                                # not straight away
+        self.assertEqual(self.relay.start.call_count, 1)
+        self.m.net.set_cast.assert_called_with((), ())
 
 
 class SessionTest(unittest.TestCase):

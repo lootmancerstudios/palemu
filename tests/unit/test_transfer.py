@@ -16,7 +16,7 @@ from palemu.daemon import transfer as tr
 
 def manifest(**over):
     m = {"format": 1, "palemu": "0.3.0", "android": "13", "name": "Farm", "identity": "abc123",
-         "settings": {"cpus": "2", "gpu": "0000:01:00.0", "cpuset": "0-3", "agent": "on", "root": "true",
+         "settings": {"cpus": "2", "gpu": "0000:01:00.0", "cpuset": "0-3", "agent": "on", "cast": "on", "root": "true",
                       "close_action": "freeze", "zoom": "54"},
          "properties": {"ro.product.model": "Pixel 7"}}
     m.update(over)
@@ -250,7 +250,7 @@ class RefusedTest(TempDirs):
         with self.assertRaisesRegex(tr.TransferError, "not a Palemu"):
             tr.Reader(self.fd(b"plain text, not a device"))
         m = tr.check_manifest(manifest(), trusted=False)
-        for gone in ("gpu", "cpuset", "agent", "root"):
+        for gone in ("gpu", "cpuset", "agent", "root", "cast"):
             self.assertNotIn(gone, m["settings"])
         self.assertEqual(m["settings"]["close_action"], "freeze")
         self.assertEqual(m["properties"], {"ro.product.model": "Pixel 7"})

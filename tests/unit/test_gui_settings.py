@@ -110,6 +110,14 @@ class MatchDisplayTest(unittest.TestCase):
         self.assertEqual((v["width"], v["height"], v["dpi"]), ("0", "0", "320"))
         self.assertEqual(d.width_row.get_value(), 1280)     # Custom starts from the default size
 
+    def test_cast_to_tvs_is_off_until_switched_on(self):
+        d = dialogs.InstanceDialog("edit", lambda *a: None, info=dict(self.INFO))
+        self.assertEqual(d.values()["cast"], "off")
+        d.cast_row.set_active(True)
+        self.assertEqual(d.values()["cast"], "on")
+        on = dialogs.InstanceDialog("edit", lambda *a: None, info=dict(self.INFO, cast="on"))
+        self.assertTrue(on.cast_row.get_active())
+
 
 @unittest.skipUnless(DISPLAY, "needs GTK 4, libadwaita and a display")
 class AboutPageTest(unittest.TestCase):

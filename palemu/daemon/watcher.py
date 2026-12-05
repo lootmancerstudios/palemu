@@ -4,7 +4,8 @@
 Every few seconds the watcher looks for containers that stopped on their own (Android powered off,
 crashed, or rebooted: a reboot is started again in the same session) and for new stock Waydroid
 images to sync. At its start the daemon adopts the containers still running and cleans up after the
-rest (reconcile). It also keeps each running device's shared folder in place (sharing.py).
+rest (reconcile). It also keeps each running device's shared folder in place (sharing.py), and the
+Cast relay and its firewall rules in step with the devices allowed to cast (cast.py).
 """
 import os
 import re
@@ -15,7 +16,7 @@ from gi.repository import GLib
 
 from .. import paths, stock
 from ..instance import ACTIVE, Instance, list_ids
-from . import binder, container, images, rootfs, stockguard, storage
+from . import binder, cast, container, images, rootfs, stockguard, storage
 from .util import active_ids, log, lxc_state, open_file_beneath
 
 TICK_S = 3
@@ -25,6 +26,7 @@ REBOOT_REASON_RE = re.compile(rb"\x0a\x17persist\.sys\.boot\.reason\x12[\x01-\x7
 REBOOT_REASON_FRESH_S = 30  # older, and it was a reboot before this boot
 PERSISTENT_PROPS_MAX = 1 << 20   # Android's own limit for persistent properties is far below
 REBOOT_LIMIT, REBOOT_WINDOW = 3, 300.0
+CAST_RETRY_S = 60           # after the relay couldn't start (its port taken): try again this much later
 
 
 class WatcherMixin:
@@ -62,8 +64,39 @@ class WatcherMixin:
                     self._share_tick(iid)
                 elif st == "STOPPED":
                     self.shares.forget(iid)
+            self._cast_tick(up)
         except Exception:  # noqa: BLE001 - a failed lxc-info (fork under memory pressure) must not end the watcher
             log.exception("state watcher")
+
+    def _cast_tick(self, up) -> None:
+        """The relay runs while a running device has Cast on, and the firewall lets those devices
+        reach the TVs it found: a start, a stop and the setting changed all come round here."""
+        devices = set()
+        for iid in up:
+            try:
+                inst = Instance.load(iid)
+            except (FileNotFoundError, ValueError):
+                continue
+            if inst.get("cast") == "on":
+                devices.add(self.net.ip_for(inst))
+        relay = getattr(self, "cast_relay", None)
+        gateway, network = str(self.net.cfg.gateway), str(self.net.cfg.network)
+        if relay and (not devices or relay.bridge_addr != gateway):     # none left, or the subnet moved
+            relay.stop()
+            relay = self.cast_relay = None
+        if devices and relay is None and time.monotonic() >= getattr(self, "cast_retry_at", 0):
+            relay = cast.CastRelay(gateway, network,
+                                   lambda tvs: log.info("cast: TVs on the network: %s", ", ".join(tvs) or "none"))
+            try:
+                relay.start(devices)
+            except OSError as e:
+                log.warning("cast: can't listen for TVs (%s); trying again in a minute", e)
+                self.cast_retry_at = time.monotonic() + CAST_RETRY_S
+                relay = None
+            self.cast_relay = relay
+        elif relay:
+            relay.set_devices(devices)
+        self.net.set_cast(devices if relay else (), relay.found() if relay else ())
 
     def _share_tick(self, iid: str) -> None:
         """Put the device's shared folder where its setting says, if it isn't (sharing.py): after
