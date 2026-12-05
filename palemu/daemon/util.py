@@ -245,7 +245,7 @@ def stage_socket(src_path: str, dst_path: str, uid: int) -> None:
     """Validate a user's socket and bind it at a root-owned path."""
     fd = _open_user_path(src_path, uid, 0, stat.S_ISSOCK, "socket")
     try:
-        os.makedirs(os.path.dirname(dst_path), mode=0o755, exist_ok=True)
+        os.makedirs(os.path.dirname(dst_path), mode=0o700, exist_ok=True)
         if is_mount(dst_path):
             umount_tree(dst_path)
         if not os.path.exists(dst_path):
@@ -263,7 +263,7 @@ def stage_dir(src_path: str, dst_path: str, uid: int) -> None:
     try:
         if is_mount(dst_path):
             umount_tree(dst_path)
-        os.makedirs(dst_path, mode=0o755, exist_ok=True)
+        os.makedirs(dst_path, mode=0o700, exist_ok=True)
         bind_mount("/proc/self/fd/{}".format(fd), dst_path)
     finally:
         os.close(fd)

@@ -29,7 +29,7 @@ GMS_PACKAGES = ("com.google.android.gsf", "com.google.android.gms", "com.android
 
 STOCK_DATA = ".local/share/waydroid/data"     # in the user's home
 AID_SYSTEM = 1000
-COPY_TIMEOUT_S = 3600       # cp -a of a full /data, and rm -rf of one
+COPY_TIMEOUT_S = 3600       # rm -rf of a full /data
 
 
 def stock_data_path(uid: int) -> str:
@@ -70,9 +70,130 @@ def copy_data(src: str, dst: str) -> None:
         if os.path.lexists(dst):
             shutil.rmtree(dst)
         os.makedirs(dst, mode=0o700)
-    run(["cp", "-a", "--reflink=auto", src + "/.", dst + "/"], timeout=COPY_TIMEOUT_S)
+    copy_tree(src, dst)
     if not stat.S_ISDIR(os.lstat(dst).st_mode):
         raise RuntimeError("copy produced no data directory")
+
+
+# -- copying a tree the user can change while it is copied ----------------------------------------
+
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+COPY_MAX_DEPTH = 256
+COPY_XATTRS = ("user.", "security.selinux")     # as a device file keeps: never file capabilities
+
+
+def copy_tree(src: str, dst: str) -> None:
+    """src's contents into the directory dst, as root, keeping owners, modes, times, the
+    extended attributes Android uses and hard links; setuid and setgid bits dropped; sockets and
+    the like (a stopped device's live state) left out. The owner can change src while it is
+    copied (cp -a would follow a directory swapped for a link to anywhere on the host): each
+    directory and file is opened from its parent's open directory, never through a link. src may
+    be a /proc/<pid>/fd/<n> path (an fd opened safely beforehand). Same-filesystem copies share
+    their data where the filesystem can (copy_file_range)."""
+    sfd = os.open(src, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | (0 if src.startswith("/proc/") else os.O_NOFOLLOW))
+    try:
+        dfd = os.open(dst, DIR_FLAGS)
+        try:
+            _copy_dir(sfd, dfd, dfd, "", {}, 0)
+            _copy_meta(sfd, dfd, os.fstat(sfd))
+        finally:
+            os.close(dfd)
+    finally:
+        os.close(sfd)
+
+
+def _copy_dir(sfd: int, dfd: int, droot: int, rel: str, seen: dict, depth: int) -> None:
+    if depth >= COPY_MAX_DEPTH:
+        return
+    for name in sorted(os.listdir(sfd)):
+        here = os.path.join(rel, name)
+        try:
+            st = os.stat(name, dir_fd=sfd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            try:
+                csfd = os.open(name, DIR_FLAGS, dir_fd=sfd)
+            except OSError:
+                continue                # gone, or swapped for a link since it was looked at
+            try:
+                os.mkdir(name, 0o700, dir_fd=dfd)
+                cdfd = os.open(name, DIR_FLAGS, dir_fd=dfd)
+                try:
+                    _copy_dir(csfd, cdfd, droot, here, seen, depth + 1)
+                    _copy_meta(csfd, cdfd, os.fstat(csfd))
+                finally:
+                    os.close(cdfd)
+            finally:
+                os.close(csfd)
+        elif stat.S_ISREG(st.st_mode):
+            key = (st.st_dev, st.st_ino)
+            if st.st_nlink > 1 and key in seen:
+                os.link(seen[key], here, src_dir_fd=droot, dst_dir_fd=droot, follow_symlinks=False)
+                continue
+            try:
+                ifd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=sfd)
+            except OSError:
+                continue                # gone, or swapped for a link (ELOOP) since it was looked at
+            try:
+                ist = os.fstat(ifd)
+                if not stat.S_ISREG(ist.st_mode):
+                    continue
+                ofd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                              dir_fd=dfd)
+                try:
+                    _copy_data(ifd, ofd, ist.st_size)
+                    _copy_meta(ifd, ofd, ist)
+                finally:
+                    os.close(ofd)
+            finally:
+                os.close(ifd)
+            if st.st_nlink > 1:
+                seen[key] = here
+        elif stat.S_ISLNK(st.st_mode):
+            try:
+                target = os.readlink(name, dir_fd=sfd)
+            except OSError:
+                continue
+            os.symlink(target, name, dir_fd=dfd)
+            os.chown(name, st.st_uid, st.st_gid, dir_fd=dfd, follow_symlinks=False)
+            os.utime(name, ns=(st.st_atime_ns, st.st_mtime_ns), dir_fd=dfd, follow_symlinks=False)
+
+
+def _copy_data(ifd: int, ofd: int, size: int) -> None:
+    left = size
+    try:
+        while left > 0:
+            n = os.copy_file_range(ifd, ofd, min(left, 1 << 30))
+            if n == 0:
+                return
+            left -= n
+        return
+    except OSError:
+        if left != size:
+            raise
+    while True:                         # a filesystem copy_file_range can't do: read and write
+        chunk = os.read(ifd, 1 << 20)
+        if not chunk:
+            return
+        os.write(ofd, chunk)
+
+
+def _copy_meta(ifd: int, ofd: int, st: os.stat_result) -> None:
+    """src's owner, kept extended attributes, mode (no setuid or setgid) and times onto ofd."""
+    os.fchown(ofd, st.st_uid, st.st_gid)
+    try:
+        names = os.listxattr(ifd)
+    except OSError:
+        names = []
+    for n in names:
+        if n.startswith(COPY_XATTRS):
+            try:
+                os.setxattr(ofd, n, os.getxattr(ifd, n))
+            except OSError:
+                pass
+    os.fchmod(ofd, stat.S_IMODE(st.st_mode) & 0o1777)
+    os.utime(ofd, ns=(st.st_atime_ns, st.st_mtime_ns))
 
 
 def reset_ids_offline(data_dir: str) -> None:

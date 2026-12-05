@@ -22,7 +22,7 @@ from ..schema import PROTECTED_PROP_RE
 from . import armtrans, images, nvidia, webview
 from .graphics import graphics_key
 from .lxcconf import stock_args
-from .rootfs import android_of, runs_stock_android
+from .rootfs import android_of, rootfs_prop, runs_stock_android
 from .util import beneath, bind_file, log
 from .wallpaper import WALLPAPER_IN_ANDROID, wallpaper_path
 
@@ -80,8 +80,7 @@ def identity_props(inst: Instance) -> tuple:
     minus what the instance sets itself."""
     dev_props = devices.props_for(inst.get("device_model"), inst.cfg["properties"])
     # Android 16's Lineage props are in the product partition's build.prop, 11 to 15's in system's
-    image = {k: stock.read_prop_file(inst.rootfs + "/system/build.prop", k)
-             or stock.read_prop_file(inst.rootfs + "/system/product/etc/build.prop", k)
+    image = {k: rootfs_prop(inst, "system/build.prop", k) or rootfs_prop(inst, "system/product/etc/build.prop", k)
              for k in devices.IMAGE_PROPS}
     build = devices.build_props(dev_props, image)
     return dev_props, {k: v for k, v in build.items() if k not in inst.cfg["properties"]}
@@ -144,7 +143,7 @@ def _webview_fingerprint(inst: Instance, key: Optional[str], build: dict) -> Opt
                                                                          webview.LAYER))):
         return None
     fp = (inst.cfg["properties"].get("ro.build.fingerprint") or build.get("ro.build.fingerprint")
-          or stock.read_prop_file(inst.rootfs + "/system/build.prop", "ro.build.fingerprint"))
+          or rootfs_prop(inst, "system/build.prop", "ro.build.fingerprint"))
     return (fp or "palemu") + ":" + webview.LAYER
 
 

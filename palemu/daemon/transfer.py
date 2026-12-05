@@ -44,6 +44,9 @@ HOST_SETTINGS = ("gpu", "cpuset")
 NOT_CARRIED = ("agent", "shared_folder") + tuple(ADMIN_SETTINGS)   # shared_folder: a path on the other PC
 ZSTD_MAGIC, GZIP_MAGIC = b"\x28\xb5\x2f\xfd", b"\x1f\x8b"
 COPY_BUF = 1 << 20
+MAX_ENTRIES = 4_000_000                 # a device's /data holds some hundreds of thousands
+MAX_DEPTH = 256
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 class TransferError(Error):
@@ -112,16 +115,18 @@ def _compressor(out_fd: int):
     return os.fdopen(os.dup(out_fd), "wb"), None
 
 
-def _xattrs(path: str) -> dict:
+def _xattrs(path) -> dict:
+    """The kept extended attributes of an open fd, or of a path itself (never through a link)."""
     out = {}
+    kw = {} if isinstance(path, int) else {"follow_symlinks": False}
     try:
-        names = os.listxattr(path, follow_symlinks=False)
+        names = os.listxattr(path, **kw)
     except OSError:
         return out
     for n in names:
         if n.startswith(XATTRS_KEPT):
             try:
-                out[XATTR_KEY + n] = base64.b64encode(os.getxattr(path, n, follow_symlinks=False)).decode()
+                out[XATTR_KEY + n] = base64.b64encode(os.getxattr(path, n, **kw)).decode()
             except OSError:
                 pass
     return out
@@ -150,32 +155,88 @@ def write_archive(out_fd: int, manifest: dict, data_dir: str, wallpaper: Optiona
                 raise TransferError("compressing the device failed", "Failed")
 
 
+class _Opened:
+    """An open fd as the file object tarfile.gettarinfo takes: what it describes is what was opened."""
+
+    def __init__(self, fd: int, name: str):
+        self.fd, self.name = fd, name
+
+    def fileno(self) -> int:
+        return self.fd
+
+
 def _add_tree(tf: tarfile.TarFile, root: str, arc: str, on_entry: Optional[Callable]) -> None:
     """root's tree, depth first and never through a link; sockets and the like (live state of a
-    stopped device) are left out."""
-    stack = [(root, arc)]
-    while stack:
-        path, name = stack.pop()
-        try:
-            info = tf.gettarinfo(path, name)
-        except OSError:
-            continue
-        if info is None or not (info.isreg() or info.isdir() or info.issym() or info.islnk()):
-            continue
-        info.pax_headers.update(_xattrs(path))
-        if info.isreg():
-            with open(path, "rb", opener=lambda p, fl: os.open(p, fl | os.O_NOFOLLOW)) as f:
-                tf.addfile(info, f)
-        else:
-            tf.addfile(info)
+    stopped device) are left out. The owner can change the tree while it is read, so each
+    directory and file is opened from its parent's open directory without following a link:
+    a directory swapped for a link half-way is never followed out of the tree."""
+    try:
+        fd = os.open(root, DIR_FLAGS)
+    except OSError:
+        return
+    _add_dir(tf, fd, arc, on_entry, 0)
+
+
+def _add_dir(tf: tarfile.TarFile, fd: int, name: str, on_entry: Optional[Callable], depth: int) -> None:
+    """The open directory fd as name, then what is in it; closes fd."""
+    try:
+        info = tf.gettarinfo(arcname=name, fileobj=_Opened(fd, name))
+        info.pax_headers.update(_xattrs(fd))
+        tf.addfile(info)
         if on_entry:
             on_entry()
-        if info.isdir():
-            try:
-                kids = sorted(os.listdir(path), reverse=True)
-            except OSError:
-                continue
-            stack.extend((os.path.join(path, k), name + "/" + k) for k in kids)
+        if depth >= MAX_DEPTH:
+            return
+        try:
+            kids = sorted(os.listdir(fd))
+        except OSError:
+            return
+        for k in kids:
+            _add_entry(tf, fd, k, name + "/" + k, on_entry, depth)
+    finally:
+        os.close(fd)
+
+
+def _add_entry(tf: tarfile.TarFile, parent: int, k: str, name: str, on_entry: Optional[Callable],
+               depth: int) -> None:
+    # /proc/self/fd/<parent> is the directory opened, not a path that could be swapped; k itself
+    # is never followed (lstat, O_NOFOLLOW)
+    here = "/proc/self/fd/{}/{}".format(parent, k)
+    try:
+        st = os.lstat(here)
+    except OSError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        try:
+            child = os.open(k, DIR_FLAGS, dir_fd=parent)
+        except OSError:
+            return
+        _add_dir(tf, child, name, on_entry, depth + 1)
+        return
+    if stat.S_ISREG(st.st_mode):
+        try:
+            ffd = os.open(k, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
+        except OSError:
+            return
+        with os.fdopen(ffd, "rb") as f:
+            info = tf.gettarinfo(arcname=name, fileobj=_Opened(ffd, name))
+            if info is None or not (info.isreg() or info.islnk()):
+                return
+            info.pax_headers.update(_xattrs(ffd))
+            tf.addfile(info, f if info.isreg() else None)
+    elif stat.S_ISLNK(st.st_mode):
+        try:
+            info = tf.gettarinfo(here, name)
+        except OSError:
+            return
+        if info is None or not info.issym():
+            return
+        info.pax_headers.update(_xattrs(here))
+        tf.addfile(info)
+    else:
+        return                          # sockets and the like
+    if on_entry:
+        on_entry()
 
 
 def installed_packages(data_dir: str) -> set:
@@ -293,12 +354,18 @@ class Extractor:
     (a path it made a link is never a directory to write into). Owners are kept by number, setuid
     and setgid bits dropped, and of extended attributes only user.* and security.selinux kept."""
 
-    def __init__(self, data_dir: str, wallpaper: str, extras_out: Optional[tarfile.TarFile]):
+    def __init__(self, data_dir: str, wallpaper: str, extras_out: Optional[tarfile.TarFile],
+                 max_bytes: Optional[int] = None):
         self.data_dir, self.wallpaper, self.extras_out = data_dir, wallpaper, extras_out
         self.links = set()      # paths (relative to data/) the archive made symbolic links
         self.files = set()      # ... and regular files: what a hard link may point at
         self.dirs = []          # (path, mode, mtime): set once their contents are in
         self.extras_bytes = 0
+        # what the archive may unpack to: a small file can hold a lot of nothing (zeros, sparse
+        # files), and the disk it fills is often the system's
+        self.max_bytes = max_bytes
+        self.written = 0
+        self.entries = 0
 
     def member(self, tf: tarfile.TarFile, m: tarfile.TarInfo) -> None:
         name = m.name
@@ -309,25 +376,36 @@ class Extractor:
         if name != "data" and not name.startswith("data/"):
             raise TransferError("unexpected entry {!r} in the device file".format(name[:120]))
         rel = check_path(name[5:]) if name != "data" else ""
+        self.entries += 1
+        if self.entries > MAX_ENTRIES:
+            raise TransferError("the device file holds too many files")
         self._check_on_the_way(rel)
-        path = os.path.join(self.data_dir, rel) if rel else self.data_dir
+        if not rel:
+            if not m.isdir():
+                raise TransferError("damaged device file: data isn't a directory")
+            return                      # the device's own directory: its owner and mode are this PC's
+        path = os.path.join(self.data_dir, rel)
         if m.isdir():
-            if rel and not os.path.isdir(path):
-                if os.path.lexists(path):
-                    raise TransferError("{!r} is both a directory and something else".format(rel[:120]))
+            # lstat: a link the archive made at this path is not a directory to give a mode to
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
                 os.mkdir(path, 0o700)
+            else:
+                if not stat.S_ISDIR(st.st_mode) or rel in self.links:
+                    raise TransferError("{!r} is both a directory and something else".format(rel[:120]))
             self._meta(path, m, is_dir=True)
             return
-        if not rel:
-            raise TransferError("damaged device file: data isn't a directory")
         if os.path.lexists(path):
             raise TransferError("{!r} appears twice in the device file".format(rel[:120]))
         if m.isreg():
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
             with os.fdopen(fd, "wb") as out:
-                src = tf.extractfile(m)
-                shutil.copyfileobj(src, out, COPY_BUF)
+                self._copy(tf.extractfile(m), out)
+                out.flush()
+                self._meta(path, m, fd=fd)
             self.files.add(rel)
+            return
         elif m.issym():
             os.symlink(m.linkname, path)
             self.links.add(rel)
@@ -352,14 +430,32 @@ class Extractor:
             if not os.path.realpath(parent).startswith(os.path.realpath(self.data_dir)):
                 raise TransferError("the device file reaches outside the device")
 
-    def _meta(self, path: str, m: tarfile.TarInfo, is_dir: bool = False) -> None:
-        os.chown(path, m.uid, m.gid, follow_symlinks=False)
+    def _copy(self, src, out) -> None:
+        while True:
+            chunk = src.read(COPY_BUF)
+            if not chunk:
+                return
+            self.written += len(chunk)
+            if self.max_bytes is not None and self.written > self.max_bytes:
+                raise TransferError("the device file unpacks to more than this PC has room for", "Failed")
+            out.write(chunk)
+
+    def _meta(self, path: str, m: tarfile.TarInfo, is_dir: bool = False, fd: Optional[int] = None) -> None:
+        """Owner, extended attributes, mode and time: on fd when given (a file just written),
+        else on path itself, never through a link (a directory's mode waits for finish())."""
+        if fd is not None:
+            os.fchown(fd, m.uid, m.gid)
+        else:
+            os.chown(path, m.uid, m.gid, follow_symlinks=False)
         for key, value in m.pax_headers.items():
             if key.startswith(XATTR_KEY):
                 attr = key[len(XATTR_KEY):]
                 if attr.startswith(XATTRS_KEPT):
                     try:
-                        os.setxattr(path, attr, base64.b64decode(value), follow_symlinks=False)
+                        if fd is not None:
+                            os.setxattr(fd, attr, base64.b64decode(value))
+                        else:
+                            os.setxattr(path, attr, base64.b64decode(value), follow_symlinks=False)
                     except (OSError, ValueError):
                         pass
         if m.issym():
@@ -368,14 +464,19 @@ class Extractor:
         if is_dir:
             self.dirs.append((path, mode, m.mtime))
             return
-        os.chmod(path, mode)
-        os.utime(path, (m.mtime, m.mtime), follow_symlinks=False)
+        os.fchmod(fd, mode)
+        os.utime(fd, (m.mtime, m.mtime))
 
     def finish(self) -> None:
-        """Directories' modes and times, deepest first, now their contents are in."""
+        """Directories' modes and times, deepest first, now their contents are in: each opened
+        without following a link, and changed through what was opened."""
         for path, mode, mtime in sorted(self.dirs, key=lambda d: d[0].count("/"), reverse=True):
-            os.chmod(path, mode)
-            os.utime(path, (mtime, mtime), follow_symlinks=False)
+            fd = os.open(path, DIR_FLAGS)
+            try:
+                os.fchmod(fd, mode)
+                os.utime(fd, (mtime, mtime))
+            finally:
+                os.close(fd)
 
     def _wallpaper(self, tf: tarfile.TarFile, m: tarfile.TarInfo) -> None:
         from .wallpaper import IMAGE_MAGIC, WALLPAPER_MAX

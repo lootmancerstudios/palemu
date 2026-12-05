@@ -7,7 +7,6 @@ reset before its first boot and again once it has booted.
 """
 import contextlib
 import os
-import pwd
 import shutil
 import secrets
 import tarfile
@@ -25,6 +24,7 @@ from .errors import Error
 from .util import log, lxc_state
 
 PROP_PREFIX = "prop:"       # an option or setting that is an Android property
+IMPORT_RESERVE = 2 << 30    # free space an import leaves on the disk whatever the file says
 
 
 def stock_waydroid_cfg() -> dict:
@@ -133,7 +133,7 @@ class CreateMixin:
             with images.lock:
                 inst.save()
             try:
-                rootfs.ensure_dirs(inst)
+                rootfs.ensure_dirs(inst, own_data=not fill)
                 # before the fill: what it brings must never be usable from the host unguarded
                 rootfs.guard_data(inst)
                 if fill:
@@ -235,8 +235,14 @@ class CreateMixin:
         try:
             m = transfer.check_manifest(reader.manifest_raw, trusted=uid == 0)
             need = os.fstat(in_fd).st_size * 3
-            if shutil.disk_usage(paths.INSTANCES_DIR).free < need:
+            free = shutil.disk_usage(paths.INSTANCES_DIR).free
+            if free < need:
                 raise Error("not enough free space: the device needs about {} GB".format(need >> 30), "Failed")
+            # what it may unpack to: its own count of its data, and never the disk's last GBs
+            room = free - IMPORT_RESERVE
+            told = (m.get("sizes") or {}).get("data") if isinstance(m.get("sizes"), dict) else None
+            if isinstance(told, int) and told >= 0:
+                room = min(room, told + told // 4 + (256 << 20))
             settings = dict(m["settings"], android=m["android"])
             name = opts.get("name") or m["name"]
             if name:
@@ -245,7 +251,7 @@ class CreateMixin:
             same = [i.id for i in self.all_instances()
                     if mode == "restore" and i.cfg["instance"].get("identity") == identity]
             iid = self._new_instance(uid, settings, m["properties"], "IMPORTING",
-                                     lambda inst: _fill_import(inst, uid, reader, extras, mode, identity))
+                                     lambda inst: _fill_import(inst, uid, reader, extras, mode, identity, room))
         finally:
             reader.close()
             extras.close()
@@ -298,8 +304,7 @@ def _fill_clone(inst: Instance, uid: int, clone_from: str, src_data: str, copy_s
         if os.path.isdir(src_rw) and not os.path.islink(src_rw):
             os.chmod(src_rw, 0o700)     # cp -a gives the copy this mode
         storage.copy_data(src_rw, os.path.join(inst.dir, "overlay_rw"))
-    pw = pwd.getpwuid(uid)
-    os.chown(inst.data_dir, uid, pw.pw_gid, follow_symlinks=False)
+    rootfs.give_data(inst)
     if reset_ids:
         storage.reset_ids_offline(inst.data_dir)
         inst.cfg["instance"]["pending_id_reset"] = "true"
@@ -308,14 +313,13 @@ def _fill_clone(inst: Instance, uid: int, clone_from: str, src_data: str, copy_s
     inst.save()
 
 
-def _fill_import(inst: Instance, uid: int, reader, extras, mode: str, identity: str) -> None:
+def _fill_import(inst: Instance, uid: int, reader, extras, mode: str, identity: str, room: int) -> None:
     """A device file's data into the new instance, every entry checked (transfer.Extractor)."""
-    ex = transfer.Extractor(inst.data_dir, wallpaper_path(inst), extras)
+    ex = transfer.Extractor(inst.data_dir, wallpaper_path(inst), extras, max_bytes=room)
     for m in reader.members():
         ex.member(reader.tf, m)
     ex.finish()
-    pw = pwd.getpwuid(uid)
-    os.chown(inst.data_dir, uid, pw.pw_gid, follow_symlinks=False)
+    rootfs.give_data(inst)
     if mode == "copy":
         storage.reset_ids_offline(inst.data_dir)
         inst.cfg["instance"]["pending_id_reset"] = "true"

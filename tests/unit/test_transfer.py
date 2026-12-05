@@ -115,6 +115,82 @@ class RoundTripTest(TempDirs):
                 shutil.rmtree(src)
 
 
+class SwappedWhileReadTest(TempDirs):
+    """The owner can change a stopped device's data while it is written out (export) or copied
+    (clone): a directory swapped for a link half-way must never be followed out of the tree."""
+
+    def secret(self):
+        outside = os.path.join(self.tmp, "outside")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "shadow"), "w") as f:
+            f.write("root's secret")
+        return outside
+
+    def test_export_never_follows_a_directory_swapped_for_a_link(self):
+        outside = self.secret()
+        src = os.path.join(self.tmp, "src")
+        os.makedirs(os.path.join(src, "a"))
+        os.makedirs(os.path.join(src, "foo"))
+        with open(os.path.join(src, "foo", "shadow"), "w") as f:
+            f.write("mine")
+        swapped = []
+
+        def swap():                         # after the first entries: foo becomes a link
+            if not swapped and os.path.isdir(os.path.join(src, "foo")):
+                os.rename(os.path.join(src, "foo"), os.path.join(src, "old"))
+                os.symlink(outside, os.path.join(src, "foo"))
+                swapped.append(1)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tf:
+            tr._add_tree(tf, src, "data", swap)
+        self.assertTrue(swapped)
+        buf.seek(0)
+        with tarfile.open(fileobj=buf) as tf:
+            for m in tf:
+                if m.isreg():
+                    self.assertNotIn(b"secret", tf.extractfile(m).read(), m.name)
+
+    def test_clone_copy_never_follows_a_link_and_keeps_what_android_needs(self):
+        from palemu.daemon import storage
+        outside = self.secret()
+        src, dst = os.path.join(self.tmp, "src"), os.path.join(self.tmp, "dst")
+        os.makedirs(os.path.join(src, "app", "files"))
+        os.makedirs(dst)
+        save = os.path.join(src, "app", "files", "save.dat")
+        with open(save, "wb") as f:
+            f.write(b"progress" * 100)
+        os.chmod(save, 0o4640)
+        os.link(save, os.path.join(src, "hard"))
+        os.setxattr(save, "user.tag", b"x")
+        os.symlink(outside, os.path.join(src, "app", "out"))       # a link stays a link
+        os.mkfifo(os.path.join(src, "pipe"))
+        real_open = os.open
+
+        def swapping_open(path, flags, *a, dir_fd=None, **kw):
+            # just before "files" is opened, it becomes a link to outside
+            if path == "files" and dir_fd is not None and not os.path.islink(os.path.join(src, "app", "files")):
+                os.rename(os.path.join(src, "app", "files"), os.path.join(src, "app", "was"))
+                os.symlink(outside, os.path.join(src, "app", "files"))
+            return real_open(path, flags, *a, dir_fd=dir_fd, **kw)
+        with mock.patch.object(storage.os, "open", swapping_open):
+            storage.copy_tree(src, dst)
+        for root, _dirs, files in os.walk(dst):
+            for name in files:
+                with open(os.path.join(root, name), "rb") as f:
+                    self.assertNotIn(b"secret", f.read())
+        self.assertEqual(os.readlink(os.path.join(dst, "app", "out")), outside)
+        self.assertFalse(os.path.lexists(os.path.join(dst, "pipe")))
+        dst2 = os.path.join(self.tmp, "dst2")
+        os.makedirs(dst2)
+        storage.copy_tree(src, dst2)
+        copy = os.path.join(self.tmp, "dst2", "app", "was", "save.dat")
+        with open(copy, "rb") as f:
+            self.assertEqual(f.read(), b"progress" * 100)
+        self.assertEqual(os.stat(copy).st_mode & 0o7777, 0o640)            # no setuid
+        self.assertEqual(os.stat(copy).st_ino, os.stat(os.path.join(dst2, "hard")).st_ino)
+        self.assertEqual(os.getxattr(copy, "user.tag"), b"x")
+
+
 class RefusedTest(TempDirs):
     def refused(self, *members, mani=None, msg=""):
         with self.assertRaisesRegex(tr.TransferError, msg):
@@ -134,6 +210,33 @@ class RefusedTest(TempDirs):
                      msg="through a link")
         self.refused(entry("data/h", tarfile.LNKTYPE, link="etc/shadow"), msg="hard link")
         self.refused(entry("data/a", data=b"1"), entry("data/a", data=b"2"), msg="twice")
+
+    def test_a_directory_where_it_made_a_link_changes_nothing_outside(self):
+        """A link, then a directory of the same name: the directory's mode must never reach what
+        the link points at (a directory anywhere on the host)."""
+        outside = os.path.join(self.tmp, "outside")
+        os.makedirs(outside, mode=0o755)
+        os.chmod(outside, 0o755)
+        self.refused(entry("data/x", tarfile.SYMTYPE, link=outside), entry("data/x", tarfile.DIRTYPE, mode=0o777),
+                     msg="both a directory")
+        self.assertEqual(os.stat(outside).st_mode & 0o777, 0o755)
+
+    def test_the_device_s_own_directory_keeps_this_pc_s_mode(self):
+        got, _ = self.extract(archive([entry("data", tarfile.DIRTYPE, mode=0o777), entry("data/a", data=b"1")]))
+        self.assertEqual(os.stat(got).st_mode & 0o777, 0o755)      # as made, not the file's 0777
+
+    def test_more_than_it_has_room_for(self):
+        data = archive([entry("data/zeros", data=bytes(5 << 20))])      # compresses to almost nothing
+        dest = os.path.join(self.tmp, "room")
+        os.makedirs(dest)
+        r = tr.Reader(self.fd(data))
+        self.addCleanup(r.close)
+        ex = tr.Extractor(dest, os.path.join(self.tmp, "wall"), None, max_bytes=1 << 20)
+        with self.assertRaisesRegex(tr.TransferError, "room"):
+            for m in r.members():
+                ex.member(r.tf, m)
+        with mock.patch.object(tr, "MAX_ENTRIES", 2):
+            self.refused(entry("data/a"), entry("data/b"), entry("data/c"), msg="too many")
 
     def test_setuid_dropped(self):
         got, _ = self.extract(archive([entry("data/bin", data=b"x", mode=0o4755)]))
