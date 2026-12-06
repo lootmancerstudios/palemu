@@ -377,13 +377,51 @@ class QuietAndTestedTest(SetupBase):
         # Palemu's window offers the restart once this is there (updates.update_finished_at)
         self.assertTrue((self.t / "home" / ".cache" / "palemu" / "updated").exists())
         self.assertEqual(self.run_setup("--update", "--check"), 0, self.out)
-        self.assertIn("would leave your devices as they are", self.out)
-        self.assertNotIn("would start your device", self.out)
+        self.assertIn("Nothing was changed", self.out)
+        self.assertNotIn("Palemu is updated", self.out)
 
     def test_check_starts_nothing(self):
         self.assertEqual(self.run_setup("--check"), 0, self.out)
-        self.assertIn("would start your device", self.out)
         self.assertEqual(self.log, "")
+
+
+class CheckReportTest(SetupBase):
+    """--check reports on the computer and ends with a verdict: it doesn't read like an install."""
+
+    def test_a_computer_that_is_ready(self):
+        self.assertEqual(self.run_setup("--check"), 0, self.out)
+        headings = [line[4:] for line in self.out.splitlines() if line.startswith("==> ")]
+        self.assertEqual(headings, ["This computer", "What installing would do", "Kernel", "Result"])
+        for install_words in ("Setting up", "Trying it out", "would run", "would add", "Open 'Palemu'"):
+            self.assertNotIn(install_words, self.out)
+        self.assertIn("✓ Ready: Palemu should install and run on this computer.", self.out)
+        self.assertIn("Nothing was changed. To install:", self.out)
+        self.assertEqual(self.log, "")
+
+    def test_things_to_know_are_counted(self):
+        self.assertEqual(self.run_setup("--check", gpu="vmwgfx"), 0, self.out)
+        self.assertIn("! no GPU driver found", self.out)
+        self.assertIn("✓ Ready, with 1 thing to know (the lines marked ! above)", self.out)
+
+    def test_what_stops_setup_is_the_verdict(self):
+        self.assertEqual(self.run_setup("--check", gpu="nouveau"), 1)
+        self.assertIn("==> Result\n    ✗ Not ready: this NVIDIA card runs the open nouveau driver", self.out)
+        self.assertIn("Nothing was changed.", self.out)
+        self.assertNotIn("Setup stopped", self.out)
+        self.assertNotIn("Ready:", self.out.replace("Not ready:", ""))
+
+    def test_each_step_is_named_with_verbose(self):
+        self.assertEqual(self.run_setup("--check", "--verbose"), 0, self.out)
+        self.assertIn("would add https://repo.waydro.id/ noble", self.out)
+        self.assertIn("would run: sudo waydroid init -s GAPPS", self.out)
+        self.assertIn("==> Result", self.out)
+        self.assertEqual(self.log, "")
+
+    def test_an_install_still_says_what_it_does(self):
+        self.assertEqual(self.run_setup(), 0, self.out)
+        for heading in ("Checking this computer", "What setup will do", "Installing what Palemu needs", "Done"):
+            self.assertIn("==> " + heading, self.out)
+        self.assertNotIn("==> Result", self.out)
 
 
 class BinderTest(SetupBase):
@@ -434,7 +472,8 @@ class EarlyBinderTest(SetupBase):
         (self.t / "os-release").write_text('ID=cachyos\nID_LIKE=arch\nPRETTY_NAME="CachyOS"\n')
         self.assertEqual(self.run_setup("--check", kernel="7.3.6-3-cachyos"), 0, self.out)
         self.assertIn("Android binder driver", self.out)
-        self.assertIn("What setup will do", self.out)
+        self.assertIn("What installing would do", self.out)
+        self.assertIn("Ready: Palemu should install and run on this computer", self.out)
 
 
 class HybridGraphicsTest(SetupBase):
