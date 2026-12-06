@@ -6,6 +6,7 @@ under a running dnsmasq breaks its DHCP socket. dnsmasq runs as a transient
 systemd unit (without systemd: daemonized, found by its pidfile) so restarting
 the daemon does not take networking down.
 """
+import ipaddress
 import json
 import os
 import shutil
@@ -77,10 +78,38 @@ class Network:
         self.lock = threading.Lock()
         self.blockers = []      # the host's firewall chains that cut devices off, as of the last start
         self.on_move = None     # called after an automatic subnet moved: the /etc/hosts names follow
+        self.cast = ((), ())    # (devices with "Cast to TVs" on, the TVs found): their addresses
 
     def _env(self) -> dict:
         """What net.sh is told of the network, in its environment."""
         return self.cfg.env()
+
+    def _rules_env(self) -> dict:
+        """... and, for the firewall rules it sets up, the devices allowed to cast and their TVs."""
+        env = self._env()
+        devices, tvs = getattr(self, "cast", ((), ()))
+        env["PLM_CAST_DEVICES"] = " ".join(devices)
+        env["PLM_CAST_TVS"] = " ".join(tvs)
+        return env
+
+    def set_cast(self, devices, tvs) -> bool:
+        """The devices with "Cast to TVs" on and the Cast devices found (cast.py): net.sh lets
+        those devices reach those TVs on Cast's ports, nothing else on the home network. The rules
+        are put back in one step, and only when this changed. True if it did."""
+        def clean(addrs) -> tuple:
+            return tuple(sorted({str(ipaddress.IPv4Address(a)) for a in addrs}, key=ipaddress.IPv4Address))
+        want = (clean(devices), clean(tvs))
+        with self.lock:
+            if want == self.cast:
+                return False
+            was, self.cast = self.cast, want
+            if self.is_up():
+                try:
+                    run(["sh", paths.NET_SCRIPT, "refresh"], env=self._rules_env())
+                except Exception:
+                    self.cast = was         # tried again at the next change of mind (the watcher's tick)
+                    raise
+            return True
 
     def is_up(self) -> bool:
         return (os.path.exists(os.path.join(paths.RUN_DIR, "network_up"))
@@ -134,7 +163,7 @@ class Network:
                 self._dnsmasq_reload()
                 # a reload of the host's firewall (firewalld, ufw, Docker) can drop any of our rules;
                 # a device doesn't start without them
-                run(["sh", paths.NET_SCRIPT, "refresh"], env=self._env())
+                run(["sh", paths.NET_SCRIPT, "refresh"], env=self._rules_env())
                 self.sync_firewall()
                 return
             bad = self.cfg.overlapping_routes()
@@ -156,7 +185,7 @@ class Network:
             self._dnsmasq_stop()
             with open(paths.NET_ENV_FILE, "w") as f:  # lets uninstall.sh tear down a custom setup
                 f.write(self.cfg.env_file_text())
-            run(["sh", paths.NET_SCRIPT, "setup"], env=self._env())
+            run(["sh", paths.NET_SCRIPT, "setup"], env=self._rules_env())
             self._dnsmasq_start()
             self.sync_firewall()
 

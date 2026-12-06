@@ -41,7 +41,8 @@ XATTR_KEY = "PALEMU.xattr."             # PAX header: base64 of one extended att
 XATTRS_KEPT = ("user.", "security.selinux")     # never file capabilities and the like
 # Settings that belong to the PC, not the device: back to their defaults on import
 HOST_SETTINGS = ("gpu", "cpuset")
-NOT_CARRIED = ("agent", "shared_folder") + tuple(ADMIN_SETTINGS)   # shared_folder: a path on the other PC
+# shared_folder: a path on the other PC; cast: the TVs of this PC's network
+NOT_CARRIED = ("agent", "shared_folder", "cast") + tuple(ADMIN_SETTINGS)
 ZSTD_MAGIC, GZIP_MAGIC = b"\x28\xb5\x2f\xfd", b"\x1f\x8b"
 COPY_BUF = 1 << 20
 MAX_ENTRIES = 4_000_000                 # a device's /data holds some hundreds of thousands

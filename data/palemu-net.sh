@@ -11,6 +11,8 @@
 # What instances may do:
 #   - reach the internet (masqueraded as the host), but no private address: not the home network
 #     (router, NAS, printers), not a VPN's or Tailscale's network, not containers on the host
+#   - with "Cast to TVs" on (PLM_CAST_DEVICES), reach the Cast devices the daemon found on the home
+#     network (PLM_CAST_TVS) on Cast's ports, and ask the daemon's relay for them (mDNS)
 #   - ask the host for DHCP and DNS; nothing else on the host
 #   - nothing reaches an instance unless it asked (the LAN can't reach its adb port)
 #   - with isolation on, instances can't reach each other, on the bridge or through the host
@@ -41,6 +43,8 @@
 : "${PLM_USE_NFT:=false}"
 : "${PLM_NFT_TABLE:=palemu}"
 : "${PLM_ISOLATE:=true}"
+: "${PLM_CAST_DEVICES:=}"      # devices with "Cast to TVs" on (their addresses)
+: "${PLM_CAST_TVS:=}"          # the Cast devices the daemon's relay found (palemu/daemon/cast.py)
 
 CH_IN=PLM-INPUT
 CH_FWD=PLM-FORWARD
@@ -50,6 +54,9 @@ CH_NAT=PLM-POSTROUTING
 # containers, RFC 1918), carrier-grade NAT (Tailscale), link-local and multicast. The devices' own
 # subnet is one of these; traffic between devices is decided before (between_instances).
 PRIVATE_NETS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 224.0.0.0/4"
+# Cast's control connections (the TV's own ports); its streams go by UDP
+CAST_TCP_PORTS="8008,8009,8443"
+MDNS_GROUP=224.0.0.251
 
 # The host's default iptables, as Docker, ufw and libvirt use: with both backends present, rules in
 # the other one can't help, since a DROP in either backend wins (Docker's FORWARD policy on Arch).
@@ -119,10 +126,19 @@ ipt_rules() {
     echo "-A $CH_IN -p udp --dport 67 -j ACCEPT"
     echo "-A $CH_IN -d $PLM_ADDR -p udp --dport 53 -j ACCEPT"
     echo "-A $CH_IN -d $PLM_ADDR -p tcp --dport 53 -j ACCEPT"
+    for dev in $PLM_CAST_DEVICES; do
+        echo "-A $CH_IN -s $dev -d $MDNS_GROUP -p udp --dport 5353 -j ACCEPT"
+    done
     echo "-A $CH_IN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
     echo "-A $CH_IN -j DROP"
     echo ":$CH_FWD - [0:0]"
     echo "-A $CH_FWD -i $PLM_BRIDGE -o $PLM_BRIDGE -j $(between_instances)"
+    for dev in $PLM_CAST_DEVICES; do
+        for tv in $PLM_CAST_TVS; do
+            echo "-A $CH_FWD -i $PLM_BRIDGE -s $dev -d $tv -p tcp -m multiport --dports $CAST_TCP_PORTS -j ACCEPT"
+            echo "-A $CH_FWD -i $PLM_BRIDGE -s $dev -d $tv -p udp -j ACCEPT"
+        done
+    done
     for net in $PRIVATE_NETS; do
         echo "-A $CH_FWD -i $PLM_BRIDGE -d $net -j REJECT"
     done
@@ -177,16 +193,29 @@ ipt_old_down() {
 nft_rules() {
     verdict="$(between_instances | tr 'A-Z' 'a-z')"
     private="$(echo $PRIVATE_NETS | sed 's/ /, /g')"
+    cast_in="" cast_fwd=""
+    if [ -n "$PLM_CAST_DEVICES" ]; then
+        devs="$(echo $PLM_CAST_DEVICES | sed 's/ /, /g')"
+        cast_in="add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} ip saddr { ${devs} } ip daddr ${MDNS_GROUP} udp dport 5353 accept;"
+        if [ -n "$PLM_CAST_TVS" ]; then
+            tvs="$(echo $PLM_CAST_TVS | sed 's/ /, /g')"
+            ports="$(echo $CAST_TCP_PORTS | sed 's/,/, /g')"
+            cast_fwd="add rule inet ${PLM_NFT_TABLE} forward iifname ${PLM_BRIDGE} ip saddr { ${devs} } ip daddr { ${tvs} } tcp dport { ${ports} } accept;
+add rule inet ${PLM_NFT_TABLE} forward iifname ${PLM_BRIDGE} ip saddr { ${devs} } ip daddr { ${tvs} } meta l4proto udp accept;"
+        fi
+    fi
     echo "add table inet ${PLM_NFT_TABLE};
 flush table inet ${PLM_NFT_TABLE};
 add chain inet ${PLM_NFT_TABLE} input { type filter hook input priority 0; };
 add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} udp dport 67 accept;
 add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} ip daddr ${PLM_ADDR} udp dport 53 accept;
 add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} ip daddr ${PLM_ADDR} tcp dport 53 accept;
+${cast_in}
 add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} ct state established,related accept;
 add rule inet ${PLM_NFT_TABLE} input iifname ${PLM_BRIDGE} drop;
 add chain inet ${PLM_NFT_TABLE} forward { type filter hook forward priority 0; };
 add rule inet ${PLM_NFT_TABLE} forward iifname ${PLM_BRIDGE} oifname ${PLM_BRIDGE} ${verdict};
+${cast_fwd}
 add rule inet ${PLM_NFT_TABLE} forward iifname ${PLM_BRIDGE} ip daddr { ${private} } reject;
 add rule inet ${PLM_NFT_TABLE} forward iifname ${PLM_BRIDGE} accept;
 add rule inet ${PLM_NFT_TABLE} forward oifname ${PLM_BRIDGE} ct state established,related accept;

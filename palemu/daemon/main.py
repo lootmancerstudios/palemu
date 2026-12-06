@@ -117,6 +117,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         self.recordings = {}     # id -> the stop event of its screen recording (RecordScreen)
         self.location_shells = location.Shells()   # SetLocation's shells into Android
         self.shares = sharing.Shares()      # the shared folder in each running device
+        self.cast_relay = None              # while a running device has Cast on (watcher.py, cast.py)
         self.clipboards = clipboard.Announcer()     # the PC's text made Android's own copy
         self.picked = set()      # ids starting whose CPUs are picked (see cpus_busy)
         self.known = {}          # id -> last observed state

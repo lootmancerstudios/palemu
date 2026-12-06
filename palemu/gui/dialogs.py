@@ -136,6 +136,18 @@ class InstanceDialog(Dialog):
         self.idle_row = combo("When Android goes idle", IDLE, value=self.info.get("idle_action", "freeze"))
         g.add(self.idle_row)
         self._shared_group(page)
+        self._cast_group(page)
+
+    def _cast_group(self, page: Adw.PreferencesPage) -> None:
+        """Cast to TVs (daemon/cast.py): the one way into the home network a device can be given."""
+        g = self._group(page, title="TVs",
+                        description="A device reaches the internet only, not your home network. Casting can "
+                                    "be let through: it needs Google Play. Applies while the device runs.")
+        self.cast_row = switch("Cast to TVs",
+                               "Find the Chromecasts and Google TVs on your network. Apps can reach those, "
+                               "only to cast, and nothing else on it",
+                               self.info.get("cast", "off") == "on")
+        g.add(self.cast_row)
 
     def _shared_group(self, page: Adw.PreferencesPage) -> None:
         """The shared folder (sharedfolder.py): on or off, and which folder."""
@@ -446,6 +458,7 @@ class InstanceDialog(Dialog):
         v["wheel_zoom"] = chosen(self.wheel_row, WHEEL_ZOOM)
         v["controls"] = "on" if self.controls_row.get_active() else "off"
         v["agent"] = "on" if self.agent_row.get_active() else "off"
+        v["cast"] = "on" if self.cast_row.get_active() else "off"
         v["idle_action"] = chosen(self.idle_row, IDLE)
         v["shared_folder"] = self._shared_value()
         v["system_writable"] = "true" if self.writable_row.get_active() else "false"

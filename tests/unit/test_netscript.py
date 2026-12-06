@@ -39,6 +39,37 @@ class RulesTest(unittest.TestCase):
         self.assertIn("ip daddr 10.77.0.1 udp dport 53 accept", text)
 
 
+class CastRulesTest(unittest.TestCase):
+    """Devices with Cast to TVs on reach the TVs found, on Cast's ports; nothing else of the home
+    network, and the others nothing of it."""
+    CAST = {"PLM_CAST_DEVICES": "10.77.0.11", "PLM_CAST_TVS": "192.168.86.30 192.168.86.31"}
+
+    def test_iptables(self):
+        lines = net("rules", "iptables", env=self.CAST).stdout.splitlines()
+        first_reject = min(i for i, line in enumerate(lines) if "-j REJECT" in line)
+        for tv in ("192.168.86.30", "192.168.86.31"):
+            tcp = "-A PLM-FORWARD -i plm0 -s 10.77.0.11 -d {} -p tcp -m multiport --dports 8008,8009,8443 " \
+                  "-j ACCEPT".format(tv)
+            self.assertLess(lines.index(tcp), first_reject)
+            self.assertLess(lines.index("-A PLM-FORWARD -i plm0 -s 10.77.0.11 -d {} -p udp -j ACCEPT".format(tv)),
+                            first_reject)
+        self.assertIn("-A PLM-INPUT -s 10.77.0.11 -d 224.0.0.251 -p udp --dport 5353 -j ACCEPT", lines)
+        self.assertEqual(sum("ACCEPT" in line and "-s 10.77.0." in line for line in lines), 5)
+
+    def test_nft(self):
+        text = net("rules", "nft", env=self.CAST).stdout
+        self.assertIn("forward iifname plm0 ip saddr { 10.77.0.11 } ip daddr { 192.168.86.30, 192.168.86.31 } "
+                      "tcp dport { 8008, 8009, 8443 } accept", text)
+        self.assertLess(text.index("meta l4proto udp accept"), text.index("reject"))
+        self.assertIn("input iifname plm0 ip saddr { 10.77.0.11 } ip daddr 224.0.0.251 udp dport 5353 accept", text)
+
+    def test_nothing_without_it(self):
+        for backend in ("iptables", "nft"):
+            out = net("rules", backend, env={"PLM_CAST_TVS": "192.168.86.30"}).stdout
+            self.assertNotIn("192.168.86.30", out)
+            self.assertNotIn("5353", out)
+
+
 class RefreshTest(unittest.TestCase):
     """A device start refreshes the rules a reload of the host's firewall may have dropped."""
 
@@ -99,6 +130,38 @@ class EnsureUpTest(unittest.TestCase):
             with self.assertRaises(CommandError):
                 n.ensure_up([])
         sync.assert_not_called()
+
+
+class SetCastTest(unittest.TestCase):
+    def network(self):
+        from unittest import mock
+        from palemu.daemon import network
+        n = network.Network.__new__(network.Network)
+        n.cfg, n.lock, n.cast = mock.Mock(), threading.Lock(), ((), ())
+        n.cfg.env.return_value = {"PLM_BRIDGE": "plm0"}
+        return network, n
+
+    def test_the_rules_follow_only_a_change(self):
+        from unittest import mock
+        network, n = self.network()
+        with mock.patch.object(n, "is_up", return_value=True), mock.patch.object(network, "run") as run:
+            self.assertTrue(n.set_cast(["10.77.0.12", "10.77.0.11"], ["192.168.86.30"]))
+            self.assertFalse(n.set_cast(["10.77.0.11", "10.77.0.12"], ["192.168.86.30"]))     # the same
+        run.assert_called_once()
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["PLM_CAST_DEVICES"], env["PLM_CAST_TVS"]), ("10.77.0.11 10.77.0.12", "192.168.86.30"))
+        with self.assertRaises(ValueError):
+            n.set_cast(["10.77.0.11; rm -rf /"], [])                # addresses only, into the script
+
+    def test_a_failed_refresh_is_tried_again(self):
+        from unittest import mock
+        from palemu.daemon.util import CommandError
+        network, n = self.network()
+        with mock.patch.object(n, "is_up", return_value=True), \
+                mock.patch.object(network, "run", side_effect=CommandError("refresh failed")):
+            with self.assertRaises(CommandError):
+                n.set_cast(["10.77.0.11"], ["192.168.86.30"])
+        self.assertEqual(n.cast, ((), ()))
 
 
 if __name__ == "__main__":
