@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.14
+
+**Setup**
+- Checking before installing (`setup.sh --check`, or the check command on palemu.com) is now a
+  short report with a result at the end: **Ready**, **Ready, with things to know** (the lines
+  marked `!`), or **Not ready** with what stops it. Before, it listed every step of an install
+  under the install's own headings, and read as if it were installing.
+- The commands an install would run are no longer listed in a check; add `--verbose` to see them.
+
 ## 0.7.13
 
 **Fixes**
