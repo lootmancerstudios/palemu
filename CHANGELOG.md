@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.12
+
+**Cast to TVs**
+- A device can cast to the Chromecasts and Google TVs on your home network: turn on **Cast to TVs**
+  in its settings (or `palemu config ID set cast on`). It's off for every device until you turn it
+  on, and takes effect while the device runs.
+- With it on, the device finds the Cast devices on your network and can reach only those, only on
+  Cast's ports. The router, NAS, printers and everything else on the network stay out of reach, and
+  devices with it off see nothing. Palemu asks the network for Cast devices itself; nothing a device
+  sends goes out to the home network.
+- Apps that cast (YouTube, Netflix, Spotify) need Google Play on the device. Casting files stored on
+  the device to a TV doesn't work, since the TV would have to reach the device.
+- The setting stays with the PC: it isn't carried in an exported device file.
+
 ## 0.7.11
 
 **Security**
