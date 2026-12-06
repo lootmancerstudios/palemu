@@ -15,7 +15,7 @@ from .. import paths, stock
 from ..files import write_atomic
 from ..instance import Instance
 from . import binder
-from .util import apparmor_profile_loaded, log, read_text, run
+from .util import CommandError, apparmor_profile_loaded, log, read_text, run
 
 
 DEVICE_NODES = [
@@ -155,7 +155,12 @@ def load_apparmor_profile() -> Optional[str]:
     except OSError:
         pass
     write_atomic(APPARMOR_FILE, text)
-    run(["apparmor_parser", "--replace", "--skip-cache", APPARMOR_FILE])
+    try:
+        run(["apparmor_parser", "--replace", "--skip-cache", APPARMOR_FILE])
+    except (CommandError, OSError) as e:
+        # this system's parser won't take ours: the device still starts, under stock Waydroid's
+        log.warning("AppArmor: can't load %s (%s): using %s", APPARMOR_PROFILE, e, name)
+        return name
     return APPARMOR_PROFILE
 
 
