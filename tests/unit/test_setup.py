@@ -20,7 +20,7 @@ SETUP = ROOT / "scripts" / "setup.sh"
 GA = "6.8.0-151-generic"                # Ubuntu 24.04's first kernel line
 HWE = "7.0.0-44.44~24.04.1"             # and its newer one
 DESKTOP = """python3 python3-dbus python3-gi python3-gi-cairo python3-cairo libepoxy0 libgbm1
-    gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-rsvg-2.0 gir1.2-pango-1.0 iproute2 iptables openssl
+    gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-rsvg-2.0 gir1.2-pango-1.0 iproute2 iptables openssl pkexec
     dnsmasq-base linux-image-generic linux-modules-extra-""" + GA
 CANDIDATES = {"linux-image-generic-hwe-24.04": HWE,
               "linux-modules-nvidia-580-generic-hwe-24.04": HWE,
@@ -299,6 +299,30 @@ class QuietAndTestedTest(SetupBase):
         (self.t / "log").write_text("")
         self.assertEqual(self.run_setup("--verbose"), 0, self.out)
         self.assertIn("Unpacking a great many things", self.out)
+
+    def test_the_package_lists_in_use_are_waited_for(self):
+        """apt waits for the lock on installing by itself, but not for the one on its lists, which
+        Ubuntu's own update check holds for a while after the computer starts."""
+        apt = self.t / "bin" / "apt-get"
+        apt.write_text(apt.read_text().replace(
+            '*" update "*) [ ! -f "$T/fail.update" ] || exit 100; exit 0 ;;',
+            '*" update "*) [ -f "$T/locked" ] || exit 0; rm "$T/locked"\n'
+            '        echo "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 812 (apt-get)"; exit 100 ;;'))
+        nap = self.t / "bin" / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n")
+        nap.chmod(0o755)
+        (self.t / "locked").write_text("")
+        self.assertEqual(self.run_setup(), 0, self.out)
+        self.assertIn("another program is using apt: trying again", self.out)
+        self.assertFalse((self.t / "locked").exists())
+
+    def test_a_changed_config_file_is_never_asked_about(self):
+        self.assertEqual(self.run_setup(), 0, self.out)
+        installs = [line for line in (self.t / "log").read_text().splitlines()
+                    if "apt-get" in line and " install " in line and " -s " not in line]
+        self.assertTrue(installs)
+        for line in installs:
+            self.assertIn("-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold", line)
 
     def test_an_install_that_fails_shows_the_end_of_the_log(self):
         apt = self.t / "bin" / "apt-get"

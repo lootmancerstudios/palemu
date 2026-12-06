@@ -59,11 +59,16 @@ def _driver(card: str) -> str:
     return os.path.basename(os.path.realpath("/sys/class/drm/{}/device/driver".format(card)))
 
 
+# Render nodes Android isn't drawn on by itself: NVIDIA's (its own path), vgem's faux device, and
+# VMware's and VirtualBox's virtual adapter, on which Android's drivers show nothing (a virtual
+# machine draws on the CPU; QEMU's virtio GPU with 3D does work)
+NOT_HOST_GPU = ("nvidia", "faux_driver", "vmwgfx")
+
+
 def host_gpu() -> Optional[str]:
-    """The render node stock Waydroid would pick: one not driven by NVIDIA's driver (nor vgem's
-    faux device), or None."""
+    """The render node stock Waydroid would pick: a real GPU's, not NVIDIA's (NOT_HOST_GPU), or None."""
     for node in sorted(glob.glob("/dev/dri/renderD*")):
-        if _driver(os.path.basename(node)) not in ("nvidia", "faux_driver"):
+        if _driver(os.path.basename(node)) not in NOT_HOST_GPU:
             return node
     return None
 

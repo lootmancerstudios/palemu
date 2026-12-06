@@ -50,7 +50,9 @@ BOOT_NEED_MB=500                    # a second kernel and its initramfs in /boot
 NVIDIA_MIN_KERNEL=6.19              # vkms through configfs (gpu.py)
 NEED_GB=12                          # Android's download and images, the store's copy, a device
 NEED_GB_IMAGES=6                    # when Android's images are there already
-APT="apt-get -o DPkg::Lock::Timeout=600"   # wait for unattended-upgrades instead of failing
+# wait for unattended-upgrades instead of failing; a changed config file keeps the user's version
+# without a question (asked where "quiet" hides it, it would look like a hang)
+APT="apt-get -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 
 YES=0
 CHECK=0
@@ -130,6 +132,7 @@ finished=0
 KEEP=""
 on_exit() {
     [ -z "$KEEP" ] || kill "$KEEP" 2>/dev/null || true
+    [ -z "${dots:-}" ] || kill "$dots" 2>/dev/null || true      # "quiet"'s dots, if it was interrupted
     [ "$finished" = 1 ] && return
     [ "$CHECK" = 1 ] && return
     printf '\n%sSetup didn'"'"'t finish%s (during: %s).\n' "$R" "$N" "${STAGE:-start}" >&2
@@ -138,6 +141,9 @@ on_exit() {
     [ ! -s "$LOG" ] || printf '    To get help, send this file along: %s\n' "$LOG" >&2
 }
 trap on_exit EXIT
+# Ctrl-C and a closed terminal end setup through on_exit too (dash runs no EXIT trap on a signal):
+# the background loops above must not outlive it
+trap 'exit 130' INT TERM HUP
 
 [ "$(id -u)" != 0 ] || die "run this as your normal user, not with sudo: sh $0
     (it asks for your password when it needs it, and sets $APP up for you)"
@@ -280,7 +286,7 @@ if [ "$FAMILY" = ubuntu ]; then
     PKGS="waydroid python3-gbinder lxc dnsmasq-base iproute2 iptables openssl ca-certificates
           librsvg2-common python3 python3-dbus python3-gi python3-gi-cairo python3-cairo libepoxy0 libgbm1
           gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-rsvg-2.0 gir1.2-pango-1.0
-          adb wl-clipboard weston xclip ffmpeg pulseaudio-utils gir1.2-shumate-1.0"
+          adb wl-clipboard weston xclip ffmpeg pulseaudio-utils gir1.2-shumate-1.0 pkexec"
     have_pkg() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"; }
 else
     PKGS="waydroid python-gbinder lxc dnsmasq iproute2 openssl python python-dbus python-gobject
@@ -339,9 +345,29 @@ $(echo "$sim" | tail -5)"
     update waiting from your system: install your system's updates yourself (Software Updater,
     or: sudo apt update && sudo apt full-upgrade), restart, and run this again"
 }
+apt_busy() {    # Ubuntu's own daily update is running (it starts a few minutes after the computer)
+    for u in apt-daily.service apt-daily-upgrade.service; do
+        case "$(systemctl is-active "$u" 2>/dev/null || true)" in active|activating) return 0 ;; esac
+    done
+    return 1
+}
 refresh() {     # apt's package lists, brought up to date
-    # shellcheck disable=SC2086
-    quiet "refreshing the package lists" $APT_ENV $APT update && return 0
+    # apt waits for the lock on installing (DPkg::Lock::Timeout) but not for the one on the lists
+    tries=0
+    if [ "$CHECK" = 0 ] && apt_busy; then
+        printf '    waiting for Ubuntu'"'"'s own update check to finish (a few minutes at most)'
+        while apt_busy && [ "$tries" -lt 60 ]; do tries=$((tries + 1)); printf '.'; sleep 5; done
+        echo
+    fi
+    tries=0
+    while :; do
+        # shellcheck disable=SC2086
+        quiet "refreshing the package lists" $APT_ENV $APT update && return 0
+        tries=$((tries + 1))
+        [ "$tries" -lt 6 ] && tail -n 12 "$LOG" 2>/dev/null | grep -qE 'Could not get lock|Unable to lock' || break
+        echo "    another program is using apt: trying again in 20 seconds"
+        sleep 20
+    done
     [ -z "$UPGRADE_HINT" ] || die "the package lists couldn't be refreshed (above). Ubuntu $UBUNTU is past its
     support, and Ubuntu may have taken its packages off its servers: $UPGRADE_HINT,
     then run this again"
@@ -363,7 +389,9 @@ fi
 [ -n "$BINDER_PKG" ] && echo "    add Ubuntu's extra modules for the kernel you are running ($BINDER_PKG):
       Android's binder driver is in them"
 [ "$IMAGES_OK" = 1 ] || echo "    download Android 13 with Google Play from Waydroid's server (about 1 GB)"
-echo "    install $APP and start its service"
+echo "    install $APP and start its service, and Waydroid's; load Android's kernel module at
+      startup where it isn't built in"
+[ "$FAMILY" = ubuntu ] && echo "    keep the network bridge Ubuntu's lxc package adds (lxcbr0) off, as it is now"
 echo "    never: remove a package, install or change a kernel, a graphics driver or the boot
       loader, change your other settings, or touch your files"
 if [ "$CHECK" = 0 ] && ! ask "Go ahead?"; then

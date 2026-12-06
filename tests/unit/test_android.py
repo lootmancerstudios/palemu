@@ -448,6 +448,19 @@ class GpuTest(unittest.TestCase):
                                   lambda p: driver if p == "/dev/nvidiactl" else exists(p)):
             return [gpu.mode(android, s) for s in settings]
 
+    def test_a_virtual_machine_s_adapter_is_no_gpu(self):
+        """VMware's and VirtualBox's adapter has a render node Android shows nothing on."""
+        drivers = {"renderD128": "vmwgfx", "renderD129": "amdgpu"}
+        with mock.patch.object(gpu.glob, "glob", return_value=["/dev/dri/renderD128"]), \
+                mock.patch.object(gpu, "_driver", drivers.get):
+            self.assertIsNone(gpu.host_gpu())
+        with mock.patch.object(gpu.glob, "glob", return_value=["/dev/dri/renderD129", "/dev/dri/renderD128"]), \
+                mock.patch.object(gpu, "_driver", drivers.get):
+            self.assertEqual(gpu.host_gpu(), "/dev/dri/renderD129")
+        with mock.patch.multiple(gpu, nvidia_display=lambda: False, host_gpu=lambda: None), \
+                mock.patch.object(gpu.os.path, "exists", lambda p: False):
+            self.assertEqual(gpu.mode("13", "auto"), ("software", None))
+
     def test_desktop_on_nvidia(self):
         self.assertEqual(self.modes("13", True, True), [("nvidia", None), ("software", None)])
         self.assertEqual(self.modes("17", True, True), [("nvidia", None), ("vkms", None)])
@@ -536,6 +549,28 @@ class AppArmorTest(unittest.TestCase):
         self.assertNotIn("profile lxc-waydroid ", text)
         with self.assertRaises(RuntimeError):     # never load something that could replace stock's
             hostdev.apparmor_profile("profile other {\n}\n", "lxc-waydroid")
+
+    def test_a_profile_the_parser_refuses_leaves_stock_s(self):
+        """A device must still start where this system's AppArmor won't take our profile."""
+        stock = "profile lxc-waydroid flags=(complain) {\n  /sys** rw,\n}\n"
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(hostdev, "APPARMOR_FILE", os.path.join(d, "lxc-palemu")), \
+                mock.patch.object(hostdev, "apparmor_profile_loaded", lambda name: name == "lxc-waydroid"), \
+                mock.patch.object(hostdev.stock, "tools") as tools, \
+                mock.patch("builtins.open", mock.mock_open(read_data=stock)) as opened, \
+                mock.patch.object(hostdev, "write_atomic"), \
+                mock.patch.object(hostdev, "run", side_effect=hostdev.CommandError("apparmor_parser failed (1)")):
+            tools.return_value.helpers.lxc.LXC_APPARMOR_PROFILE = "lxc-waydroid"
+            opened.side_effect = [mock.mock_open(read_data=stock).return_value, OSError()]
+            self.assertEqual(hostdev.load_apparmor_profile(), "lxc-waydroid")
+        with mock.patch.object(hostdev, "apparmor_profile_loaded", lambda name: name == "lxc-waydroid"), \
+                mock.patch.object(hostdev.stock, "tools") as tools, \
+                mock.patch("builtins.open", mock.mock_open(read_data=stock)) as opened, \
+                mock.patch.object(hostdev, "write_atomic"), mock.patch.object(hostdev, "run") as ran:
+            tools.return_value.helpers.lxc.LXC_APPARMOR_PROFILE = "lxc-waydroid"
+            opened.side_effect = [mock.mock_open(read_data=stock).return_value, OSError()]
+            self.assertEqual(hostdev.load_apparmor_profile(), "lxc-palemu")
+            self.assertEqual(ran.call_args[0][0][0], "apparmor_parser")
 
 
 class StockPropsTest(unittest.TestCase):
