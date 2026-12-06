@@ -3,7 +3,8 @@
 #
 # Palemu setup: everything a fresh machine needs, in one go.
 #   sh scripts/setup.sh                 as your normal user; asks for your password when needed
-#   sh scripts/setup.sh --check         only report what would be done, change nothing
+#   sh scripts/setup.sh --check         only report: what this computer has, what installing would do,
+#                                       and whether it should work. Changes nothing
 #   sh scripts/setup.sh --yes           don't ask
 #   sh scripts/setup.sh --with-kernel   NVIDIA on Ubuntu: also install Ubuntu's newer (HWE) kernel
 #                                       beside yours. Without this the kernel is never touched
@@ -76,10 +77,33 @@ done
 if [ -t 1 ]; then B=$(printf '\033[1m'); R=$(printf '\033[31m'); G=$(printf '\033[32m'); Y=$(printf '\033[33m'); N=$(printf '\033[0m')
 else B=""; R=""; G=""; Y=""; N=""; fi
 STAGE=""
-step() { STAGE="$*"; printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
-ok() { printf '    %s✓%s %s\n' "$G" "$N" "$*"; }
-note() { printf '    %s!%s %s\n' "$Y" "$N" "$*"; }
-die() { printf '\n%sSetup stopped:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+HEADING=""      # --check: a stage's heading, printed with the first thing it has to say
+NOTES=0         # --check: how many things worth knowing were said (the lines marked !)
+step() {    # step TITLE [TITLE FOR --check]: a check reports, and its headings say so
+    STAGE="$1"
+    if [ "$CHECK" = 1 ]; then HEADING="${2:-$1}"; return 0; fi
+    printf '\n%s==> %s%s\n' "$B" "$1" "$N"
+}
+heading() {
+    [ -n "$HEADING" ] || return 0
+    printf '\n%s==> %s%s\n' "$B" "$HEADING" "$N"
+    HEADING=""
+}
+ok() { heading; printf '    %s✓%s %s\n' "$G" "$N" "$*"; }
+note() { heading; NOTES=$((NOTES + 1)); printf '    %s!%s %s\n' "$Y" "$N" "$*"; }
+would() {   # --check: a step setup would take. The summary names them; each one only with --verbose
+    [ "$VERBOSE" = 1 ] || return 0
+    heading
+    printf '    would %s\n' "$*"
+}
+die() {
+    if [ "$CHECK" = 1 ]; then
+        printf '\n%s==> Result%s\n    %s✗ Not ready:%s %s\n\n    Nothing was changed.\n' "$B" "$N" "$R" "$N" "$*" >&2
+        exit 1
+    fi
+    printf '\n%sSetup stopped:%s %s\n' "$R" "$N" "$*" >&2
+    exit 1
+}
 ask() {     # ask "question" -> 0 for yes (the default)
     [ "$YES" = 1 ] && return 0
     printf '    %s [Y/n] ' "$1"
@@ -94,7 +118,7 @@ ask_no() {  # ask_no "question" -> 0 only for an explicit yes (--yes with --with
     case "$reply" in y|Y|yes|Yes) return 0 ;; *) return 1 ;; esac
 }
 run() {     # run CMD... as root, or show it with --check
-    if [ "$CHECK" = 1 ]; then printf '    would run: sudo %s\n' "$*"; return 0; fi
+    if [ "$CHECK" = 1 ]; then would "run: sudo $*"; return 0; fi
     sudo "$@"
 }
 LOG="${XDG_CACHE_HOME:-$HOME/.cache}/palemu/setup.log"
@@ -102,7 +126,7 @@ quiet() {   # quiet "what it does" CMD...: CMD as root, with what it prints in t
             # few seconds here; if it fails, the log's last lines are shown
     what="$1"
     shift
-    if [ "$CHECK" = 1 ]; then printf '    would run: sudo %s\n' "$*"; return 0; fi
+    if [ "$CHECK" = 1 ]; then would "run: sudo $*"; return 0; fi
     if [ "$VERBOSE" = 1 ]; then sudo "$@"; return; fi
     printf '    %s: ' "$what"
     { echo; echo "=== $what: sudo $*"; } >> "$LOG"
@@ -150,7 +174,7 @@ trap 'exit 130' INT TERM HUP
 command -v sudo >/dev/null || die "sudo is needed"
 
 # --- what is this machine (nothing changes here) --------------------------------------------
-step "Checking this computer"
+step "Checking this computer" "This computer"
 [ -r /etc/os-release ] || die "can't tell which Linux this is (no /etc/os-release)"
 . /etc/os-release
 case " ${ID:-} ${ID_LIKE:-} " in
@@ -378,7 +402,8 @@ fetch() {       # fetch URL FILE, with whichever of curl and wget is here (Ubunt
 }
 
 # --- what will happen -----------------------------------------------------------------------
-step "What setup will do"
+step "What setup will do" "What installing would do"
+heading
 if [ -n "$NEW_PKGS" ]; then
     echo "    install:$NEW_PKGS"
 else
@@ -410,7 +435,7 @@ if [ "$CHECK" = 0 ]; then
 fi
 
 # --- packages -------------------------------------------------------------------------------
-step "Installing what $APP needs"
+step "Installing what $APP needs" "Packages"
 # Waydroid's signing key, fetched and checked against the one expected, where apt looks for it
 waydroid_key() {
     tools=""
@@ -450,7 +475,7 @@ if [ "$FAMILY" = ubuntu ]; then
             record key "$WAYDROID_KEYRING"
             ok "Waydroid repository added (key $WAYDROID_KEY_FPR checked)"
         else
-            printf '    would add https://repo.waydro.id/ %s, key %s\n' "$CODENAME" "$WAYDROID_KEY_FPR"
+            would "add https://repo.waydro.id/ $CODENAME, key $WAYDROID_KEY_FPR"
         fi
     elif ! grep -Eq "^[[:space:]]*deb[[:space:]].*repo\.waydro\.id/?[[:space:]]+$CODENAME[[:space:]]" "$WAYDROID_LIST"; then
         # Waydroid's packages for another Ubuntu: this one was upgraded since, which also switched
@@ -463,7 +488,7 @@ if [ "$FAMILY" = ubuntu ]; then
             echo "$WAYDROID_SOURCE" | sudo tee "$WAYDROID_LIST" >/dev/null
             ok "Waydroid repository moved to Ubuntu $UBUNTU's packages"
         else
-            printf '    would move the Waydroid repository to https://repo.waydro.id/ %s\n' "$CODENAME"
+            would "move the Waydroid repository to https://repo.waydro.id/ $CODENAME"
         fi
     else
         ok "Waydroid repository already set up"
@@ -512,7 +537,7 @@ fi
 [ "$CHECK" = 1 ] || ok "packages installed"
 
 # --- kernel ---------------------------------------------------------------------------------
-step "Checking the kernel"
+step "Checking the kernel" "Kernel"
 REBOOT=0
 LOADED=0
 if ! binder_ok; then
@@ -522,7 +547,7 @@ if ! binder_ok && [ -n "$BINDER_PKG" ]; then
     if ! apt-cache show "$BINDER_PKG" >/dev/null 2>&1; then
         note "Ubuntu has no extra modules for this kernel ($BINDER_PKG)"
     elif [ "$CHECK" = 1 ]; then
-        echo "    would install $BINDER_PKG (modules for the kernel that is running) and load binder_linux"
+        would "install $BINDER_PKG (modules for the kernel that is running) and load binder_linux"
     else
         note "the Android binder driver is in Ubuntu's extra modules for this kernel: installing them"
         apt_sim "^linux-modules-extra-$KERNEL\$" "$BINDER_PKG"      # these modules, and no kernel
@@ -537,7 +562,7 @@ if binder_ok; then
     [ "$LOADED" = 0 ] || ok "Android binder driver loaded"
     # a module we had to load: load it at every boot too (built-in drivers need nothing)
     if [ "$LOADED" = 1 ] && [ ! -f /etc/modules-load.d/palemu.conf ]; then
-        if [ "$CHECK" = 1 ]; then echo "    would load binder_linux at boot"
+        if [ "$CHECK" = 1 ]; then would "load binder_linux at boot"
         else
             echo binder_linux | sudo tee /etc/modules-load.d/palemu.conf >/dev/null
             record file /etc/modules-load.d/palemu.conf
@@ -633,6 +658,7 @@ ubuntu_nvidia_kernel() {
         return 0
     fi
     if [ "$CHECK" = 1 ]; then
+        heading
         echo "    would install, after asking: $HWE_KERNEL$extra"
         return 0
     fi
@@ -674,7 +700,7 @@ else
 fi
 
 # --- Android image --------------------------------------------------------------------------
-step "Setting up Android (Waydroid's official Android 13 with Google Play)"
+step "Setting up Android (Waydroid's official Android 13 with Google Play)" "Android"
 if [ "$IMAGES_OK" = 1 ]; then
     ok "already set up"
 elif [ -f /var/lib/waydroid/waydroid.cfg ]; then
@@ -687,7 +713,7 @@ elif [ -f /var/lib/waydroid/waydroid.cfg ]; then
         die "Android isn't set up: $APP can't run without it"
     fi
 else
-    note "downloading the Android image from Waydroid's server: about 1 GB, it takes a while"
+    [ "$CHECK" = 1 ] || note "downloading the Android image from Waydroid's server: about 1 GB, it takes a while"
     run waydroid init -s GAPPS
 fi
 if [ "$CHECK" = 0 ] && [ "$(systemctl is-enabled waydroid-container 2>/dev/null || true)" != enabled ]; then
@@ -700,8 +726,29 @@ if [ "$CHECK" = 0 ] && [ "$(systemctl is-enabled waydroid-container 2>/dev/null 
 fi
 
 # --- Palemu ---------------------------------------------------------------------------------
-step "Installing $APP"
+step "Installing $APP" "$APP"
 quiet "copying $APP in and starting its service" sh "$HERE/scripts/install.sh" || die "$APP couldn't be installed (above)"
+
+if [ "$CHECK" = 1 ]; then
+    # the stages after this one (a first device, trying Android) have nothing to check beforehand
+    finished=1
+    printf '\n%s==> Result%s\n' "$B" "$N"
+    if [ "$NOTES" = 0 ]; then
+        printf '    %s✓ Ready:%s %s should install and run on this computer.\n' "$G" "$N" "$APP"
+    else
+        printf '    %s✓ Ready, with %s to know%s (the lines marked ! above): %s should install on this computer.\n' \
+            "$G" "$([ "$NOTES" = 1 ] && echo "1 thing" || echo "$NOTES things")" "$N" "$APP"
+    fi
+    echo "    What a check can't tell: whether Android's picture shows on this computer's graphics."
+    echo "    Installing tries that as its last step, and says so if it doesn't."
+    echo
+    echo "    Nothing was changed. To install:"
+    case "$0" in
+        */palemu/install/*) echo "      curl -sSfL https://palemu.com/install.sh | sh" ;;
+        *) echo "      sh $0" ;;
+    esac
+    exit 0
+fi
 
 if [ "$REBOOT" = 1 ]; then
     step "Almost done"
@@ -715,21 +762,15 @@ fi
 if [ "$UPDATE" = 1 ]; then
     finished=1
     step "Done"
-    if [ "$CHECK" = 1 ]; then
-        echo "    would leave your devices as they are"
-    else
-        # for Palemu's window, which offers to restart once the update is complete, not before
-        mkdir -p "$(dirname "$LOG")" && touch "$(dirname "$LOG")/updated" || true
-        echo "    $APP is updated. If its window is open, restart it from there to use the new version."
-    fi
+    # for Palemu's window, which offers to restart once the update is complete, not before
+    mkdir -p "$(dirname "$LOG")" && touch "$(dirname "$LOG")/updated" || true
+    echo "    $APP is updated. If its window is open, restart it from there to use the new version."
     exit 0
 fi
 
 # --- the first device -----------------------------------------------------------------------
 step "Your first Android device"
-if [ "$CHECK" = 1 ]; then
-    echo "    would create 'Account 1' (portrait 720x1600, Pixel 7) if you have none"
-elif "$CMD" list 2>/dev/null | awk 'NR > 1 && $1 != "0"' | grep -q .; then
+if "$CMD" list 2>/dev/null | awk 'NR > 1 && $1 != "0"' | grep -q .; then
     ok "you already have one"
 elif ask "Create one now (portrait, for phone games)?"; then
     "$CMD" create --name "Account 1" --width 720 --height 1600 --dpi 320 --device pixel_7 >/dev/null
@@ -741,9 +782,7 @@ fi
 # a picture of its screen (palemu selftest). It stays open in its window when it works.
 WORKS=""
 step "Trying it out"
-if [ "$CHECK" = 1 ]; then
-    echo "    would start your device and check that Android draws its screen"
-elif [ "$TEST" = 0 ]; then
+if [ "$TEST" = 0 ]; then
     note "skipped (--no-test)"
 elif ! "$CMD" list 2>/dev/null | awk 'NR > 1 && $1 != "0"' | grep -q .; then
     note "no device to try it with"
