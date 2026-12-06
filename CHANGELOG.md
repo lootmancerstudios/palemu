@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.13
+
+**Fixes**
+- Dragging with the left button scrolls web pages: in the built-in browser and in the pages apps
+  show inside themselves (sign-in pages, a game's login or shop). Before, only the wheel scrolled
+  them, while Chrome and games were fine.
+- The left button is now a finger on Android, as on a phone: a click taps, holding it presses
+  long and a drag swipes. Before, Android got a mouse click marked as a touch, which its older
+  web view took for selecting text. The right button, the wheel, game controls and input sync
+  work as before.
+- In a VMware or VirtualBox virtual machine, Android draws on the CPU, as setup says it will.
+  Before, Palemu picked the machine's virtual graphics adapter, on which Android shows nothing.
+- If AppArmor refuses Palemu's profile, a device starts under Waydroid's own instead of not
+  starting.
+
+**Setup (Ubuntu)**
+- Setup waits when Ubuntu's own update check is using apt's package lists (it runs for a few
+  minutes after the computer starts) instead of stopping there.
+- Ctrl-C ends setup completely: the progress dots stop, and so does what kept your password
+  from being asked again.
+- apt keeps a config file you changed without asking; the question couldn't be seen and looked
+  like a hang.
+- `pkexec` is installed with the rest: the app asks for your password through it.
+- The list before "Go ahead?" also names the services setup starts, the kernel module it loads
+  at startup and the lxc network bridge it keeps off.
+
 ## 0.7.12
 
 **Cast to TVs**
