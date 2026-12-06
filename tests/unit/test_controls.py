@@ -181,10 +181,12 @@ class ControlsTest(ControlsBase):
         out = h.ev(msg(PTR, P.WL_POINTER_EV_BUTTON, "uuuu", 9, 0, BTN_RIGHT, 0))
         self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_UP)), 2)              # the aim and the fire
         self.assertEqual(h.s.fingers, {})
-        # not aiming, the left button is a click again
+        # not aiming, the left button is a finger on Android again, where the pointer is
         out = h.ev(msg(PTR, P.WL_POINTER_EV_BUTTON, "uuuu", 10, 0, P.BTN_LEFT, 0),
                    msg(PTR, P.WL_POINTER_EV_BUTTON, "uuuu", 11, 0, P.BTN_LEFT, 1))
-        self.assertIn(PTR, [o for o, op, p in out])
+        self.assertNotIn(PTR, [o for o, op, p in out])
+        self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_DOWN)), 1)
+        self.assertEqual(list(h.s.fingers), [("left",)])
 
     def test_focus_leaving_lifts_every_finger(self):
         self.use(cm.Control("tap", 0.5, 0.5, key=SPACE))

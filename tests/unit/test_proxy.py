@@ -1899,12 +1899,73 @@ class PinchTest(unittest.TestCase):
                                                         if op == P.WL_TOUCH_EV_MOTION)}
         self.assertLess(last[9] - last[8], start)
 
-    def test_no_touch_offered_when_off(self):
+    def test_touch_offered_with_zoom_and_controls_off(self):
+        """The left button is a finger on Android whatever else is on."""
         h = self.h
         h.s.cfg.wheel_zoom = "off"
         h.s.cfg.controls = "off"
         out = h.ev(msg(SEAT, 0, "u", 3))
-        self.assertEqual(args(out[0][2], "u"), [3])
+        self.assertEqual(args(out[0][2], "u"), [3 | P.WL_SEAT_CAPABILITY_TOUCH])
+
+    def test_compositor_touch_is_left_alone(self):
+        out = self.h.ev(msg(SEAT, 0, "u", 7))                  # a touchscreen of its own
+        self.assertEqual(args(out[0][2], "u"), [7])
+        self.assertFalse(self.h.s.fake_touch)
+
+
+class LeftFingerTest(unittest.TestCase):
+    """The left button on Android is a finger: older WebViews select text on a mouse drag."""
+    TOUCH = PinchTest.TOUCH
+    setUp = PinchTest.setUp
+    own_touch = PinchTest.own_touch
+
+    def touches(self, out, op):
+        sig = {P.WL_TOUCH_EV_DOWN: "uuoiff", P.WL_TOUCH_EV_MOTION: "uiff", P.WL_TOUCH_EV_UP: "uui"}[op]
+        return [args(p, sig) for o, op2, p in out if o == self.TOUCH and op2 == op]
+
+    def press(self, pressed, serial=10):
+        return self.h.ev(msg(PTR, P.WL_POINTER_EV_BUTTON, "uuuu", serial, 0, P.BTN_LEFT, 1 if pressed else 0),
+                         msg(PTR, P.WL_POINTER_EV_FRAME))
+
+    def test_drag_is_a_swipe(self):
+        h = self.h
+        self.own_touch()
+        h.ev(msg(PTR, P.WL_POINTER_EV_ENTER, "uoff", 5, S, fixed(100.0), fixed(300.0)), msg(PTR, P.WL_POINTER_EV_FRAME))
+        out = self.press(True)
+        self.assertNotIn(PTR, [o for o, op, p in out])                # Android sees no mouse button
+        (down,) = self.touches(out, P.WL_TOUCH_EV_DOWN)
+        self.assertEqual(down[2], S)
+        self.assertEqual((P.fixed_to_float(down[4]), P.fixed_to_float(down[5])), (200.0, 600.0))   # at 50%
+        self.assertEqual([op for o, op, p in out if o == self.TOUCH][-1], P.WL_TOUCH_EV_FRAME)
+        out = h.ev(msg(PTR, P.WL_POINTER_EV_MOTION, "uff", 1, fixed(100.0), fixed(200.0)), msg(PTR, P.WL_POINTER_EV_FRAME))
+        self.assertNotIn(PTR, [o for o, op, p in out])                # no hover while the finger is down
+        (move,) = self.touches(out, P.WL_TOUCH_EV_MOTION)
+        self.assertEqual((move[1], P.fixed_to_float(move[3])), (down[3], 400.0))
+        out = self.press(False, 11)
+        self.assertEqual([m[2] for m in self.touches(out, P.WL_TOUCH_EV_UP)], [down[3]])
+        self.assertNotIn(PTR, [o for o, op, p in out])
+        self.assertEqual(h.s.fingers, {})
+        # with the button up, the pointer is a mouse again (hover)
+        out = h.ev(msg(PTR, P.WL_POINTER_EV_MOTION, "uff", 2, fixed(120.0), fixed(200.0)), msg(PTR, P.WL_POINTER_EV_FRAME))
+        self.assertEqual([o for o, op, p in out], [PTR, PTR])
+
+    def test_leaving_lifts_the_finger(self):
+        h = self.h
+        self.own_touch()
+        h.ev(msg(PTR, P.WL_POINTER_EV_ENTER, "uoff", 5, S, fixed(100.0), fixed(300.0)))
+        self.press(True)
+        out = h.ev(msg(PTR, P.WL_POINTER_EV_LEAVE, "uo", 6, S))
+        self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_UP)), 1)
+        self.assertEqual(h.s.fingers, {})
+        out = self.press(False, 12)                                   # its release, if it comes, is a mouse's
+        self.assertEqual(self.touches(out, P.WL_TOUCH_EV_UP), [])
+
+    def test_without_a_touch_device_the_button_is_a_mouse_button(self):
+        h = self.h
+        h.ev(msg(PTR, P.WL_POINTER_EV_ENTER, "uoff", 5, S, fixed(100.0), fixed(300.0)))
+        out = self.press(True)
+        self.assertEqual([(o, op) for o, op, p in out], [(PTR, P.WL_POINTER_EV_BUTTON), (PTR, P.WL_POINTER_EV_FRAME)])
+        self.assertEqual(h.s.fingers, {})
 
 
 class PingTest(unittest.TestCase):

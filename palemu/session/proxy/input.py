@@ -15,6 +15,7 @@ from ..wlproto import KEY_ESC, fixed_to_float, msg
 from .common import FOCUSED, POINTER_AXIS_EVENTS, TRACE, WHEEL_PINCH_PER_UNIT, trace
 
 KEY_F11 = 87                              # evdev code
+LEFT_FINGER = ("left",)                   # the finger the left button puts down (fingers.py)
 
 
 class InputMixin:
@@ -114,6 +115,7 @@ class InputMixin:
         if op == P.WL_POINTER_EV_FRAME:
             forwarded, dropped = self.ptr_group_forwarded, self.ptr_group_dropped
             self.ptr_group_forwarded = self.ptr_group_dropped = False
+            self.fingers_frame()          # the left button's finger, if it went down or moved
             return [] if dropped and not forwarded else None
         focus = self.ptr_focus
         if focus and focus[0] == "mine":
@@ -129,6 +131,9 @@ class InputMixin:
             self.last_serial, _t, button, state = r.u(), r.u(), r.u(), r.u()
             if self.controls_key(button, state == 1):
                 self.ptr_group_dropped = True     # a mouse button bound to a control
+                return []
+            if button == P.BTN_LEFT and self._left_finger(state == 1, focus[1]):
+                self.ptr_group_dropped = True
                 return []
             if button == P.BTN_LEFT and self.ptr_android:
                 # followers get the leader's left button as a touch
@@ -152,6 +157,11 @@ class InputMixin:
                 self.ptr_group_dropped = True
                 return []
             self.ptr_raw = (fixed_to_float(x), fixed_to_float(y))
+            if LEFT_FINGER in self.fingers:
+                # the left button is a finger: it moves, and Android sees no mouse meanwhile
+                self.finger_move(LEFT_FINGER, *self._touch_point(focus[1]))
+                self.ptr_group_dropped = True
+                return []
             self.ptr_group_forwarded = True
             if self.sync_ptr:
                 self.capture_touch("move", "p", *self.ptr_android[1:])
@@ -187,12 +197,35 @@ class InputMixin:
     def _pointer_leave(self, r) -> Optional[list]:
         _serial, sid = r.u(), r.o()
         self.ptr_focus = None
+        if LEFT_FINGER in self.fingers:
+            # dragged off Android with the button down: its release will never come here
+            self.finger_up(LEFT_FINGER)
+            self.fingers_frame()
         if sid in self.mine:
             self._frame_leave(sid)
             self.ptr_group_dropped = True
             return []
         self.ptr_group_forwarded = True
         return None
+
+    def _left_finger(self, pressed: bool, sid: int) -> bool:
+        """The left button on Android is a finger: a click taps, holding presses long and a drag
+        swipes, as on a phone. Waydroid's own mouse-as-touch only relabels a mouse event, which
+        still says a mouse button is held; older WebViews (Android 13's browser and every app's
+        web pages) take that drag for selecting text instead of scrolling. False when there is no
+        finger to use (no touch device yet, or a release whose press wasn't one): the button
+        reaches the HWC as a mouse button then."""
+        if not pressed:
+            if LEFT_FINGER not in self.fingers:
+                return False
+            self.finger_up(LEFT_FINGER)
+            return True
+        return self.finger_down(LEFT_FINGER, *self._touch_point(sid), surface=sid)
+
+    def _touch_point(self, sid: int) -> tuple:
+        """Where the pointer is, in the HWC's touch coordinates on surface sid."""
+        x, y = self.unscale_point(sid, P.float_to_fixed(self.ptr_raw[0]), P.float_to_fixed(self.ptr_raw[1]))
+        return fixed_to_float(x), fixed_to_float(y)
 
     def _pointer_on_frame(self, sid: int, op: int, r) -> None:
         if self.overlay_pointer(sid, op, r):
