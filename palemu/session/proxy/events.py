@@ -140,9 +140,9 @@ class EventsMixin:
         if op != 0:                                                  # capabilities
             return None
         caps = r.u()
-        if (self.cfg.wheel_zoom != "off" or self.cfg.controls != "off") and not caps & P.WL_SEAT_CAPABILITY_TOUCH:
-            # pinching and the game controls need a touchscreen in Android: offer the HWC one
-            # (pinch.py, controls.py)
+        if not caps & P.WL_SEAT_CAPABILITY_TOUCH:
+            # the left button, pinching and the game controls touch Android with fingers of our
+            # own: offer the HWC a touchscreen (input.py, pinch.py, controls.py)
             self.fake_touch = True
             return [msg(obj, op, "u", caps | P.WL_SEAT_CAPABILITY_TOUCH)]
         return None
