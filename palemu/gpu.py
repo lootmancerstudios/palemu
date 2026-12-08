@@ -6,9 +6,12 @@
 - "vkms": on the CPU, our way for versions without gralloc.default (see VKMS_PROPS)
 """
 import collections
+import ctypes
+import fcntl
 import glob
 import os
 import re
+import struct
 import subprocess
 from typing import Optional
 
@@ -61,15 +64,41 @@ def _driver(card: str) -> str:
 
 # Render nodes Android isn't drawn on by itself: NVIDIA's (its own path), vgem's faux device, and
 # VMware's and VirtualBox's virtual adapter, on which Android's drivers show nothing (a virtual
-# machine draws on the CPU; QEMU's virtio GPU with 3D does work)
+# machine draws on the CPU)
 NOT_HOST_GPU = ("nvidia", "faux_driver", "vmwgfx")
+# QEMU's virtio GPU (GNOME Boxes, virt-manager) has a render node with 3D on or off; only with 3D
+# (virgl) does Android draw on it
+VIRTIO_GPU = "virtio_gpu"
+VIRTGPU_PARAM_3D_FEATURES = 1
+DRM_IOCTL_VIRTGPU_GETPARAM = 0xC0106443     # _IOWR('d', 0x40 + 0x03, struct drm_virtgpu_getparam)
+
+
+def virtio_3d(node: str) -> bool:
+    """Does the virtio GPU at render node node draw in 3D? Asked of its driver (the getparam the
+    kernel answers by writing an int where the struct's value points)."""
+    answer = ctypes.c_int(0)
+    try:
+        fd = os.open(node, os.O_RDWR | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        fcntl.ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM,
+                    struct.pack("=QQ", VIRTGPU_PARAM_3D_FEATURES, ctypes.addressof(answer)))
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return answer.value == 1
 
 
 def host_gpu() -> Optional[str]:
-    """The render node stock Waydroid would pick: a real GPU's, not NVIDIA's (NOT_HOST_GPU), or None."""
+    """The render node stock Waydroid would pick: a real GPU's, not NVIDIA's (NOT_HOST_GPU) nor a
+    virtio GPU without 3D, or None."""
     for node in sorted(glob.glob("/dev/dri/renderD*")):
-        if _driver(os.path.basename(node)) not in NOT_HOST_GPU:
-            return node
+        driver = _driver(os.path.basename(node))
+        if driver in NOT_HOST_GPU or (driver == VIRTIO_GPU and not virtio_3d(node)):
+            continue
+        return node
     return None
 
 

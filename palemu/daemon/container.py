@@ -31,7 +31,7 @@ from .util import CommandError, attach, log, lxc_state, run, stage_dir, stage_so
 
 LXC_WAIT_S = 15             # for the container to reach RUNNING or STOPPED
 FREEZE_WAIT_S = 10
-BOOT_TIMEOUT_S = 180
+BOOT_TIMEOUT_S = 600     # Android drawing on the CPU in a small virtual machine can take several minutes
 BOOT_POLL_S = 2
 ANDROID_ENV = {"PATH": "/system/bin:/system/xbin:/vendor/bin"}
 
@@ -204,6 +204,10 @@ def wait_boot(inst: Instance, timeout: int = BOOT_TIMEOUT_S) -> bool:
         if r.stdout.strip() == "1":
             return True
         time.sleep(BOOT_POLL_S)
+    # what waits for the boot (hiding the emulator's properties, a clone's new identity, marking
+    # the device set up) is skipped this time: said, so a device that misses them can be told apart
+    log.warning("%s: Android hadn't finished booting after %d s: what follows the boot is skipped "
+                "until the next start", inst.id, timeout)
     return False
 
 

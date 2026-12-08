@@ -7,6 +7,7 @@ devices and the nodes the device is given, each a node of its own rather than th
 here: the AppArmor profile, the loop devices apexd needs, and the kernel settings Android expects.
 """
 import os
+import re
 import shutil
 import stat
 from typing import Optional
@@ -39,6 +40,11 @@ DROPPED_NODES = ("/dev/video", "/dev/fb", "/dev/graphics/fb", "/dev/uhid")
 # Standard nodes Android opens as they are on the host (already open to all there)
 SHARED_NODES = ("/dev/zero", "/dev/null", "/dev/full", "/dev/tty", "/dev/fuse", "/dev/net/tun")
 APPARMOR_PROFILE = "lxc-palemu"   # lxc-start may only switch to lxc-* profiles
+# Stock Waydroid's profiles for Android's apps and adbd, stacked on the container's. Their rules
+# name the container's profile and each other as signal and ptrace peers, so they are loaded under
+# names of ours too, with every name rewritten: a copy that kept the stock names would log every
+# signal between Palemu's own processes as a violation (Waydroid's profiles are in complain mode)
+APPARMOR_HELPERS = {"android_app": "palemu_android_app", "adbd": "palemu_adbd"}
 APPARMOR_FILE = os.path.join(paths.RUN_DIR, "apparmor-profile")
 
 
@@ -127,16 +133,24 @@ def set_device_permissions() -> None:
             os.chmod(p, 0o666)
 
 
-def apparmor_profile(text: str, stock_name: str) -> str:
+def renamed_profile(text: str, stock_name: str, names: dict) -> str:
+    """A stock profile with its own name and the profile names it refers to (in transitions,
+    stacks and peers) replaced as names gives them. Only whole names: never a path such as
+    /system/bin/adbd or an include such as <local/adbd>."""
+    if "profile {} ".format(stock_name) not in text:
+        raise RuntimeError("unexpected AppArmor profile " + stock_name)
+    label = re.compile(r"(?<![\w/.-])({})(?![\w.-])".format("|".join(map(re.escape, sorted(names, key=len, reverse=True)))))
+    return label.sub(lambda m: names[m.group(1)], text)
+
+
+def apparmor_profile(text: str, stock_name: str, helpers: Optional[dict] = None) -> str:
     """Stock Waydroid's container profile under our name, denying writes to sysfs uevent files.
     WayDroid-ATV's ueventd (16, 17) mounts its own read-write sysfs and writes "add" into every
     device's uevent file at boot: the kernel replays those events on the host, where the desktop
     re-adds its GPUs and input devices (GNOME can crash on it). Android needs only the nodes the
-    container config binds, and apexd's other sysfs writes stay allowed."""
-    head = "profile {} ".format(stock_name)
-    if head not in text:
-        raise RuntimeError("unexpected AppArmor profile " + stock_name)
-    text = text.replace(head, "profile {} ".format(APPARMOR_PROFILE), 1).replace(stock_name + "//", APPARMOR_PROFILE + "//")
+    container config binds, and apexd's other sysfs writes stay allowed. helpers: the stock app
+    and adbd profiles loaded under our names (APPARMOR_HELPERS), referred to by those."""
+    text = renamed_profile(text, stock_name, dict(helpers or {}, **{stock_name: APPARMOR_PROFILE}))
     return text.replace("{\n", "{\n  deny /**/uevent w,\n", 1)
 
 
@@ -145,8 +159,21 @@ def load_apparmor_profile() -> Optional[str]:
     name = stock.tools().helpers.lxc.LXC_APPARMOR_PROFILE
     if not apparmor_profile_loaded(name):
         return None
+    stock_helpers = {}
+    for helper in APPARMOR_HELPERS:
+        try:
+            with open(os.path.join("/etc/apparmor.d", helper)) as f:
+                stock_helpers[helper] = f.read()
+        except OSError:
+            pass                    # not there: the container's transitions keep the stock name
+    if not all("profile {} ".format(h) in t for h, t in stock_helpers.items()):
+        stock_helpers = {}          # one we don't know the shape of: use the stock ones
+    helpers = {h: APPARMOR_HELPERS[h] for h in stock_helpers}
+    names = dict(helpers, **{name: APPARMOR_PROFILE})
     with open(os.path.join("/etc/apparmor.d/lxc", name)) as f:
-        text = apparmor_profile(f.read(), name)
+        text = apparmor_profile(f.read(), name, helpers)
+    for helper, helper_text in stock_helpers.items():
+        text += "\n" + renamed_profile(helper_text, helper, names)
     try:
         with open(APPARMOR_FILE) as f:
             # loaded this boot (the file is on tmpfs) and unchanged: skip the parser, slow under pin_lock

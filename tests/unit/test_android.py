@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import ctypes
 import hashlib
 import io
 import json
@@ -6,6 +7,7 @@ import os
 import pathlib
 import shutil
 import sqlite3
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -457,9 +459,35 @@ class GpuTest(unittest.TestCase):
         with mock.patch.object(gpu.glob, "glob", return_value=["/dev/dri/renderD129", "/dev/dri/renderD128"]), \
                 mock.patch.object(gpu, "_driver", drivers.get):
             self.assertEqual(gpu.host_gpu(), "/dev/dri/renderD129")
+        # QEMU's virtio GPU: a GPU with 3D only
+        drivers = {"renderD128": "virtio_gpu"}
+        with mock.patch.object(gpu.glob, "glob", return_value=["/dev/dri/renderD128"]), \
+                mock.patch.object(gpu, "_driver", drivers.get):
+            with mock.patch.object(gpu, "virtio_3d", return_value=False):
+                self.assertIsNone(gpu.host_gpu())
+            with mock.patch.object(gpu, "virtio_3d", return_value=True):
+                self.assertEqual(gpu.host_gpu(), "/dev/dri/renderD128")
         with mock.patch.multiple(gpu, nvidia_display=lambda: False, host_gpu=lambda: None), \
                 mock.patch.object(gpu.os.path, "exists", lambda p: False):
             self.assertEqual(gpu.mode("13", "auto"), ("software", None))
+
+    def test_virtio_3d_asks_the_driver(self):
+        """The kernel writes its answer where the struct's value points: an int of ours."""
+        def answer(fd, request, arg):
+            self.assertEqual(request, 0xC0106443)
+            param, where = struct.unpack("=QQ", arg)
+            self.assertEqual(param, 1)                          # VIRTGPU_PARAM_3D_FEATURES
+            ctypes.c_int.from_address(where).value = self.has_3d
+            return arg
+        with mock.patch.object(gpu.os, "open", return_value=99), mock.patch.object(gpu.os, "close"), \
+                mock.patch.object(gpu.fcntl, "ioctl", side_effect=answer):
+            for self.has_3d in (1, 0):
+                self.assertEqual(gpu.virtio_3d("/dev/dri/renderD128"), bool(self.has_3d))
+        with mock.patch.object(gpu.os, "open", side_effect=PermissionError):
+            self.assertFalse(gpu.virtio_3d("/dev/dri/renderD128"))
+        with mock.patch.object(gpu.os, "open", return_value=99), mock.patch.object(gpu.os, "close"), \
+                mock.patch.object(gpu.fcntl, "ioctl", side_effect=OSError(25, "not a virtio GPU")):
+            self.assertFalse(gpu.virtio_3d("/dev/dri/renderD128"))
 
     def test_desktop_on_nvidia(self):
         self.assertEqual(self.modes("13", True, True), [("nvidia", None), ("software", None)])
@@ -536,6 +564,28 @@ class NvidiaLayerTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(d, "h", "lib", "libvirglrenderer.so.1")))
 
 
+class WaitBootTest(unittest.TestCase):
+    def test_a_slow_boot_is_said_when_it_is_given_up_on(self):
+        clock = [1000.0]
+        inst = mock.Mock(id="7")
+        with mock.patch.object(container, "lxc_state", return_value="RUNNING"), \
+                mock.patch.object(container, "attach", return_value=mock.Mock(stdout="0\n")), \
+                mock.patch.object(container.time, "time", lambda: clock[0]), \
+                mock.patch.object(container.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)), \
+                self.assertLogs(container.log, "WARNING") as logged:
+            self.assertFalse(container.wait_boot(inst, timeout=10))
+        self.assertIn("7: Android hadn't finished booting after 10 s", logged.output[0])
+
+    def test_a_stopped_device_isn_t_waited_for_nor_warned_about(self):
+        with mock.patch.object(container, "lxc_state", return_value="STOPPED"), \
+                mock.patch.object(container.log, "warning") as warned:
+            self.assertFalse(container.wait_boot(mock.Mock(id="7"), timeout=10))
+        warned.assert_not_called()
+
+    def test_long_enough_for_the_cpu(self):
+        self.assertGreaterEqual(container.BOOT_TIMEOUT_S, 600)
+
+
 class AppArmorTest(unittest.TestCase):
     def test_stock_profile_renamed_with_uevent_writes_denied(self):
         stock = ("#include <tunables/global>\n"
@@ -550,27 +600,64 @@ class AppArmorTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):     # never load something that could replace stock's
             hostdev.apparmor_profile("profile other {\n}\n", "lxc-waydroid")
 
-    def test_a_profile_the_parser_refuses_leaves_stock_s(self):
-        """A device must still start where this system's AppArmor won't take our profile."""
-        stock = "profile lxc-waydroid flags=(complain) {\n  /sys** rw,\n}\n"
-        with tempfile.TemporaryDirectory() as d, \
-                mock.patch.object(hostdev, "APPARMOR_FILE", os.path.join(d, "lxc-palemu")), \
-                mock.patch.object(hostdev, "apparmor_profile_loaded", lambda name: name == "lxc-waydroid"), \
-                mock.patch.object(hostdev.stock, "tools") as tools, \
-                mock.patch("builtins.open", mock.mock_open(read_data=stock)) as opened, \
-                mock.patch.object(hostdev, "write_atomic"), \
-                mock.patch.object(hostdev, "run", side_effect=hostdev.CommandError("apparmor_parser failed (1)")):
-            tools.return_value.helpers.lxc.LXC_APPARMOR_PROFILE = "lxc-waydroid"
-            opened.side_effect = [mock.mock_open(read_data=stock).return_value, OSError()]
-            self.assertEqual(hostdev.load_apparmor_profile(), "lxc-waydroid")
+    STOCK_APP = ("profile android_app flags=(complain) {\n  #include <local/android_app>\n"
+                 "  signal (send,receive) peer=android_app//&lxc-waydroid,\n"
+                 "  signal (send,receive) peer=lxc-waydroid,\n  signal (receive) peer=adbd//&lxc-waydroid,\n}\n")
+    STOCK_ADBD = ("profile adbd flags=(complain) {\n  #include <local/adbd>\n  /system/bin/adbd rix,\n"
+                  "  ptrace (read) peer=adbd//&lxc-waydroid,\n}\n")
+    STOCK_LXC = ("profile lxc-waydroid flags=(complain) {\n  #include <local/lxc-waydroid>\n"
+                 "  /system/bin/app_process Pix -> lxc-waydroid//&android_app,\n"
+                 "  /system/bin/adbd Pix -> lxc-waydroid//&adbd,\n"
+                 "  signal (send,receive) peer=android_app//&lxc-waydroid,\n}\n")
+
+    def load(self, files, parser_fails=False):
+        """load_apparmor_profile with these files in /etc/apparmor.d; (name, what was written)."""
+        written = []
+
+        def fake_open(path, *a, **k):
+            if path in files:
+                return io.StringIO(files[path])
+            raise FileNotFoundError(path)
+        run = mock.Mock(side_effect=hostdev.CommandError("apparmor_parser failed (1)") if parser_fails else None)
         with mock.patch.object(hostdev, "apparmor_profile_loaded", lambda name: name == "lxc-waydroid"), \
                 mock.patch.object(hostdev.stock, "tools") as tools, \
-                mock.patch("builtins.open", mock.mock_open(read_data=stock)) as opened, \
-                mock.patch.object(hostdev, "write_atomic"), mock.patch.object(hostdev, "run") as ran:
+                mock.patch("builtins.open", fake_open), \
+                mock.patch.object(hostdev, "write_atomic", lambda path, text: written.append(text)), \
+                mock.patch.object(hostdev, "run", run):
             tools.return_value.helpers.lxc.LXC_APPARMOR_PROFILE = "lxc-waydroid"
-            opened.side_effect = [mock.mock_open(read_data=stock).return_value, OSError()]
-            self.assertEqual(hostdev.load_apparmor_profile(), "lxc-palemu")
-            self.assertEqual(ran.call_args[0][0][0], "apparmor_parser")
+            return hostdev.load_apparmor_profile(), "".join(written)
+
+    def test_peers_are_renamed_with_the_helper_profiles(self):
+        """Every name the three profiles call each other by is ours: no signal between Palemu's
+        own processes is logged as a violation."""
+        name, text = self.load({"/etc/apparmor.d/lxc/lxc-waydroid": self.STOCK_LXC,
+                                "/etc/apparmor.d/android_app": self.STOCK_APP,
+                                "/etc/apparmor.d/adbd": self.STOCK_ADBD})
+        self.assertEqual(name, "lxc-palemu")
+        self.assertIn("-> lxc-palemu//&palemu_android_app,", text)
+        self.assertIn("-> lxc-palemu//&palemu_adbd,", text)
+        self.assertIn("profile palemu_android_app flags", text)
+        self.assertIn("profile palemu_adbd flags", text)
+        self.assertIn("signal (send,receive) peer=lxc-palemu,", text)
+        self.assertIn("peer=palemu_android_app//&lxc-palemu,", text)
+        self.assertIn("peer=palemu_adbd//&lxc-palemu,", text)
+        # paths and local includes keep their names
+        for kept in ("/system/bin/adbd rix", "<local/adbd>", "<local/android_app>", "<local/lxc-waydroid>"):
+            self.assertIn(kept, text)
+        self.assertNotIn("peer=lxc-waydroid", text)
+        self.assertNotIn("&android_app", text)
+
+    def test_without_the_helper_profiles_the_stock_names_stay(self):
+        name, text = self.load({"/etc/apparmor.d/lxc/lxc-waydroid": self.STOCK_LXC})
+        self.assertEqual(name, "lxc-palemu")
+        self.assertIn("-> lxc-palemu//&android_app,", text)
+        self.assertNotIn("palemu_android_app", text)
+
+    def test_a_profile_the_parser_refuses_leaves_stock_s(self):
+        """A device must still start where this system's AppArmor won't take our profiles."""
+        name, _ = self.load({"/etc/apparmor.d/lxc/lxc-waydroid": self.STOCK_LXC,
+                             "/etc/apparmor.d/android_app": self.STOCK_APP}, parser_fails=True)
+        self.assertEqual(name, "lxc-waydroid")
 
 
 class StockPropsTest(unittest.TestCase):
