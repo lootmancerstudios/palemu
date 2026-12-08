@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.15
+
+**Fixes**
+- In a QEMU virtual machine (GNOME Boxes, virt-manager) without 3D, Android draws on the CPU.
+  Before, Palemu picked the machine's virtual graphics card, on which Android showed nothing.
+  With 3D turned on, the card is still used.
+- On systems with AppArmor (Ubuntu), the system log no longer fills with "ALLOWED" lines for
+  signals between a device's own processes. Nothing was blocked; Palemu now loads Waydroid's app
+  and adb profiles under its own names, as it already did the container's.
+- A slow first start (Android drawing on the CPU in a small virtual machine) gets 10 minutes to
+  finish booting instead of 3 before the steps that follow it are left for the next start, and
+  the log says when that happens.
+
 ## 0.7.14
 
 **Setup**
