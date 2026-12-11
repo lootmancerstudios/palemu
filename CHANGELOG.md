@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.16
 
 **New**
 - Voice typing: hold the mic button on a device window's toolbar, speak, and let go: what you said
