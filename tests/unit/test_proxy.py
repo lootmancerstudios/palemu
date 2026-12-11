@@ -500,7 +500,7 @@ class FrameTest(unittest.TestCase):
             out = h.req(msg(COMP, P.WL_COMPOSITOR_CREATE_SURFACE, "n", sid),
                         msg(SUBC, P.WL_SUBCOMPOSITOR_GET_SUBSURFACE, "noo", sub, sid, S),
                         msg(S, P.WL_SURFACE_COMMIT))
-            overlays = [f[kind + "_sub"] for kind in ("toolbar",) + wp.GRIP_KINDS]
+            overlays = [f[kind + "_sub"] for kind in ("toolbar",) + wp.GRIP_KINDS + ("voice", "overlay")]
             stacking = [(o, args(p, "o")[0]) for o, op, p in out if op == P.WL_SUBSURFACE_PLACE_ABOVE
                         and o in overlays]
             self.assertEqual(stacking, [(subid, sid) for subid in overlays])

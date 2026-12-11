@@ -12,6 +12,8 @@ from ..client import DaemonError
 from ..schema import ACTIONS
 from .common import daemon, die
 from .controls import cmd_controls, cmd_location, cmd_macros, cmd_record, cmd_sync
+from .voice import cmd_type, cmd_voice
+from ..voice import pack
 from .mcp import cmd_mcp
 from .transfer import cmd_export, cmd_import
 from .checkup import BOOT_S, cmd_report, cmd_selftest
@@ -274,9 +276,25 @@ def _location_command(sub) -> None:
     c.set_defaults(fn=cmd_location)
 
 
+def _voice_commands(sub) -> None:
+    c = sub.add_parser("voice", help="voice typing: hold a device window's mic button and speak (offline, "
+                                     "on this PC)")
+    c.add_argument("action", nargs="?", default="status", choices=("status", "setup", "remove", "on", "off", "look"))
+    c.add_argument("model", nargs="?", metavar="CHOICE", choices=tuple(pack.MODELS) + ("capsule", "orb", "glow"),
+                   help="for setup: medium (accurate, the default) or small (fast); for look: capsule, orb or glow")
+    c.set_defaults(fn=cmd_voice)
+    c = sub.add_parser("type", help="type text into a running device's text box in focus (English letters, "
+                                    "digits and punctuation)")
+    c.add_argument("id")
+    c.add_argument("text", nargs="+")
+    c.add_argument("--enter", action="store_true", help="press Enter after it")
+    c.set_defaults(fn=cmd_type)
+
+
 def _host_commands(sub) -> None:
     _record_command(sub)
     _location_command(sub)
+    _voice_commands(sub)
     c = sub.add_parser("mcp", help="a Model Context Protocol server on stdin/stdout, for AI agents: only "
                                    "devices with agent access set on")
     c.add_argument("--devices", help="only these devices (ids or names, comma-separated)")

@@ -77,6 +77,10 @@ class InputMixin:
         if state == 0 and key in self.swallowed_keys:
             self.swallowed_keys.discard(key)
             return []
+        if self.voice_key(key, state):    # Esc while the mic button is held cancels voice typing
+            if state == 1:
+                self.swallowed_keys.add(key)
+            return []
         w = self.window
         ours = key == KEY_F11 or (key == KEY_ESC and self.fullscreen)
         if state == 1 and w and self.kbd_focus == w.surface and key == KEY_ESC and self.ctl_aim:

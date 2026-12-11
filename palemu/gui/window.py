@@ -67,6 +67,7 @@ class MainWindow(ActionsMixin, UninstallMixin, UpdateMixin, Adw.ApplicationWindo
         menu.append("Stop all", "app.stop-all")
         menu.append("Check for Android updates", "app.update-images")
         menu.append("Import a device…", "app.import")
+        menu.append("Voice typing", "app.voice")
         about = Gio.Menu()
         about.append("Check for Palemu updates", "app.check-updates")
         about.append("Notify me of new versions", "app.update-checks")

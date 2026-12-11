@@ -22,12 +22,13 @@ from .backend import Backend  # noqa: E402
 from .dialogs import InstanceDialog, restart_dialog, save_settings  # noqa: E402
 from .location import LocationWindow  # noqa: E402
 from .macros import MacrosWindow  # noqa: E402
+from .voice import open_voice_window  # noqa: E402
 from .widgets import APP_ID as MANAGER_ID  # noqa: E402
 
 # What the device toolbar asks for (client.open_tool) is one of our D-Bus actions. Each but "open"
 # is a command-line option too, for the first start; the first of them given wins
 OPTIONS = (("restart", "Restart the instance"), ("macros", "Open the instance's macros"),
-           ("location", "Open the instance's location"))
+           ("location", "Open the instance's location"), ("voice", "Open voice typing"))
 # The actions that open a window: its class (None: the device's settings dialog), and what to say
 # when the device's info can't be had
 WINDOWS = {"open": (None, "Could not open the settings"),
@@ -40,6 +41,7 @@ class SettingsApp(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.actions = {name: (lambda iid, name=name: self.open_window(name, iid)) for name in WINDOWS}
         self.actions["restart"] = self.restart
+        self.actions["voice"] = lambda _iid: self.open_voice()
         self.windows = {}       # (action, instance id) -> the window it opened; None while its info is on the way
         self.busy = 0           # saves, restarts and error messages under way
         self.restarting = set()
@@ -56,8 +58,8 @@ class SettingsApp(Adw.Application):
             self.add_action(a)
 
     def do_command_line(self, cmd) -> int:
-        """`python -m palemu.gui.settings [--restart|--macros|--location] ID...`: open each device's
-        settings (or its macros, its location), or restart it."""
+        """`python -m palemu.gui.settings [--restart|--macros|--location|--voice] ID...`: open each
+        device's settings (or its macros, its location; voice typing), or restart it."""
         opts = cmd.get_options_dict()
         action = self.actions[next((name for name, _about in OPTIONS if opts.contains(name)), "open")]
         for iid in cmd.get_arguments()[1:]:
@@ -89,6 +91,10 @@ class SettingsApp(Adw.Application):
             self.windows.pop(key, None)
             self.alert(failure, msg)
         self.backend.call("Get", iid, ok=got, fail=failed, timeout=30)
+
+    def open_voice(self) -> None:
+        """The Voice typing window (voice.py): one for every device, whichever asked."""
+        open_voice_window(self, self.windows, closed=lambda: GLib.idle_add(lambda: (self.quit_if_idle(), False)[1]))
 
     def _settings(self, info: dict, closed: Callable[[], None]) -> InstanceDialog:
         dlg = InstanceDialog("edit", lambda _iid, values: self.save(info, values), info=info,

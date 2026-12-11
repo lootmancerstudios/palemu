@@ -57,7 +57,7 @@ class SettingsAppWindowsTest(unittest.TestCase):
         self.app.backend = mock.Mock()
 
     def test_the_toolbar_actions_are_all_there(self):
-        self.assertEqual(set(self.app.actions), {"open", "restart", "macros", "location"})
+        self.assertEqual(set(self.app.actions), {"open", "restart", "macros", "location", "voice"})
 
     def test_command_line_option_picks_the_action(self):
         for given, action in (((), "open"), (("macros",), "macros"), (("location", "restart"), "restart")):

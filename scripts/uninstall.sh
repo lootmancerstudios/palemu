@@ -114,15 +114,17 @@ stop_all() {
 }
 
 # Per-user files, removed as each user (never follow a user's symlinks as root):
-# instance launchers would point at a program that is gone; with $1 = 1 also the cache.
+# instance launchers would point at a program that is gone, and voice typing's download is of no
+# use without it; with $1 = 1 also the cache.
 remove_user_files() {
     getent passwd | while IFS=: read -r user _ uid _ _ home _; do
         [ "$uid" -ge 1000 ] 2>/dev/null && [ "$uid" -lt 60000 ] && [ -d "$home" ] || continue
         if [ "$1" = 1 ]; then extra="$home/.cache/palemu"; else extra=""; fi
         runuser -u "$user" -- sh -c '[ ! -d "$1" ] || rm -f "$1"/palemu.*.desktop
                                       ! grep -qx X-Palemu=true "$1"/Waydroid.desktop || rm -f "$1"/Waydroid.desktop
-                                      [ -z "$2" ] || rm -rf "$2"' \
-            sh "$home/.local/share/applications" "$extra" 2>/dev/null
+                                      [ -z "$2" ] || rm -rf "$2"
+                                      rm -rf "$3"' \
+            sh "$home/.local/share/applications" "$extra" "$home/.local/share/palemu/voice" 2>/dev/null
     done
 }
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**New**
+- Voice typing: hold the mic button on a device window's toolbar, speak, and let go: what you said
+  is typed into Android's text box in focus. Speech is turned into text on the PC, offline, with
+  Moonshine run by transcribe.cpp: a one-time download (about 320 MB) from the new *Voice typing*
+  window or `palemu voice setup`, kept apart from Palemu. Drag off the button or press Esc to
+  cancel. While you speak, your words show over the game, in the look you pick: a capsule with a
+  waveform of your voice, a glowing orb, or an edge glow with large captions. Options: look,
+  microphone, model (Medium or Small), press Enter after typing, type on the devices in input sync.
+  Also on each device's settings, under Voice typing.
+- `palemu type <device> TEXT` types text into a running device's text box in focus.
+
 ## 0.7.15
 
 **Fixes**

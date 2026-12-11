@@ -62,6 +62,7 @@ class OverlayMixin:
         """The overlay's surface, made with the frame's (chrome._create_frame)."""
         self._frame_part(f, "overlay", self.window.surface)
         self._overlay_input(f, "none")
+        self.voice_create(f)          # voice typing's pill, above the overlay (voice.py)
 
     def _overlay_input(self, f: dict, which: str) -> None:
         if self.ovl_input == which:
@@ -82,6 +83,7 @@ class OverlayMixin:
         if not f or "overlay" not in f or not self.res:
             return []
         out = [msg(f["overlay_sub"], P.WL_SUBSURFACE_SET_POSITION, "ii", *self.content_offset())]
+        out += self.voice_messages()
         size = self.content_size()
         if size != self.ovl_size:
             self.ovl_size = size
