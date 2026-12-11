@@ -30,6 +30,7 @@ TOOLBAR = [
     ("macros", "media-record-symbolic"),
     ("location", "mark-location-symbolic"),
     ("sync", "view-dual-symbolic"),
+    ("voice", "audio-input-microphone-symbolic"),
     None,
     ("rotate", "object-rotate-right-symbolic"),
     ("screenshot", "camera-photo-symbolic"),
@@ -45,9 +46,11 @@ TOOLTIPS = {"settings": "Settings", "restart": "Restart", "back": "Back", "home"
             "rotate": "Portrait / landscape", "controls": "Game controls (F12 turns them off)",
             "sync": "Input sync: do the same on other devices",
             "macros": "Macros: record and play them",
+            "voice": "Voice typing: hold and speak",
             "location": "Location: put the device somewhere, walk it round",
             "record": "Record the screen (again to stop)"}
 SEPARATOR_H = 9
+ACTIVE_RED = (0.88, 0.11, 0.14, 1)     # a button in use: the close button's hover red
 
 THEMES = {
     "dark": {"bg": (0.19, 0.19, 0.19), "fg": (1, 1, 1, 0.92), "dim": (1, 1, 1, 0.55),
@@ -225,8 +228,10 @@ def hit_toolbar(x: float, y: float, height: int, scroll: int = 0) -> Optional[st
 
 
 def render_toolbar(height: int, scale: float, theme: str = "dark", hover: Optional[str] = None,
-                   pressed: Optional[str] = None, fullscreen: bool = False, scroll: int = 0) -> tuple:
-    """The toolbar's pixels (_finish)."""
+                   pressed: Optional[str] = None, fullscreen: bool = False, scroll: int = 0,
+                   active: Optional[str] = None, ring: float = 0.0) -> tuple:
+    """The toolbar's pixels (_finish). active: a button shown red, as in use (the mic while held),
+    with a ring around it as wide as ring (0..1: the voice's level)."""
     import cairo
     t = THEMES.get(theme, THEMES["dark"])
     w = TOOLBAR_W
@@ -246,7 +251,17 @@ def render_toolbar(height: int, scale: float, theme: str = "dark", hover: Option
             cr.rectangle(10, cy - 0.5, w - 20, 1)
             cr.fill()
         else:
-            if action == hover:
+            if action == active:
+                cr.set_source_rgba(*ACTIVE_RED)
+                _rounded(cr, 4, y0 + 2, w - 8, y1 - y0 - 4, 6)
+                cr.fill()
+                if ring > 0.02:
+                    cr.set_source_rgba(*ACTIVE_RED[:3], 0.35 + 0.4 * ring)
+                    cr.set_line_width(1 + 2 * ring)
+                    grow = 1 + 2 * ring
+                    _rounded(cr, 4 - grow, y0 + 2 - grow, w - 8 + 2 * grow, y1 - y0 - 4 + 2 * grow, 6 + grow)
+                    cr.stroke()
+            elif action == hover:
                 cr.set_source_rgba(*(t["press"] if action == pressed else t["hover"]))
                 _rounded(cr, 4, y0 + 2, w - 8, y1 - y0 - 4, 6)
                 cr.fill()
@@ -256,7 +271,7 @@ def render_toolbar(height: int, scale: float, theme: str = "dark", hover: Option
                 _draw_apk(cr, w / 2, cy, t["fg"])
             else:
                 name = "view-restore-symbolic" if action == "fullscreen" and fullscreen else icons[action]
-                _draw_icon(cr, name, w / 2, cy, 16, t["fg"])
+                _draw_icon(cr, name, w / 2, cy, 16, (1, 1, 1, 1) if action == active else t["fg"])
         cr.restore()
     # Entries cut off at either end fade out there: they scroll
     fades = ([(4, 4 + 14)] if scroll > 0 else []) + ([(end, end - 14)] if scroll < toolbar_scroll_max(height) else [])

@@ -36,6 +36,7 @@ from .notices import notify
 from .prompts import PromptsMixin
 from .renderer import RendererMixin
 from .shared import SharedMixin
+from .voice import VoiceMixin
 from .window import RESTART_TIMEOUT_S, WindowMixin
 
 log = logging.getLogger("palemu.session")
@@ -66,7 +67,7 @@ def pulse_socket() -> str:
 
 
 class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesMixin, AdbMixin, EcoMixin,
-              RecordingMixin, LocationMixin, SharedMixin, SoundMixin):
+              RecordingMixin, LocationMixin, SharedMixin, SoundMixin, VoiceMixin):
     """One device's session, from its start to its stop."""
 
     def __init__(self, iid: str, background: bool = False):
@@ -258,6 +259,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         return True
 
     def cleanup(self) -> None:
+        self.voice_close()             # the worker goes with the device, mid-word or not
         self.stopping = True
         if self.rec:
             self.stop_recording()       # the file is finished, not cut off

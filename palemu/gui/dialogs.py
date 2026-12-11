@@ -57,6 +57,7 @@ class InstanceDialog(Dialog):
         self._system_page()
         self._android_changed()
         if mode == "edit":
+            self._voice_page()
             self._properties_page()
         if count_running:
             self._about_page(count_running)
@@ -318,6 +319,39 @@ class InstanceDialog(Dialog):
                            if k.startswith("prop:") and not k.startswith(DEVICE_PROP)}
         for k, v in sorted(self.orig_props.items()):
             self._add_prop_row(k, v)
+
+    def _voice_page(self) -> None:
+        """Voice typing: for every device, so only where it stands, and the way to its window."""
+        from ..voice import config as voice_config, pack
+        page = self._page("voice", "Voice typing", "audio-input-microphone-symbolic")
+        g = self._group(page, description="Hold the mic button on the device window's toolbar and speak: "
+                                          "what you said is typed into Android. Speech is turned into text "
+                                          "on this PC, offline. The same for every device.")
+        cfg = voice_config.load()
+        ready = pack.installed(cfg["model"])
+        row = Adw.ActionRow(title="Voice typing", subtitle=(
+            "Not set up: a one-time download of about 320 MB" if not ready else
+            "Off" if not cfg["on"] else "Ready · Moonshine " + cfg["model"].capitalize()))
+        button = Gtk.Button(label="Open…" if ready else "Set up…", valign=Gtk.Align.CENTER,
+                            css_classes=[] if ready else ["suggested-action"])
+        self._on(button, "clicked", lambda *_: self._open_voice())
+        row.add_suffix(button)
+        g.add(row)
+        from .voice import LOOK_ROWS
+        looks = list(LOOK_ROWS)
+        look = combo("Look", looks, subtitle="How the screen shows that it's listening", value=cfg["look"])
+        self._on(look, "notify::selected", lambda r, _p: voice_config.save(look=chosen(r, looks)))
+        g.add(look)
+
+    def _open_voice(self) -> None:
+        """The Voice typing window (voice.py), through the app's action: the settings process's
+        takes the device id it came from, the main window's none."""
+        app = Gio.Application.get_default()
+        action = app.lookup_action("voice") if app else None
+        if action is None:
+            return
+        typed = action.get_parameter_type()
+        action.activate(GLib.Variant("s", self.info.get("id", "")) if typed else None)
 
     def _about_page(self, count_running: Callable[[Callable[[int], None]], None]) -> None:
         """Palemu's version, its About dialog, and updating it (updating.py, as the main window's

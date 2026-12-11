@@ -3,20 +3,15 @@
 import ctypes
 import ctypes.util
 import errno
-import glob
-import hashlib
-import http.client
 import logging
 import os
-import shutil
 import socket
 import stat
 import subprocess
 import time
-import urllib.request
 from typing import BinaryIO, Optional
 
-from .. import paths, stock
+from .. import fetch, paths, stock
 
 log = logging.getLogger("palemu")
 
@@ -56,57 +51,12 @@ def run(cmd: list, check: bool = True, env: Optional[dict] = None, input: Option
 
 
 def download(url: str, sha256: str, dest: str, what: str, attempts: int = 5) -> str:
-    """Fetch url to dest unless dest already has the expected sha256; returns dest. An
-    interrupted download resumes (also on the next call) from a part file named by the hash:
-    one of another build is dropped, never extended.
-    Callers serialize calls for the same dest (they share its part files)."""
-    if os.path.isfile(dest) and sha256_file(dest) == sha256:
-        return dest
-    log.info("downloading %s", what)
-    part = "{}.{}.part".format(dest, sha256[:16])
-    for old in glob.glob(glob.escape(dest) + ".*.part"):
-        if old != part:
-            os.unlink(old)
-    if os.path.isfile(part) and sha256_file(part) == sha256:
-        attempts = 0          # finished before (a range past the end would fail)
-    for attempt in range(attempts):
-        have = os.path.getsize(part) if os.path.exists(part) else 0
-        req = urllib.request.Request(mirror(url), headers={"Range": "bytes={}-".format(have)} if have else {})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as r, open(part, "ab" if r.status == 206 else "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 20)
-                # a server closing the connection early ends the copy as if it were complete
-                size = r.headers.get("Content-Range", "").rpartition("/")[2] if r.status == 206 \
-                    else r.headers.get("Content-Length") or ""
-                if size.isdigit() and f.tell() < int(size):
-                    raise OSError("the connection closed at {} of {} bytes".format(f.tell(), size))
-            break
-        except (OSError, http.client.HTTPException) as e:   # IncompleteRead: a chunked transfer cut short
-            if attempt == attempts - 1:
-                raise CommandError("cannot download {}: {}".format(what, e))
-            log.info("download of %s interrupted (%s); resuming", what, e)
-    if sha256_file(part) != sha256:
-        os.unlink(part)
-        raise CommandError("the downloaded {} does not match the expected checksum".format(what))
-    os.replace(part, dest)
-    return dest
+    """fetch.download for the daemon: its failures are CommandErrors, as the callers expect."""
+    try:
+        return fetch.download(url, sha256, dest, what, attempts)
+    except fetch.FetchError as e:
+        raise CommandError(str(e)) from e
 
-
-def mirror(url: str) -> str:
-    """SourceForge's automatic mirrors can crawl at ~100 KB/s: use its master server."""
-    prefix = "https://sourceforge.net/projects/"
-    if url.startswith(prefix) and "/files/" in url:
-        project, _, path = url[len(prefix):].partition("/files/")
-        return "https://master.dl.sourceforge.net/project/{}/{}".format(project, path.rsplit("/download", 1)[0])
-    return url
-
-
-def sha256_file(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def read_text(path: str) -> str:

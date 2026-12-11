@@ -39,6 +39,8 @@ CONTROL_SOCKET = "control"  # beside the HWC's socket (ControlSocket)
 DATAGRAM_MAX = 65536
 LOCATION_RE = re.compile(rb"location( [a-z0-9.,+-]+)+")   # location.py's lines: words and numbers
 LOCATION_LINE_MAX = 8000
+TYPE_RE = re.compile(rb"type [A-Za-z0-9+/]+=* [01]")      # palemu type's line: base64 text, then Enter or not
+VOICE_LINE_MAX = 4000             # bytes: a voice line is one pipe write (PIPE_BUF), whole or not at all
 
 
 class Config:
@@ -240,7 +242,17 @@ class Proxy:
         if cmd == b"sync" and user:
             self._sync_line([w.decode("ascii", "replace") for w in words[1:]])
             return True
-        return cmd in (b"app", b"controls", b"sync", b"macro", b"agent", b"rec", b"record", b"location")
+        if cmd == b"voice" and not user and len(line) <= VOICE_LINE_MAX:
+            # voice typing (session/voice.py): its words while speaking, then the text to type
+            self._each_session("voice_line", words[1:])
+            return True
+        if cmd == b"type" and user and len(line) <= VOICE_LINE_MAX and TYPE_RE.fullmatch(line):
+            # palemu type <id> TEXT, or a device it follows in input sync: the session types it,
+            # as voice typing types
+            self.emit("action type " + " ".join(w.decode("ascii") for w in words[1:]))
+            return True
+        return cmd in (b"app", b"controls", b"sync", b"macro", b"agent", b"rec", b"record", b"location", b"voice",
+                       b"type")
 
     def write_window_state(self) -> None:
         """The app in front and Android's keyboard, for `palemu mcp`: window-state beside the
@@ -414,7 +426,8 @@ class Proxy:
         """Until the sessions' next delayed action (a tooltip, following the display, a pinch step)."""
         due = [d[0] for c in self.conns
                for d in (c.session.tip_due, c.session.follow_due, c.session.gesture_due,
-                         c.session.controls_due, c.session.macro_due, c.session.copy_due, c.session.fps_due()) if d]
+                         c.session.controls_due, c.session.macro_due, c.session.copy_due, c.session.voice_due,
+                         c.session.fps_due()) if d]
         if self.pads.scan_due:
             due.append(self.pads.scan_due[0])
         return max(0.0, min(due) - time.monotonic()) if due else None

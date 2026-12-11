@@ -26,10 +26,11 @@ from .macros import MacroMixin
 from .fpscount import FpsMixin
 from .overlay import OverlayMixin
 from .windowstate import WindowStateMixin
+from .voice import VoiceMixin
 
 
 class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsMixin, WindowStateMixin,
-              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, PadMixin, SyncMixin, MacroMixin, FpsMixin, OverlayMixin, ChromeMixin, ActionsMixin):
+              InputMixin, ClipboardMixin, DragDropMixin, FingersMixin, PinchMixin, ControlsMixin, PadMixin, SyncMixin, MacroMixin, FpsMixin, OverlayMixin, VoiceMixin, ChromeMixin, ActionsMixin):
     """Protocol brain of one proxied connection (one HWC client)."""
 
     def __init__(self, cfg, emit):
@@ -121,6 +122,7 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.drag_action = 0      # what the compositor chose for it
         self.drag_surface = None  # Android's surface under a drag the HWC gets
         self.watch = None         # (fd, done(bytes)) -> read fd to EOF from the main loop
+        self.voice_init()         # the mic button, its pill and paste (voice.py)
         self.controls_init()      # game controls (controls.py) and their overlay (overlay.py)
         self.overlay_init()
         self.sync_init()
@@ -178,6 +180,8 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         if self.macro_due and now >= self.macro_due[0]:
             self.macro_due = None
             queued = self.macro_step(now) or queued
+        if self.voice_due and now >= self.voice_due[0]:
+            queued = self.voice_step(now) or queued
         due = self.fps_due()
         if due and now >= due[0]:
             queued = self.fps_tick(now) or queued

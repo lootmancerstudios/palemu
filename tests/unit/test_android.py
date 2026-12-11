@@ -357,38 +357,6 @@ class LayerTest(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(out, "system/system_ext/priv-app/SetupWizard")))
             self.assertFalse(os.path.exists(os.path.join(out, "META-INF")))
 
-    def test_download_resumes_after_an_early_close(self):
-        body = b"0123456789"
-        sha = hashlib.sha256(body).hexdigest()
-
-        class Response(io.BytesIO):
-            def __init__(self, data, status, headers):
-                super().__init__(data)
-                self.status, self.headers = status, headers
-
-        replies = [Response(body[:4], 200, {"Content-Length": "10"}),       # closed early, no error
-                   Response(body[4:], 206, {"Content-Range": "bytes 4-9/10"})]
-        ranges = []
-
-        def urlopen(req, timeout):
-            ranges.append(req.get_header("Range"))
-            return replies.pop(0)
-        with tempfile.TemporaryDirectory() as d:
-            dest = os.path.join(d, "a.zip")
-            with open(dest + ".0123456789abcdef.part", "wb") as f:
-                f.write(b"another build's")       # never extended
-            with mock.patch.object(util.urllib.request, "urlopen", urlopen):
-                self.assertEqual(util.download("https://x/a.zip", sha, dest, "a"), dest)
-            with open(dest, "rb") as f:
-                self.assertEqual(f.read(), body)
-            self.assertEqual(ranges, [None, "bytes=4-"])
-            self.assertEqual(os.listdir(d), ["a.zip"])
-
-    def test_sourceforge_master_mirror(self):
-        self.assertEqual(util.mirror("https://sourceforge.net/projects/waydroid/files/images/a/b.zip/download"),
-                         "https://master.dl.sourceforge.net/project/waydroid/images/a/b.zip")
-        self.assertEqual(util.mirror("https://github.com/x/y.zip"), "https://github.com/x/y.zip")
-
 
 class PropsTest(unittest.TestCase):
     def test_one_line_per_key(self):

@@ -13,6 +13,8 @@ a container on top of [Waydroid](https://waydro.id), with your graphics card doi
   several devices or clones in one step
 - **Input sync**: play one device and the others copy it, for the same game on several accounts
 - **Macros**: record taps and keys once, then play them back, once, several times or on a loop
+- **Voice typing**: hold the mic button, speak, and what you said is typed into the game's chat.
+  Speech becomes text on your PC, offline
 - **Shared folder**: one folder on the PC that every device shows in its storage, to move files
   in and out
 - **Safe by design**: Android can't reach your files (but the one folder you share with it), your
@@ -262,6 +264,36 @@ The window you're using leads; click another one and it leads instead.
 The **video camera** button on the toolbar records the device's screen with its sound until you
 press it again (or `palemu record 2` to start and stop). Recordings go to
 `~/Videos/Palemu/<device>/`. It needs `ffmpeg`, which setup installs.
+
+### Voice typing
+
+Click a text box in Android (a game's chat, a search box), then hold the **mic** button on the
+window's toolbar and speak. Your words show on the screen as you go; let go, and they're typed into
+the text box. Drag off the button before letting go, or press Esc, and nothing is typed.
+
+Speech becomes text on your PC with [Moonshine](https://github.com/moonshine-ai/moonshine), run by
+[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (both MIT): nothing you say
+leaves the PC, and nothing is kept. They're a one-time download of about 320 MB, kept apart from
+Palemu so updates don't download them again. The first press of the mic button opens *Voice
+typing*, where you download them, pick a microphone and try it out (also in the main window's menu),
+or:
+
+```bash
+palemu voice setup           # the accurate model (Moonshine Medium); "setup small" for older PCs
+palemu voice                 # what's set up and chosen
+palemu voice remove          # delete the download
+palemu type 2 "gg, rally at the gate" --enter    # type text without speaking
+```
+
+- **Look**: how the screen shows it's listening, for every device: a **capsule** with a waveform
+  of your voice, a glowing **orb** with captions, or an **edge glow** along the bottom with large
+  captions (`palemu voice look orb`). It's on each device's settings too (the cog, *Voice typing*).
+- **Press Enter after typing** sends a chat message straight away; **Type on devices in input
+  sync** gives the devices copying this one the same text.
+- The text is typed as key presses: neither your PC's clipboard nor Android's is touched. It
+  types English letters, digits and punctuation (é is typed as e). On Android 13, with no text box
+  open, nothing is typed and the window says so.
+- English only. It isn't available in fullscreen, where the toolbar is hidden.
 
 ### Location
 

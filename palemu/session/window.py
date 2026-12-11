@@ -37,6 +37,9 @@ ACTIONS = {
     "action location": "open_location_app",
     "action record": "toggle_recording",
     "action rotate": "rotate",
+    "action voice start": "voice_start",           # the mic button held (voice.py)
+    "action voice finish": "voice_finish",
+    "action voice cancel": "voice_cancel",
     "fullscreen": "toggle_x11_fullscreen",
 }
 
@@ -181,6 +184,8 @@ class WindowMixin:
             self.location_command(ev.split()[1:])
         elif ev.startswith("walk "):             # a walk control's keys or stick
             self.location_walk(ev.split()[1:])
+        elif ev.startswith("action type "):       # palemu type, or the device this one follows (voice.py)
+            self.type_line(ev)
         elif ev.startswith("action key "):
             log.info("sending key %s", ev.split()[2])
             self._async("SendKey", self.iid, dbus.UInt32(int(ev.split()[2])))

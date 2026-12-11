@@ -17,6 +17,7 @@ class Application(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.win = None
+        self.voice_windows = {}       # the Voice typing window, while open (voice.open_voice_window)
         self.restart_after = False    # set by the update banner: start again once closed, as installed now
 
     def do_activate(self) -> None:
@@ -26,7 +27,7 @@ class Application(Adw.Application):
             self.win = MainWindow(self)
             for name, cb in (("start-all", self.win.start_all), ("stop-all", self.win.stop_all),
                              ("update-images", self.win.update_images), ("about", self.about),
-                             ("import", self.win.import_device),
+                             ("import", self.win.import_device), ("voice", self.voice),
                              ("uninstall", self.win.uninstall)):
                 a = Gio.SimpleAction.new(name, None)
                 a.connect("activate", lambda _a, _p, cb=cb: cb())
@@ -47,6 +48,10 @@ class Application(Adw.Application):
     def _update_checks(self, action: Gio.SimpleAction, value: GLib.Variant) -> None:
         action.set_state(value)
         self.win.set_update_checks(value.get_boolean())
+
+    def voice(self) -> None:
+        from .voice import open_voice_window
+        open_voice_window(self, self.voice_windows)
 
     def about(self) -> None:
         from .about import about_dialog

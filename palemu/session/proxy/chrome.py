@@ -13,6 +13,7 @@ from .. import frame as fr
 from .. import wlproto as P
 from ..wlproto import msg
 from .common import FULL_DAMAGE, GRIP_KINDS
+from .voice import HOLD_ACTIONS
 
 HIDDEN = "hidden"           # a frame part's size while it shows nothing
 DRAWN = ("title", "toolbar")                # parts with pixels; the rest are invisible strips
@@ -216,7 +217,9 @@ class ChromeMixin:
         else:
             self.tb_scroll = min(self.tb_scroll, fr.toolbar_scroll_max(size[1]))
             pixels = fr.render_toolbar(size[1], scale, self.cfg.theme, hover, pressed,
-                                       fullscreen=self.window.fullscreen, scroll=self.tb_scroll)
+                                       fullscreen=self.window.fullscreen, scroll=self.tb_scroll,
+                                       active="voice" if self.voice_on else None,
+                                       ring=self.voice_level_ring() or 0.0)
         self._attach(f[part], *pixels, scale)
         return []
 
@@ -359,7 +362,9 @@ class ChromeMixin:
             if part in DRAWN:
                 self._redraw(part)
         if self.pressed and self.pressed[0] == part:
-            self.pressed = None
+            was, self.pressed = self.pressed, None
+            if was[1] in HOLD_ACTIONS:
+                self.hold_end(was[1], over=False)
 
     def _frame_button(self, sid: int, x: float, y: float, pressed: bool, serial: int) -> None:
         """A click on the frame: a resize or move grab, a double click on the title, or a button
@@ -380,10 +385,14 @@ class ChromeMixin:
             self._tip(None)
             self.pressed = (part, action)
             self._redraw(part)
+            if action in HOLD_ACTIONS:
+                self.hold_start(action)        # held, not clicked: it acts while down (voice.py)
             return
         was, self.pressed = self.pressed, None
         self._redraw(part)
-        if was == (part, action) and action:
+        if was and was[1] in HOLD_ACTIONS:
+            self.hold_end(was[1], over=was == (part, action))
+        elif was == (part, action) and action:
             self.do_action(action)
 
     def _start_resize(self, edge: str, serial: int) -> None:
