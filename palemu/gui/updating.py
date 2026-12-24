@@ -31,12 +31,13 @@ def look(force: bool, then: Callable[[Optional[str]], None], max_age: float = up
 
 def confirm(parent: Gtk.Widget, version: str, running: int,
             started: Optional[Callable[[], None]] = None) -> None:
-    """Ask before installing version; running: how many devices it would stop; started() once
+    """Ask before installing version; running: how many devices are, which it leaves alone; started() once
     its terminal is open."""
     body = "A terminal opens and installs it; it asks for your password there."
     if running:
-        body += " {} running now will stop while Palemu restarts.".format(
-            "The device" if running == 1 else "The {} devices".format(running))
+        body += " {} running, and will use the new version once you restart {}.".format(
+            "The device running now keeps" if running == 1 else "The {} devices running now keep".format(running),
+            "it" if running == 1 else "them")
     dlg = Adw.AlertDialog(heading="Update to Palemu {}?".format(version), body=body)
     for rid, label in (("cancel", "Cancel"), ("notes", "What's New"), ("update", "Update")):
         dlg.add_response(rid, label)

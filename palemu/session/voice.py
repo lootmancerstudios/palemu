@@ -134,12 +134,15 @@ class VoiceMixin:
         if plain is None:
             self._voice_to_window("voice say unsupported " + b64(text[:TEXT_MAX]))
             return
-        if text_box_open(self._voice_adb(["shell", "dumpsys", "input_method"])) is False:
+        boxes = self._voice_adb(["shell", "dumpsys", "input_method"])
+        if boxes is None:
+            return self._voice_unreachable()
+        if text_box_open(boxes) is False:
             self._voice_to_window("voice say nobox " + b64(plain))
             return
-        self._voice_adb(["shell", "input", "text", input_text_word(plain)])
-        if enter:
-            self._voice_adb(["shell", "input", "keyevent", str(KEYCODE_ENTER)])
+        if self._voice_adb(["shell", "input", "text", input_text_word(plain)]) is None or \
+                enter and self._voice_adb(["shell", "input", "keyevent", str(KEYCODE_ENTER)]) is None:
+            return self._voice_unreachable()
         self._voice_to_window("voice say typed " + b64(plain))
         if sync:
             self._voice_sync(plain, enter)
@@ -153,9 +156,14 @@ class VoiceMixin:
             if other != self.iid:
                 windowcontrol.send(other, "type {} {}".format(b64(text), "1" if enter else "0"))
 
-    def _voice_adb(self, args: list) -> str:
+    def _voice_unreachable(self) -> None:
+        log.warning("voice typing: adb couldn't type (serial %s)", getattr(self, "adb_serial", None))
+        self._voice_to_window("voice say error " + b64("Android didn't take the text. Is it still starting?"))
+
+    def _voice_adb(self, args: list) -> Optional[str]:
+        """What adb printed, or None when it couldn't reach Android."""
         serial = getattr(self, "adb_serial", None)
-        return self.adb_run(["-s", serial] + args) if serial else ""
+        return self.adb_ok(["-s", serial] + args) if serial else None
 
     def _voice_to_window(self, line: str) -> None:
         try:

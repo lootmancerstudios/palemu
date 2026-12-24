@@ -165,6 +165,8 @@ class WindowMixin:
             # pages need to paste it (daemon/clipboard.py). Before Android's user is unlocked its
             # clipboard service may not answer: the next copy on the PC is announced
             self._async("AnnounceClipboard", self.iid)
+        elif ev == "sync changed":
+            self.eco_apply()
         elif ev in ("macro running 0", "macro running 1"):
             self.eco_macro(ev.endswith("1"))
         elif ev.startswith("error "):
@@ -235,7 +237,7 @@ class WindowMixin:
         open_tool(self.iid, "location")
 
     def restart_from_settings(self) -> None:
-        open_settings(self.iid, restart=True)
+        self.confirm_restart("restart", lambda: open_settings(self.iid, restart=True))
 
     def _save_zoom(self) -> bool:
         self._zoom_timer = None
@@ -262,13 +264,17 @@ class WindowMixin:
             notify("{} follows your monitor's shape".format(inst.name),
                    "Set a width and height in its settings to turn it.", "dialog-information-symbolic")
             return
-        log.info("turning #%s to %dx%d", self.iid, h, w)
+        self.confirm_restart("turn", lambda: self._turn(h, w))
+
+    def _turn(self, w: int, h: int) -> None:
+        """Give the device its new size, and restart Android in it."""
+        log.info("turning #%s to %dx%d", self.iid, w, h)
 
         def saved(*_):
             try:
-                os.write(self.rotation_w, "size {} {}\n".format(h, w).encode())
+                os.write(self.rotation_w, "size {} {}\n".format(w, h).encode())
             except OSError as e:
                 log.warning("rotate: %s", e)
             self._async("Restart", self.iid, timeout=RESTART_TIMEOUT_S)
-        self._async("SetConfig", self.iid, dbus.Dictionary({"width": str(h), "height": str(w)}, signature="ss"),
+        self._async("SetConfig", self.iid, dbus.Dictionary({"width": str(w), "height": str(h)}, signature="ss"),
                     ok=saved)

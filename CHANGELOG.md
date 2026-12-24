@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+**Fixes**
+- Input sync: switching windows while holding a control (WASD, aiming, a drag) no longer leaves
+  that finger down on the other devices.
+- Eco mode: a device that joins a sync group while in the background gets full speed at once.
+- Esc stops a playing macro in fullscreen too, and works in the controls editor there. Before, it
+  left fullscreen and the macro went on.
+- Restart and Portrait / landscape on the toolbar ask first: both close Android's open apps.
+- Voice typing says so when the text couldn't be typed, instead of "Typed", and no longer stays on
+  "Typing…" when something went wrong.
+- Updating Palemu on Arch works with system updates waiting, and with packages held back
+  (`IgnorePkg`). On any system it needs 1 GB free instead of 6, and on Ubuntu another program's
+  broken repository doesn't stop it.
+- The update prompt said running devices would stop. They keep running, and use the new version
+  once restarted.
+- Cloning checks first that the disk has room for the copy, and keeps 2 GB free.
+- `palemu doctor` says to restart the computer when Linux was updated since it started, instead of
+  listing missing modules.
+- The firewall prompt calls Palemu by its name.
+
 ## 0.7.18
 
 **Fixes**

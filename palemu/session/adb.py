@@ -92,6 +92,16 @@ class AdbMixin:
         except (OSError, subprocess.TimeoutExpired) as e:
             return str(e)
 
+    @staticmethod
+    def adb_ok(args: list) -> Optional[str]:
+        """What an adb command printed, or None when it failed (the device gone, adb missing)."""
+        try:
+            r = subprocess.run(["adb"] + args, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               timeout=ADB_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return r.stdout if r.returncode == 0 else None
+
     def adb_connect(self, serial: Optional[str]) -> None:
         """In a thread: adbd may come up on its port a little after Android's user unlocks."""
         out = ""

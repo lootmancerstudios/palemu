@@ -24,7 +24,7 @@ from .errors import Error
 from .util import log, lxc_state
 
 PROP_PREFIX = "prop:"       # an option or setting that is an Android property
-IMPORT_RESERVE = 2 << 30    # free space an import leaves on the disk whatever the file says
+IMPORT_RESERVE = 2 << 30    # free space an import or a clone leaves on the disk, whatever its size
 
 
 def stock_waydroid_cfg() -> dict:
@@ -101,6 +101,8 @@ class CreateMixin:
         if not clone_from and catalog.get(settings.get("android", catalog.DEFAULT), "retired"):
             raise Error("Android {} is no longer offered for new devices: pick one of {}".format(
                 settings["android"], ", ".join(catalog.offered())), "InvalidArgs")
+        if src_data:
+            _check_room(src_data)
         fill = (lambda inst: _fill_clone(inst, uid, clone_from, src_data, copy_system, reset_ids)) if src_data else None
         return self._new_instance(uid, settings, props, "CLONING", fill)
 
@@ -293,6 +295,17 @@ def _apply_options(opts: dict, settings: dict, props: dict, uid: int) -> None:
             settings[k] = validate_setting(k, v, trusted=uid == 0)
     if len(props) > MAX_PROPS:
         raise Error("at most {} properties per instance".format(MAX_PROPS), "InvalidArgs")
+
+
+def _check_room(src_data: str) -> None:
+    """Refuse a clone the disk has no room for: other devices are writing to it meanwhile, and one
+    that fills up can lose their data. On btrfs and XFS the copy shares the source's blocks."""
+    if storage.shares_blocks(src_data, paths.INSTANCES_DIR):
+        return
+    need, free = storage.tree_size(src_data), shutil.disk_usage(paths.INSTANCES_DIR).free
+    if free - IMPORT_RESERVE < need:
+        raise Error("not enough free space: the copy needs about {:.1f} GB, and {:.0f} GB kept free; {:.1f} GB "
+                    "are free".format(need / (1 << 30), IMPORT_RESERVE / (1 << 30), free / (1 << 30)), "Failed")
 
 
 def _fill_clone(inst: Instance, uid: int, clone_from: str, src_data: str, copy_system: bool,

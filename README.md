@@ -61,8 +61,8 @@ once it has checked that NVIDIA's driver exists for it. Ubuntu 25.10 has no kern
 ### Updating
 
 When a new version is out, the app says so at the top of its window: **Update…** opens a terminal
-that installs it the same way, asking for your password there. Devices that are running stop
-while Palemu restarts. From a terminal:
+that installs it the same way, asking for your password there. Devices that are running
+keep running, and get what's new once you restart them. From a terminal:
 
 ```bash
 palemu update            # install the newest version, if there is a newer one

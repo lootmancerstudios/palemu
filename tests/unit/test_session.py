@@ -14,9 +14,36 @@ class ProxyStartupTest(unittest.TestCase):
     def test_restart_delegates_to_the_independent_settings_app(self):
         session = main.Session.__new__(main.Session)
         session.iid = "1"
+        asked = []
+        session._ask = lambda attr, module, on_answer, args, on_error=None: asked.append((args, on_answer))
         with mock.patch.object(window, "open_settings") as settings:
             session.handle_proxy_event("action restart")
+            (args, answer), = asked
+            self.assertEqual(args, ("--what", "restart"))
+            answer("cancel")
+            settings.assert_not_called()
+            answer("restart")
             settings.assert_called_once_with("1", restart=True)
+
+    def test_turning_asks_before_android_restarts(self):
+        session = main.Session.__new__(main.Session)
+        session.iid, session._async = "1", mock.Mock()
+        inst = Instance.new("1", 1, 1000, "", {}, {})
+        inst.cfg["instance"].update(width="720", height="1600")
+        with mock.patch.object(window.Instance, "load", return_value=inst), \
+                mock.patch.object(session, "confirm_restart") as ask:
+            session.rotate()
+            session._async.assert_not_called()
+            what, do = ask.call_args.args
+            self.assertEqual(what, "turn")
+            do()
+        self.assertEqual(dict(session._async.call_args.args[2]), {"width": "1600", "height": "720"})
+
+    def test_eco_follows_the_sync_group(self):
+        session = main.Session.__new__(main.Session)
+        with mock.patch.object(session, "eco_apply") as eco:
+            session.handle_proxy_event("sync changed")
+        eco.assert_called_once_with()
 
     def test_stock_pointer_mode_follows_its_images(self):
         session = main.Session.__new__(main.Session)
@@ -228,6 +255,7 @@ class RotateTest(unittest.TestCase):
             if ok:
                 ok()
         s._async = fake_async
+        s.confirm_restart = lambda what, do: do()       # asked, and answered yes
         inst = mock.Mock(name="LZ")
         inst.get.side_effect = {"width": "720", "height": "1600"}.get
         with mock.patch.object(main.Instance, "load", return_value=inst):

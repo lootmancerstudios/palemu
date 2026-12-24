@@ -237,11 +237,31 @@ class ReportTest(unittest.TestCase):
             self.assertIn("Daemon: not reachable (not running)", report.details())
 
 
+class KernelUpdatedTest(unittest.TestCase):
+    def test_modules_of_another_kernel_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(doctor.modules_replaced("7.3.9-2", d))         # everything built in
+            os.makedirs(os.path.join(d, "7.4.0-1"))
+            open(os.path.join(d, "7.4.0-1", "modules.dep"), "w").close()
+            self.assertTrue(doctor.modules_replaced("7.3.9-2", d))
+            self.assertFalse(doctor.modules_replaced("7.4.0-1", d))
+            self.assertFalse(doctor.modules_replaced("7.3.9-2", d + "/none"))
+
+    def test_the_doctor_says_to_restart_and_nothing_else(self):
+        r, out = doctor.Report(), io.StringIO()
+        with mock.patch.object(doctor, "modules_replaced", return_value=True), mock.patch("sys.stdout", out):
+            doctor._kernel(r)
+        self.assertFalse(r.ok)
+        self.assertIn("Restart the computer", out.getvalue())
+        self.assertNotIn("module:", out.getvalue())
+
+
 class DoctorTest(unittest.TestCase):
     def graphics(self, vkms, nvidia_desktop, node):
         r, out = doctor.Report(), io.StringIO()
         with mock.patch.multiple(gpu, vkms_supported=lambda: vkms, nvidia_display=lambda: nvidia_desktop,
-                                 host_gpu=lambda: node, gpus=lambda: []), contextlib.redirect_stdout(out):
+                                 host_gpu=lambda: node, gpus=lambda: []), \
+                mock.patch.object(doctor, "modules_replaced", return_value=False), contextlib.redirect_stdout(out):
             doctor._graphics(r)
         return r, out.getvalue()
 
