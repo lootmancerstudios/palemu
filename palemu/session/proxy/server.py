@@ -273,6 +273,7 @@ class Proxy:
         if words == ["reload"]:
             cfg.sync_members = syncgroup.read()
             self._each_session("sync_changed")
+            self.emit("sync changed")       # the session's eco mode leaves a group's devices alone
         elif len(words) >= 2 and words[0] != cfg.id and words[0] in cfg.sync_members and cfg.id in cfg.sync_members:
             self._each_session("sync_apply", words[1:])
 

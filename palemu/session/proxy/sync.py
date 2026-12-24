@@ -69,6 +69,9 @@ class SyncMixin:
         """One change from the leader: words after "sync <leader id>"."""
         if not self.window or not self.res or self in FOCUSED:
             return                   # the window in front is the leader, not a follower
+        if words == ["lift"]:
+            self.sync_let_go()
+            return
         self.replay("sync", words)
 
     def agent_input(self, words: list) -> None:
@@ -117,9 +120,21 @@ class SyncMixin:
     def sync_changed(self) -> None:
         """The group changed: a window that left lets go of the leader's fingers."""
         if not self.sync_member() or len(self.cfg.sync_members) < 2:
-            self.fingers_up("sync")
-            self.fingers_frame()
+            self.sync_let_go()
         self.overlay_changed()
+
+    def sync_let_go(self) -> None:
+        """Lift the leader's fingers on this device."""
+        self.fingers_up("sync")
+        self.fingers_frame()
+
+    def sync_lift(self) -> None:
+        """This window is about to stop leading: whatever it still holds down (a drag, a touch) is
+        let go on the followers, which would never hear of its release. A macro playing on the
+        group goes on without the focus, and lifts its own fingers."""
+        held = self.fingers or self.sync_ptr or any(v[0] != "mine" for v in self.touches.values())
+        if held and self.sync_leading() and not self.mac_play:
+            self._sync_send("lift")
 
     def sync_status(self) -> str:
         m = self.cfg.sync_members

@@ -23,6 +23,7 @@ from ..wlproto import KEY_ESC, msg
 
 HOLD_ACTIONS = ("voice",)
 SHOW_S = 2.5                    # a pill after typing (or not) stays this long
+WORKING_MAX_S = 60              # "Typing…" for this long: no answer is coming
 FRAME_S = 1 / 15                # while listening or typing, the pill is redrawn this often
 KEYBOARD = 0.36                 # of the picture: Android's on-screen keyboard; the pill goes above it
 LEVEL_EASE = 0.35               # how far the drawn level moves towards the heard one each frame
@@ -60,6 +61,7 @@ class VoiceMixin:
         self.voice_level = 0.0         # as drawn: eased towards voice_heard
         self.voice_levels = collections.deque(maxlen=vd.BARS)
         self.voice_since = 0.0         # when the button went down
+        self.voice_let_go = 0.0        # when it was let go: how long "Typing…" has shown
         self.voice_shown = False       # the pill's surface has pixels
         self.voice_size = None         # the picture's size it was drawn for
         self.voice_pos = None          # where its band is on the window
@@ -83,10 +85,12 @@ class VoiceMixin:
             return
         self.voice_on = False
         self.emit("action voice " + ("finish" if over else "cancel"))
-        if over:
-            self._voice_show("working", self.voice_pill[1] if self.voice_pill else "")
-        else:
+        if not over:
             self._voice_hide()
+        elif self.voice_pill and self.voice_pill[0] == "listening":
+            self.voice_let_go = time.monotonic()
+            self._voice_show("working", self.voice_pill[1])
+        # else it failed while held: what went wrong stays, or has been read already
         self._redraw("toolbar")
 
     def voice_key(self, key: int, state: int) -> bool:
@@ -127,6 +131,9 @@ class VoiceMixin:
             return False
         if self.voice_pill[0] not in ("listening", "working"):
             self._voice_hide()
+            return True
+        if self.voice_pill[0] == "working" and now - self.voice_let_go > WORKING_MAX_S:
+            self._voice_show("error", "It took too long. Try again.")
             return True
         if self.voice_pill[0] == "listening":
             self.voice_level += (self.voice_heard - self.voice_level) * LEVEL_EASE

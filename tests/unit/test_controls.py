@@ -116,6 +116,76 @@ class ControlsBase(unittest.TestCase):
         return out
 
 
+class SwitchingWindowsTest(ControlsBase):
+    """Input sync when the leader's window loses the focus with something held."""
+
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.h.s.cfg.sync_members, self.h.s.cfg.sync_send = ["3", "4"], self.sent.append
+
+    def test_what_the_leader_held_is_let_go_on_the_followers(self):
+        self.use(cm.Control("tap", x=.5, y=.5, key=cm.CODES["KEY_W"]))
+        self.key(cm.CODES["KEY_W"], 1)
+        self.h.ev(msg(KBD, P.WL_KEYBOARD_EV_LEAVE, "uo", 6, S))
+        self.assertEqual([line.split()[2] for line in self.sent], ["down", "up"])
+
+    def test_and_a_drag_whose_release_goes_to_another_window(self):
+        self.h.s.sync_ptr = True
+        self.h.ev(msg(KBD, P.WL_KEYBOARD_EV_LEAVE, "uo", 6, S))
+        self.assertEqual(self.sent, ["sync 3 lift"])
+
+    def follow(self):
+        self.h.ev(msg(KBD, P.WL_KEYBOARD_EV_LEAVE, "uo", 6, S))
+        self.sent.clear()
+        self.h.s.sync_apply(["down", "f0", "0.5", "0.5"])
+        self.assertIn(("sync", "f0"), self.h.s.fingers)
+
+    def test_a_follower_lets_go_when_told(self):
+        self.follow()
+        self.h.s.sync_apply(["lift"])
+        self.assertEqual(self.h.s.fingers, {})
+
+    def test_a_follower_lets_go_as_it_takes_the_focus(self):
+        self.follow()
+        out = self.h.ev(msg(KBD, P.WL_KEYBOARD_EV_ENTER, "uoa", 7, S, b""))
+        self.assertEqual(self.h.s.fingers, {})
+        self.assertEqual(len(self.touches(out, P.WL_TOUCH_EV_UP)), 1)
+        self.assertEqual(self.sent, [])                 # not this device's own doing
+
+    def test_a_macro_on_the_group_isn_t_cut_off(self):
+        self.h.s.mac_play, self.h.s.sync_ptr = {"macro": None}, True
+        with mock.patch.object(self.h.s, "macro_step"), mock.patch.object(self.h.s, "_macro_control_let_go"):
+            self.h.ev(msg(KBD, P.WL_KEYBOARD_EV_LEAVE, "uo", 6, S))
+        self.assertNotIn("sync 3 lift", self.sent)
+
+
+class EscInFullscreenTest(ControlsBase):
+    ESC = 1
+
+    def setUp(self):
+        super().setUp()
+        self.h.s.window.fullscreen = True
+
+    def esc(self):
+        with mock.patch.object(self.h.s, "macro_stop") as stop, mock.patch.object(self.h.s, "toggle_fullscreen") as fs:
+            self.key(self.ESC, 1)
+            self.key(self.ESC, 0)
+        return stop.called, fs.called
+
+    def test_it_stops_a_macro_first(self):
+        self.h.s.mac_play = {"macro": None}
+        self.assertEqual(self.esc(), (True, False))
+        self.h.s.mac_play = None
+        self.assertEqual(self.esc(), (False, True))
+
+    def test_it_is_the_editor_s_first(self):
+        self.h.s.ctl_editing = True
+        with mock.patch.object(self.h.s, "overlay_edit") as edit:
+            self.assertEqual(self.esc(), (False, False))
+        edit.assert_called_with(False)
+
+
 class ClipboardKeysTest(ControlsBase):
     """Ctrl+X, C and V in a text box, as the keys Android's text boxes take themselves."""
     CTRL, C, V, X, COPY, PASTE, CUT = 29, 46, 47, 45, 133, 135, 137

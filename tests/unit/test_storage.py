@@ -9,7 +9,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from palemu.daemon import storage, streams
+from palemu.daemon import creating, storage, streams
 
 
 def xapk(**members):
@@ -84,6 +84,38 @@ class XapkInstallTest(unittest.TestCase):
         with mock.patch.object(streams, "PM_TIMEOUT", 0.5), self.assertRaises(RuntimeError):
             self.pm("exec 3<&0; sleep 5 <&3 & wait", io.BytesIO(b"x" * (8 << 20)))
         self.assertLess(time.monotonic() - t, 3)
+
+
+class CloneRoomTest(unittest.TestCase):
+    def test_tree_size_counts_a_hard_link_once_and_follows_nothing(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as other:
+            for path in (os.path.join(d, "a"), os.path.join(other, "big")):
+                with open(path, "wb") as f:
+                    f.write(os.urandom(1 << 20))
+                    os.fsync(f.fileno())
+            one = storage.tree_size(d)
+            self.assertGreaterEqual(one, 1 << 20)
+            os.link(os.path.join(d, "a"), os.path.join(d, "b"))
+            os.symlink(other, os.path.join(d, "link"))
+            self.assertLess(storage.tree_size(d) - one, 1 << 16)
+
+    def test_a_clone_is_refused_without_room_for_it(self):
+        gb = 1 << 30
+        for free, shares, ok in ((13, False, True), (11, False, False), (3, True, True)):
+            with self.subTest(free=free, shares=shares), \
+                    mock.patch.object(storage, "shares_blocks", return_value=shares), \
+                    mock.patch.object(storage, "tree_size", return_value=10 * gb), \
+                    mock.patch.object(creating.shutil, "disk_usage", return_value=mock.Mock(free=free * gb)):
+                if ok:
+                    creating._check_room("/src")
+                else:
+                    with self.assertRaisesRegex(Exception, "not enough free space"):
+                        creating._check_room("/src")
+
+    def test_blocks_aren_t_shared_across_filesystems(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(storage.shares_blocks("/proc", d))
+            self.assertFalse(storage.shares_blocks(d + "/none", d))
 
 
 class ShaderCacheTest(unittest.TestCase):

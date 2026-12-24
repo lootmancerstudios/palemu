@@ -241,6 +241,32 @@ class WorkerTest(XdgCase):
         self.assertIn("no recorder", self.said()[0]["error"])
 
 
+class ClientTest(XdgCase):
+    def run_worker(self, script):
+        """What the client passes on from a worker that runs script, after one press."""
+        import subprocess
+        import sys
+        from palemu.voice import client
+        got = []
+        c = client.WorkerClient(got.append, popen=lambda _cmd, **kw: subprocess.Popen(
+            [sys.executable, "-c", script], **kw))
+        c.start(dict(config.DEFAULTS))
+        proc = c.proc
+        proc.wait(10)
+        for t in threading.enumerate():
+            if t.name == "voice-client":
+                t.join(5)
+        proc.stdin.close()
+        proc.stdout.close()
+        return got
+
+    def test_a_crash_while_an_answer_is_due_is_told(self):
+        self.assertEqual(self.run_worker("input()"), [{"error": "voice typing stopped unexpectedly"}])
+
+    def test_going_away_after_the_answer_is_not(self):
+        self.assertEqual(self.run_worker("input(); print('{\"final\": \"hi\"}')"), [{"final": "hi"}])
+
+
 class CommandLineTest(XdgCase):
     def test_type_sends_one_line(self):
         from palemu.cli import voice as cv

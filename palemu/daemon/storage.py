@@ -5,6 +5,7 @@ Android's /data belongs to raw Android uids and is written from inside the conta
 it is trusted: no link is followed out of it, no file is read without a bound, and copies keep it
 guarded from the host (util.guard_mount).
 """
+import fcntl
 import os
 import pwd
 import secrets
@@ -73,6 +74,42 @@ def copy_data(src: str, dst: str) -> None:
     copy_tree(src, dst)
     if not stat.S_ISDIR(os.lstat(dst).st_mode):
         raise RuntimeError("copy produced no data directory")
+
+
+FICLONE = 0x40049409            # the ioctl that makes one file share another's blocks
+
+
+def shares_blocks(src: str, dst: str) -> bool:
+    """Whether a copy from src into directory dst takes no space of its own: the same filesystem,
+    one that can share blocks between files (btrfs, XFS)."""
+    try:
+        if os.stat(src).st_dev != os.stat(dst).st_dev:
+            return False
+        with tempfile.TemporaryFile(dir=dst) as a, tempfile.TemporaryFile(dir=dst) as b:
+            a.write(b"\0" * 4096)
+            a.flush()
+            fcntl.ioctl(b.fileno(), FICLONE, a.fileno())
+            return True
+    except OSError:
+        return False
+
+
+def tree_size(top: str) -> int:
+    """The space src's files take on the disk, hard links counted once. Links are never followed;
+    only sizes are read, so a tree changed meanwhile can at most make it wrong."""
+    total, seen = 0, set()
+    for d, _dirs, names in os.walk(top):
+        for n in names:
+            try:
+                st = os.lstat(os.path.join(d, n))
+            except OSError:
+                continue
+            if st.st_nlink > 1:
+                if (st.st_dev, st.st_ino) in seen:
+                    continue
+                seen.add((st.st_dev, st.st_ino))
+            total += st.st_blocks * 512
+    return total
 
 
 # -- copying a tree the user can change while it is copied ----------------------------------------

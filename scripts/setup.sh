@@ -51,6 +51,7 @@ BOOT_NEED_MB=500                    # a second kernel and its initramfs in /boot
 NVIDIA_MIN_KERNEL=6.19              # vkms through configfs (gpu.py)
 NEED_GB=12                          # Android's download and images, the store's copy, a device
 NEED_GB_IMAGES=6                    # when Android's images are there already
+NEED_GB_UPDATE=1                    # for updating Palemu alone
 # wait for unattended-upgrades instead of failing; a changed config file keeps the user's version
 # without a question (asked where "quiet" hides it, it would look like a hang)
 APT="apt-get -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
@@ -267,6 +268,8 @@ if [ -f /var/lib/waydroid/waydroid.cfg ]; then
 fi
 need=$NEED_GB
 [ "$IMAGES_OK" = 1 ] && need=$NEED_GB_IMAGES
+# an update of what is set up already: Palemu's own files, a few MB
+[ "$IMAGES_OK" = 1 ] && [ "$UPDATE" = 1 ] && need=$NEED_GB_UPDATE
 probe=/var/lib
 free_kb="$(df -Pk "$probe" | awk 'NR == 2 {print $4}')"
 if [ "${free_kb:-0}" -lt $((need * 1024 * 1024)) ]; then
@@ -280,19 +283,6 @@ if [ "$FAMILY" = ubuntu ]; then
       sudo dpkg --configure -a
     then run this again"
     ok "package system healthy"
-fi
-if [ "$FAMILY" = arch ]; then
-    [ ! -e /var/lib/pacman/db.lck ] || die "another package manager is running (or crashed and left its
-    lock, /var/lib/pacman/db.lck): let it finish, or restart, then run this again"
-    # New packages over an outdated system mix old and new libraries ("partial upgrade"), which
-    # Arch doesn't support and which can break programs: the system is brought up to date first
-    waiting="$(pacman -Qu 2>/dev/null | wc -l)"
-    if [ "$waiting" -gt 0 ]; then
-        die "$waiting system updates are waiting. Installing new packages before them can break
-    programs on Arch-based systems, so update first, restart, then run this again:
-      sudo pacman -Syu"
-    fi
-    ok "no system updates waiting (as of your last package refresh)"
 fi
 if [ -f /etc/timeshift/timeshift.json ] || [ -d /etc/snapper/configs ]; then
     note "system snapshots are set up (Timeshift or Snapper): consider excluding /var/lib/waydroid
@@ -321,6 +311,22 @@ else
 fi
 NEW_PKGS=""
 for p in $PKGS; do have_pkg "$p" || NEW_PKGS="$NEW_PKGS $p"; done
+
+if [ "$FAMILY" = arch ] && [ -n "$NEW_PKGS" ]; then
+    [ ! -e /var/lib/pacman/db.lck ] || die "another package manager is running (or crashed and left its
+    lock, /var/lib/pacman/db.lck): let it finish, or restart, then run this again"
+    # New packages over an outdated system mix old and new libraries ("partial upgrade"), which
+    # Arch doesn't support and which can break programs: the system is brought up to date first.
+    # Not when nothing is installed, as when updating Palemu, nor for packages held back on
+    # purpose (IgnorePkg), which pacman lists as "[ignored]" and never updates
+    waiting="$(pacman -Qu 2>/dev/null | grep -vc '\[ignored\]$')" || true
+    if [ "${waiting:-0}" -gt 0 ]; then
+        die "$waiting system updates are waiting. Installing new packages before them can break
+    programs on Arch-based systems, so update first, restart, then run this again:
+      sudo pacman -Syu"
+    fi
+    ok "no system updates waiting (as of your last package refresh)"
+fi
 
 # Android's binder driver: in the kernel, a module at hand, or (Ubuntu) in the extra modules of
 # the kernel that is running, which setup then adds. Never another kernel
@@ -493,7 +499,9 @@ if [ "$FAMILY" = ubuntu ]; then
     else
         ok "Waydroid repository already set up"
     fi
-    refresh
+    # updating Palemu with nothing to install needs no lists: any broken repository of the
+    # user's would stop it
+    [ "$UPDATE" = 1 ] && [ -z "$NEW_PKGS$BINDER_PKG" ] || refresh
     if [ -n "$NEW_PKGS" ] && [ "$CHECK" = 0 ]; then
         # A dry run first: setup never lets apt remove a package, or bring in or change a kernel
         # or a graphics driver. Only what is missing is named: what is installed stays at the

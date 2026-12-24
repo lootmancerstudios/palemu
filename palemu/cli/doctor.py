@@ -142,6 +142,8 @@ def _graphics(r: Report) -> None:
         r.check(True, "{} ({}): config <id> set gpu {}".format(g.label, g.driver, g.pci), "")
     # the hidden device NVIDIA's path, and Android 14 and 17 without a GPU, draw into: a fault only
     # where devices would use it
+    if modules_replaced(os.uname().release):
+        return                  # can't be told before a restart: _kernel says so
     if gpu.vkms_supported():
         r.check(True, "vkms module with configfs (rendering on NVIDIA, Android 14 and 17 in software)", "")
     elif on_nvidia:
@@ -154,12 +156,29 @@ def _graphics(r: Report) -> None:
 
 
 def _kernel(r: Report) -> None:
-    for mod, needs in MODULES:
-        r.check(subprocess.run(["modinfo", mod], capture_output=True).returncode == 0,
-                "{} module ({})".format(mod, needs), "no {} module: {} can't run".format(mod, needs))
     release = os.uname().release
+    if modules_replaced(release):
+        # each module would be reported missing, though the next start brings them all back
+        r.check(False, "", "Linux was updated since this computer started: {} is still running, but its "
+                           "modules are gone. Restart the computer".format(release))
+    else:
+        for mod, needs in MODULES:
+            r.check(subprocess.run(["modinfo", mod], capture_output=True).returncode == 0,
+                    "{} module ({})".format(mod, needs), "no {} module: {} can't run".format(mod, needs))
     r.check(kernel_shares(release), "Linux {} (the shared folder)".format(release),
             "Linux {}: the shared folder needs 5.19 or newer".format(release))
+
+
+def modules_replaced(release: str, base: str = "/lib/modules") -> bool:
+    """Whether the running kernel's modules are gone from the disk while another kernel's are there:
+    Arch removes the old ones as it updates the kernel. (A kernel with everything built in has none
+    either, and no other kernel's beside it.)"""
+    def has(name: str) -> bool:
+        return os.path.exists(os.path.join(base, name, "modules.dep"))
+    try:
+        return not has(release) and any(has(n) for n in os.listdir(base))
+    except OSError:
+        return False
 
 
 def kernel_shares(release: str) -> bool:

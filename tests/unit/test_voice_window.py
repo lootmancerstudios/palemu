@@ -93,6 +93,27 @@ class MicButtonTest(unittest.TestCase):
         drawn = [o for o, op, _ in parse(bytes(h.c2s.out)) if op == P.WL_SURFACE_COMMIT]
         self.assertIn(f["voice"], drawn)
 
+    def test_an_error_while_held_isn_t_replaced_by_typing(self):
+        self.press()
+        self.h.s.voice_line([b"say", b"error", pv.encode("no recorder").encode()])
+        self.release()
+        self.assertEqual(self.h.s.voice_pill, ("error", "no recorder"))
+
+    def test_typing_gives_up_when_no_answer_comes(self):
+        clock = [100.0]
+        with mock.patch.object(pv.time, "monotonic", lambda: clock[0]):
+            self.press()
+            self.release()
+            clock[0] += pv.WORKING_MAX_S - 1
+            self.h.s.tick()
+            self.assertEqual(self.h.s.voice_pill[0], "working")
+            clock[0] += 2
+            self.h.s.tick()
+            self.assertEqual(self.h.s.voice_pill[0], "error")
+            clock[0] += pv.SHOW_S + 0.1
+            self.h.s.tick()
+        self.assertIsNone(self.h.s.voice_pill)
+
     def test_not_set_up_ends_at_once(self):
         self.press()
         self.h.s.voice_line([b"end"])
@@ -147,10 +168,10 @@ class SessionSideTest(unittest.TestCase):
         self.assertEqual(len(sv.plain_text("a" * 5000)), sv.TEXT_MAX)
 
     def typing(self, dump="mServedInputConnection=RemoteInputConnectionImpl{x}", text="olá gg", enter=False,
-               sync=False, members=()):
+               sync=False, members=(), typed=True):
         s = type("S", (sv.VoiceMixin,), {})()
         s.iid, s.adb_serial, adb, lines, sent = "4", "palemu-veo:5555", [], [], []
-        s.adb_run = lambda args: adb.append(args) or (dump if "dumpsys" in args else "")
+        s.adb_ok = lambda args: adb.append(args) or (dump if "dumpsys" in args else "" if typed else None)
         s._voice_to_window = lines.append
         with mock.patch.object(sv.syncgroup, "read", lambda: list(members)), \
                 mock.patch.object(sv.windowcontrol, "send", lambda iid, line: sent.append((iid, line))):
@@ -162,6 +183,14 @@ class SessionSideTest(unittest.TestCase):
         self.assertEqual(adb[1:], [["-s", "palemu-veo:5555", "shell", "input", "text", "ola%sgg"],
                                    ["-s", "palemu-veo:5555", "shell", "input", "keyevent", "66"]])
         self.assertEqual(lines, ["voice say typed " + sv.b64("ola gg")])
+
+    def test_a_failure_is_never_called_typed(self):
+        for how in (dict(dump=None), dict(typed=False)):
+            with self.subTest(how):
+                _, lines, sent = self.typing(sync=True, members=("4", "5"), **how)
+                self.assertEqual(len(lines), 1)
+                self.assertTrue(lines[0].startswith("voice say error "))
+                self.assertEqual(sent, [])
 
     def test_no_text_box(self):
         adb, lines, _ = self.typing(dump="  mServedInputConnection=null")

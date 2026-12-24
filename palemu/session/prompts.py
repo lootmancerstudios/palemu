@@ -69,6 +69,12 @@ class PromptsMixin:
             self._async("ReportClose", self.iid)
         self._ask("confirm", "confirm", answer, on_error=no_dialog)
 
+    def confirm_restart(self, what: str, do: Callable[[], None]) -> None:
+        """The toolbar's Restart ("restart") and Portrait / landscape ("turn") close every open app:
+        ask first. Without a dialog to ask in, do what was clicked."""
+        self._ask("restart_prompt", "confirm", lambda a: do() if a == what else None, ("--what", what),
+                  on_error=do)
+
     def warn_software(self, mode: str) -> None:
         """Picked automatically, drawing on the CPU means no GPU was usable (none found, or NVIDIA's
         driver not loaded): games crawl, and nothing else would say why."""

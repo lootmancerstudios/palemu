@@ -21,11 +21,13 @@ class WorkerClient:
         self.on_message = on_message
         self.popen = popen
         self.proc = None
+        self.waiting = False            # a press is under way: an answer is still to come
         self.lock = threading.Lock()
 
     def start(self, cfg: Optional[dict] = None) -> None:
         """Begin recording, with the user's choices (config.load() unless given)."""
         cfg = cfg or config.load()
+        self.waiting = True
         self._send({"start": {"model": cfg["model"], "mic": cfg["mic"]}})
 
     def stop(self) -> None:
@@ -76,9 +78,20 @@ class WorkerClient:
 
     def _read(self, proc) -> None:
         for line in proc.stdout:
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(msg, dict):
-                self.on_message(msg)
+            self._message(line)
+        # its output ended: idle for long, closed, or crashed. Only the last leaves a press waiting
+        with self.lock:
+            crashed = self.proc is proc and self.waiting
+        if crashed:
+            self.waiting = False
+            self.on_message({"error": "voice typing stopped unexpectedly"})
+
+    def _message(self, line: bytes) -> None:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return
+        if isinstance(msg, dict):
+            if msg.keys() & {"final", "error", "cancelled"}:
+                self.waiting = False
+            self.on_message(msg)

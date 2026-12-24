@@ -21,9 +21,9 @@ OPTIONS = [(("--blocked",), {"default": "", "help": "the blocking tables, as Get
 def ask(o, answer: Callable[[str], None]) -> None:
     dlg = Adw.AlertDialog(
         heading="“{}” has no internet".format(o.name),
-        body="Your firewall drops the network traffic of Palemu's devices ({}). Waydroid "
-             "Manager can add rules that let them through while devices run; your firewall's own "
-             "configuration stays as it is.".format(o.blocked.replace("\n", "; ")))
+        body="Your firewall drops the network traffic of Palemu's devices ({}). Palemu can add "
+             "rules that let them through while devices run; your firewall's own configuration "
+             "stays as it is.".format(o.blocked.replace("\n", "; ")))
     dlg.add_response("never", "Don't Ask Again")
     dlg.add_response("later", "Not Now")
     dlg.add_response("allow", "Allow…")

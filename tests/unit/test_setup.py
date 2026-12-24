@@ -77,7 +77,7 @@ esac''',
        done < "$T/installed" ;;
 esac''',
     "dpkg": "exit 0",
-    "df": r'''free=500000000
+    "df": r'''free="$(cat "$T/free-kb" 2>/dev/null || echo 500000000)"
 [ "$2" != /boot ] || free="$(cat "$T/boot-kb")"
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 1 1 %s 1%% %s\n' "$free" "$2"''',
     "uname": r'''if [ "$1" = -m ]; then echo x86_64; else cat "$T/kernel"; fi''',
@@ -92,7 +92,10 @@ esac''',
     echo "fpr:::::::::7CE0331F71E0A238BB1002D70E406D181DCEE19C:"
 fi''',
     "waydroid": r'''echo "waydroid $*" >> "$T/log"''',
-    "pacman": r'''case "$1" in -Qu|-Qq) exit 1 ;; esac
+    "pacman": r'''case "$1" in
+    -Qu) cat "$T/pacman-waiting" 2>/dev/null; exit ;;
+    -Qq) grep -qxF -- "$2" "$T/pacman-has" 2>/dev/null; exit ;;
+esac
 echo "pacman $*" >> "$T/log"''',
     "palemu": r'''case "$1" in
     selftest) echo "palemu $*" >> "$T/log"
@@ -169,6 +172,8 @@ class SetupBase(unittest.TestCase):
             if not os.path.isdir("/etc/apt"):   # (a PC without apt has nowhere to put it)
                 cmd[4:4] = ["--overlay-src", "/etc", "--tmp-overlay", "/etc"]
             cmd += ["--ro-bind", str(t / "apt"), "/etc/apt"]
+        if (t / "waydroid").is_dir():           # Android's images, there already
+            cmd += ["--ro-bind", str(t / "waydroid"), "/var/lib/waydroid"]
         env = {"PATH": "{}/bin:/usr/bin:/bin".format(t), "T": str(t), "HOME": str(t / "home"),
                "XDG_SESSION_TYPE": "wayland"}
         r = subprocess.run(cmd + ["sh", str(SETUP)] + list(args), input=answers, env=env, capture_output=True,
@@ -474,6 +479,55 @@ class EarlyBinderTest(SetupBase):
         self.assertIn("Android binder driver", self.out)
         self.assertIn("What installing would do", self.out)
         self.assertIn("Ready: Palemu should install and run on this computer", self.out)
+
+
+class UpdatingTest(SetupBase):
+    """--update installs Palemu's own files: what only a first install needs doesn't stop it."""
+    ARCH = ("waydroid python-gbinder lxc dnsmasq iproute2 openssl python python-dbus python-gobject python-cairo "
+            "gtk4 libadwaita librsvg pango libepoxy mesa android-tools wl-clipboard weston xclip ffmpeg libpulse "
+            "libshumate iptables")
+
+    def arch(self, waiting="", missing=""):
+        (self.t / "os-release").write_text('ID=arch\nPRETTY_NAME="Arch Linux"\n')
+        (self.t / "pacman-has").write_text("".join(p + "\n" for p in self.ARCH.split() if p != missing))
+        (self.t / "pacman-waiting").write_text(waiting)
+
+    def test_arch_updates_waiting(self):
+        waiting = "firefox 1-1 -> 2-1\nlinux 6.18-1 -> 6.19-1\n"
+        self.arch(waiting)
+        self.assertEqual(self.run_setup("--update", "--check"), 0, self.out)
+        self.assertNotIn("updates are waiting", self.out)
+        self.arch(waiting, missing="weston")            # one to install: the system comes first
+        self.assertEqual(self.run_setup("--update", "--check"), 1)
+        self.assertIn("2 system updates are waiting", self.out)
+
+    def test_arch_packages_held_back_aren_t_waiting(self):
+        self.arch("linux 6.18-1 -> 6.19-1 [ignored]\n", missing="weston")
+        self.assertEqual(self.run_setup("--check"), 0, self.out)
+        self.assertIn("no system updates waiting", self.out)
+
+    def test_a_broken_repository_of_the_user_s_on_ubuntu(self):
+        everything = ("waydroid python3-gbinder lxc ca-certificates librsvg2-common adb wl-clipboard weston xclip ffmpeg "
+                      "pulseaudio-utils gir1.2-shumate-1.0")
+        (self.t / "fail.update").write_text("")
+        self.assertEqual(self.run_setup("--update", installed=everything), 0, self.out)
+        self.assertIn("Palemu is updated", self.out)
+        self.assertEqual(self.run_setup("--update"), 1)         # packages to install need the lists
+        self.assertIn("package lists couldn't be refreshed", self.out)
+
+    @unittest.skipUnless(os.path.isdir("/var/lib/waydroid"), "needs a /var/lib/waydroid to stand in for")
+    def test_the_disk_space_an_update_needs(self):
+        (self.t / "waydroid").mkdir()
+        for f in ("system.img", "vendor.img"):
+            (self.t / "waydroid" / f).write_text("")
+        (self.t / "waydroid" / "waydroid.cfg").write_text("[waydroid]\nimages_path = /var/lib/waydroid\n")
+        (self.t / "free-kb").write_text(str(3 << 20))
+        self.assertEqual(self.run_setup("--check"), 1)
+        self.assertIn("needs about 6 GB free", self.out)
+        self.assertEqual(self.run_setup("--update", "--check"), 0, self.out)
+        (self.t / "free-kb").write_text(str(1 << 19))
+        self.assertEqual(self.run_setup("--update", "--check"), 1)
+        self.assertIn("needs about 1 GB free", self.out)
 
 
 class HybridGraphicsTest(SetupBase):

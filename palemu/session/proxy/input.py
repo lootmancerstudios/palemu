@@ -48,6 +48,7 @@ class InputMixin:
         serial, sid, keys = r.u(), r.o(), r.a()
         self.last_serial, self.kbd_focus = serial, sid
         self.kbd_held = False
+        self.sync_let_go()                # before the focus: this window leads from here on
         self._focus(True)
         if self.cfg.nested and self.data_device and self.cfg.clipboard != "off":
             self._offer_x11_clipboard()
@@ -67,8 +68,11 @@ class InputMixin:
         self.last_serial = serial
         self.kbd_focus = None
         self.ctrl_down.clear()
+        # keys held now will never be seen released. While this window still has the focus: what it
+        # lets go of reaches input sync's followers only as long as it leads them
+        self.controls_release()
+        self.sync_lift()
         self._focus(False)
-        self.controls_release()           # keys held now will never be seen released
         if self.kbd_held:
             self.kbd_held = False
             return []
@@ -89,7 +93,9 @@ class InputMixin:
                 self.swallowed_keys.add(key)
             return []
         w = self.window
-        ours = key == KEY_F11 or (key == KEY_ESC and self.fullscreen)
+        # Esc stops a macro, or is the controls editor's, before it leaves fullscreen
+        esc_taken = self.ctl_editing or (self.mac_play and not self.mac_rec)
+        ours = key == KEY_F11 or (key == KEY_ESC and self.fullscreen and not esc_taken)
         if state == 1 and w and self.kbd_focus == w.surface and key == KEY_ESC and self.ctl_aim:
             self.swallowed_keys.add(key)  # Esc lets go of the pointer before anything else
             self.controls_release()

@@ -152,7 +152,7 @@ class CommandTest(unittest.TestCase):
 
     def test_installs_a_newer_one(self):
         execvp, out = self.run_cmd("0.7.6")
-        self.assertIn("The 2 devices running now will stop", out)
+        self.assertIn("The 2 devices running now keep running, and will use the new version once", out)
         execvp.assert_called_once_with("sh", ["sh", "-c", updates.install_command("0.7.6")])
 
     def test_check_only_or_nothing_newer(self):

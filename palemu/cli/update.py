@@ -32,7 +32,8 @@ def cmd_update(o) -> None:
         return
     running = _running()
     if running:
-        print("{} running now will stop while Palemu restarts.".format(
-            "The device" if running == 1 else "The {} devices".format(running)))
+        print("{} running, and will use the new version once you restart {}.".format(
+            "The device running now keeps" if running == 1 else "The {} devices running now keep".format(running),
+            "it" if running == 1 else "them"))
     print()
     os.execvp("sh", ["sh", "-c", updates.install_command(newest)])
