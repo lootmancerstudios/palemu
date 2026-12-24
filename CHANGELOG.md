@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.19
 
 **Fixes**
 - Input sync: switching windows while holding a control (WASD, aiming, a drag) no longer leaves
