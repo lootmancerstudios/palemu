@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.18
 
 **Fixes**
 - Ctrl+V, Ctrl+C and Ctrl+X work in the text boxes of games that swallow them, such as Last Z's
