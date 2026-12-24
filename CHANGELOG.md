@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixes**
+- The "Saved" notice on a device's picture goes away after a few seconds again. Stopping a
+  recording from the Macros window left it there until the next recording or playback.
+
 ## 0.7.16
 
 **New**

@@ -147,9 +147,10 @@ class MacroMixin:
         return True
 
     def macro_stop(self) -> None:
-        play, self.mac_play, self.macro_due = self.mac_play, None, None
+        play = self.mac_play
         if not play:
-            return
+            return                   # macro_due may be a message's time ("Saved"): it stays
+        self.mac_play = self.macro_due = None
         self.emit("macro running 0")
         self._macro_let_go(play)
         self._macro_state()

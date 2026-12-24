@@ -8,6 +8,7 @@ from unittest import mock
 from palemu import macrostore as ms
 from palemu.session import wlproto as P
 from palemu.session.proxy import common
+from palemu.session.proxy.macros import MESSAGE_S
 from palemu.session.wlproto import msg, parse
 from tests.unit.test_proxy import KBD, PTR, S, Harness, args, fixed, wp
 from tests.unit.test_sync import TOUCH, window
@@ -163,6 +164,16 @@ class MacroTest(unittest.TestCase):
         self.assertEqual(m.app, "com.example.game")
         self.assertTrue(m.name)
         self.assertEqual(self.h.events[-1], "macro saved " + m.id)
+
+    def test_the_saved_message_goes_away(self):
+        """The Macros window's Stop saves the recording and then stops any playing: the message's
+        time must survive that second step, or "Saved" stays on the picture for good."""
+        m = self.record_a_click_and_a_key()
+        self.assertEqual(self.h.s.macro_status(), "Saved “{}”".format(m.name))
+        self.ticks(MESSAGE_S - 0.5)
+        self.assertTrue(self.h.s.macro_status())
+        self.ticks(1.0)
+        self.assertIsNone(self.h.s.macro_status())
 
     def test_play_by_id_then_it_is_done(self):
         m = self.record_a_click_and_a_key()
