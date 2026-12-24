@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.20
 
 **When something goes wrong**
 - A device that stops by itself, keeps rebooting, gets stuck starting up or loses its window says
