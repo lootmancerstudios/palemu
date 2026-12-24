@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.17
 
 **Fixes**
 - The "Saved" notice on a device's picture goes away after a few seconds again. Stopping a
