@@ -80,6 +80,7 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.enter_serial = 0
         self.touches = {}        # touch id -> "mine" | surface id
         self.mods = 0            # the keyboard's depressed and latched modifiers
+        self.ctrl_down = set()   # the Ctrl keys Android was told are down (input.clipboard_key)
         self.kbd_focus = None    # the surface with keyboard focus, as the HWC knows it
         self.kbd_held = False    # focus is on our frame with no window yet: keys are held back
         self.swallowed_keys = set()   # keys whose press we kept (F11, Esc): their release too

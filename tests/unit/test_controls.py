@@ -99,6 +99,9 @@ class ControlsBase(unittest.TestCase):
     def key(self, code, state):
         return self.h.ev(msg(KBD, P.WL_KEYBOARD_EV_KEY, "uuuu", 5, 0, code, state))
 
+    def mods(self, depressed):
+        self.h.ev(msg(KBD, P.WL_KEYBOARD_EV_MODIFIERS, "uuuuu", 5, depressed, 0, 0, 0))
+
     def touches(self, out, op):
         sig = {P.WL_TOUCH_EV_DOWN: "uuoiff", P.WL_TOUCH_EV_MOTION: "uiff", P.WL_TOUCH_EV_UP: "uui"}[op]
         return [args(p, sig) for o, op2, p in out if o == TOUCH and op2 == op]
@@ -111,6 +114,70 @@ class ControlsBase(unittest.TestCase):
             out += parse(bytes(self.h.s2c.out))
             self.h.s2c.out.clear()
         return out
+
+
+class ClipboardKeysTest(ControlsBase):
+    """Ctrl+X, C and V in a text box, as the keys Android's text boxes take themselves."""
+    CTRL, C, V, X, COPY, PASTE, CUT = 29, 46, 47, 45, 133, 135, 137
+
+    def setUp(self):
+        super().setUp()
+        self.h.s.cfg.ime = True
+
+    def keys(self, out):
+        return [tuple(args(p, "uuuu")[2:]) for o, op, p in out if o == KBD and op == P.WL_KEYBOARD_EV_KEY]
+
+    def hold_ctrl(self, mods=4):
+        self.assertEqual(self.keys(self.key(self.CTRL, 1)), [(self.CTRL, 1)])
+        self.mods(mods)
+
+    def test_ctrl_v_is_the_paste_key_with_ctrl_let_go_for_it(self):
+        self.hold_ctrl()
+        around = [(self.CTRL, 0), (self.PASTE, 1), (self.PASTE, 0), (self.CTRL, 1)]
+        for _ in range(2):                                      # again, Ctrl still held
+            self.assertEqual(self.keys(self.key(self.V, 1)), around)
+            self.assertEqual(self.key(self.V, 0), [])
+        self.assertEqual(self.keys(self.key(self.CTRL, 0)), [(self.CTRL, 0)])
+        self.mods(0)
+        self.assertEqual(self.keys(self.key(self.V, 1)), [(self.V, 1)])     # a plain v again
+
+    def test_ctrl_let_go_in_the_same_read_is_not_left_held(self):
+        self.hold_ctrl()
+        out = self.h.ev(*(msg(KBD, P.WL_KEYBOARD_EV_KEY, "uuuu", 5, 0, k, st)
+                          for k, st in ((self.V, 1), (self.V, 0), (self.CTRL, 0))))
+        self.assertEqual(self.keys(out)[-2:], [(self.CTRL, 1), (self.CTRL, 0)])
+
+    def test_copy_and_cut_and_the_locks(self):
+        self.hold_ctrl(mods=4 | 2 | 16)
+        self.assertIn((self.COPY, 1), self.keys(self.key(self.C, 1)))
+        self.assertIn((self.CUT, 1), self.keys(self.key(self.X, 1)))
+
+    def test_left_alone(self):
+        self.hold_ctrl()
+        s = self.h.s
+        for why, change in (("no text box", lambda: setattr(s.cfg, "ime", False)),
+                            ("a terminal", lambda: (setattr(s.cfg, "ime", True), setattr(s.cfg, "app", "com.termux"))),
+                            ("Ctrl+Shift", lambda: (setattr(s.cfg, "app", ""), self.mods(5)))):
+            with self.subTest(why):
+                change()
+                self.assertEqual(self.keys(self.key(self.V, 1)), [(self.V, 1)])
+                self.key(self.V, 0)
+
+    def test_ctrl_forgotten_when_the_focus_goes(self):
+        self.hold_ctrl()
+        self.h.ev(msg(KBD, P.WL_KEYBOARD_EV_LEAVE, "uo", 6, S))
+        self.assertEqual(self.h.s.ctrl_down, set())
+
+    def test_recorded_but_not_sent_to_followers(self):
+        self.hold_ctrl()
+        with mock.patch.object(self.h.s, "macro_record") as rec, mock.patch.object(self.h.s, "_sync_send") as sync, \
+                mock.patch.object(self.h.s, "sync_leading", lambda: True):
+            self.key(self.V, 1)
+        # Ctrl let go in the macro too, or the Paste key would play back with it held
+        self.assertEqual([c.args[0] for c in rec.call_args_list],
+                         ["key 29 0", "key 135 1", "key 135 0", "key 29 1"])
+        sync.assert_not_called()
+
 
 class ControlsTest(ControlsBase):
     def test_tap_holds_a_finger_while_its_key_is_down(self):

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Fixes**
+- Ctrl+V, Ctrl+C and Ctrl+X work in the text boxes of games that swallow them, such as Last Z's
+  chat. While Android's on-screen keyboard is up, they reach Android as its own Paste, Copy and Cut
+  keys, which a text box handles before the game does. Terminal apps still get the plain keys.
+
 ## 0.7.17
 
 **Fixes**
