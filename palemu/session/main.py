@@ -21,7 +21,7 @@ import dbus.mainloop.glib
 from gi.repository import GLib
 
 from .. import paths, syncgroup
-from ..client import Daemon, DaemonError
+from ..client import Daemon, DaemonError, open_trouble
 from ..glibcompat import signal_add
 from ..instance import Instance
 from . import desktop, services
@@ -32,7 +32,6 @@ from .location import LocationMixin
 from .recording import RecordingMixin
 from .sound import SoundMixin
 from .nested import NestedMixin
-from .notices import notify
 from .prompts import PromptsMixin
 from .renderer import RendererMixin
 from .shared import SharedMixin
@@ -85,6 +84,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.services = []
         self.stopping = False
         self.started = False
+        self.failure = None      # (why, detail) for the trouble dialog, once something went wrong
         self.adb_serial = None   # what adb is connected to (or trying): "palemu-<name>:5555"
         self.adb_key = None      # our adb public key, once the adb server is up; "" if unreadable
 
@@ -155,6 +155,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
             self.bus.add_signal_receiver(handler, signal_name=name, dbus_interface=paths.DBUS_IFACE,
                                          bus_name=paths.DBUS_NAME, path=paths.DBUS_PATH)
         receive(self.on_state, "StateChanged")
+        receive(self.on_failed, "InstanceFailed")
         # A rename, or another instance taking or freeing our name, changes our adb name
         for name in ("ConfigChanged", "InstanceAdded", "InstanceRemoved"):
             receive(self.adb_sync, name)
@@ -199,6 +200,12 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
             log.info("instance stopped")
             self.quit()
 
+    def on_failed(self, iid, why, detail) -> None:
+        """The device is stopping and nobody asked it to: said once this session has ended."""
+        if str(iid) == self.iid and not self.stopping:
+            log.error("Android stopped (%s) %s", why, detail)
+            self.failure = (str(why), str(detail))
+
     def on_daemon_owner(self, owner: str) -> None:
         # Called once right away with the current owner; act only on a change
         prev, self.daemon_owner = getattr(self, "daemon_owner", None), owner
@@ -212,6 +219,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
                 self.watch_rotation()
             except DaemonError as e:
                 log.error("re-attach failed: %s", e)
+                self.failure = ("service", str(e))
                 self.quit()
 
     # -- a boot that never ends ---------------------------------------------------------------
@@ -228,9 +236,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         if self.proxy and self.proxy.poll() is None:
             self.proxy.send_signal(signal.SIGUSR1)      # its state, into the proxy's log
         if self.boot_restarts >= BOOT_RESTARTS:
-            notify("{} didn't start".format(Instance.load(self.iid).name),
-                   "Android is stuck starting up. Stop it and start it again; if it keeps happening, "
-                   "send the output of: palemu log {}".format(self.iid), "dialog-error-symbolic")
+            open_trouble(self.iid, "stuck")
             return False
         self.boot_restarts += 1
         log.warning("restarting Android")
@@ -294,10 +300,20 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
 def main(iid: str, background: bool = False) -> int:
     logging.basicConfig(level=logging.DEBUG if os.environ.get("PALEMU_DEBUG") else logging.INFO,
                         format="%(levelname)s %(message)s")
+    failure = None
     try:
-        Session(iid, background).run()
+        session = Session(iid, background)
+        session.run()
+        failure = session.failure
     except (DaemonError, RuntimeError, FileNotFoundError) as e:
         log.error("%s", e)
+        failure = ("start", str(e))
+    except Exception as e:  # noqa: BLE001  whatever it was, the user hears that it didn't start
+        log.exception("%s: %s", type(e).__name__, e)
+        failure = ("start", "{}: {}".format(type(e).__name__, e))
+    if failure:
+        open_trouble(iid, *failure)
+    if failure and failure[0] == "start":
         time.sleep(0.2)
         return 1
     return 0

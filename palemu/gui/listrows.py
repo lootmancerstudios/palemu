@@ -90,6 +90,7 @@ class InstanceRow(Adw.ActionRow):
         self.add_action("export", lambda: win.export_device(me.info))
         self.add_action("install", lambda: win.install_apk(me.info["id"]))
         self.add_action("launcher", lambda: win.toggle_launcher(me.info))
+        self.add_action("google", lambda: win.google(me.info))
         self.add_action("delete", lambda: win.delete(me.info))
         self.update(info)
 
@@ -118,6 +119,7 @@ class InstanceRow(Adw.ActionRow):
         if self.info["id"] == "0":
             return m
         m.append("Export to a file…", "row.export")
+        m.append("Google registration…", "row.google")
         danger = Gio.Menu()
         danger.append("Delete…", "row.delete")
         m.append_section(None, danger)

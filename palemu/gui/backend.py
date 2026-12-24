@@ -24,6 +24,27 @@ def cli_argv(*args: str) -> list:
     return paths.python_module("palemu") + list(args)
 
 
+def run_cli(args: list, done: Callable[[bool, str], None] = None) -> None:
+    """Run 'palemu <args>' without blocking; done(ok, output)."""
+    launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
+    launcher.setenv("PYTHONPATH", os.path.dirname(paths.PKG_DIR), True)
+    try:
+        proc = launcher.spawnv(cli_argv(*args))
+    except GLib.Error as e:
+        if done:
+            done(False, e.message)
+        return
+
+    def finished(p, res):
+        try:
+            _, out, _ = p.communicate_utf8_finish(res)
+        except GLib.Error as e:
+            out = e.message
+        if done:
+            done(p.get_successful(), (out or "").strip())
+    proc.communicate_utf8_async(None, None, finished)
+
+
 class Backend:
     def __init__(self, on_change: Callable[[], None]):
         self.on_change = on_change
@@ -80,21 +101,4 @@ class Backend:
         self.run_cli(["stop", iid], stopped)
 
     def run_cli(self, args: list, done: Callable[[bool, str], None] = None) -> None:
-        """Run 'palemu <args>' without blocking; done(ok, output)."""
-        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
-        launcher.setenv("PYTHONPATH", os.path.dirname(paths.PKG_DIR), True)
-        try:
-            proc = launcher.spawnv(cli_argv(*args))
-        except GLib.Error as e:
-            if done:
-                done(False, e.message)
-            return
-
-        def finished(p, res):
-            try:
-                _, out, _ = p.communicate_utf8_finish(res)
-            except GLib.Error as e:
-                out = e.message
-            if done:
-                done(p.get_successful(), (out or "").strip())
-        proc.communicate_utf8_async(None, None, finished)
+        run_cli(args, done)

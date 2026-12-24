@@ -281,6 +281,8 @@ def start_session(iid: str, background: bool = False) -> None:
              props=("KillSignal=SIGTERM", "TimeoutStopSec=60"))
 
 
+UNCERTIFIED_URL = "https://www.google.com/android/uncertified"      # registers a device by its GSF ID
+DETAIL_MAX = 600            # characters of an error message the trouble dialog shows
 SETTINGS_NAME = "com.palemu.Palemu.Settings"     # gui/settings.py's application id
 
 
@@ -310,6 +312,15 @@ def open_tool(iid: str, action: str) -> None:
     except dbus.DBusException:
         pass
     start()
+
+
+def open_trouble(iid: str, why: str, detail: str = "") -> None:
+    """Tell the user that something went wrong with a device, in a window of its own
+    (gui/trouble.py, which has the reasons). In a unit of its own too: the session is ending."""
+    # systemd-run fills in $NAME in a command line
+    run_unit("trouble-" + iid, "palemu trouble with " + iid,
+             paths.python_module("palemu.gui.trouble")
+             + ["--id=" + iid, "--why=" + why, "--detail=" + detail.replace("$", "").strip()[:DETAIL_MAX]])
 
 
 def stop_session(iid: str) -> bool:

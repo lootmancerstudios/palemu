@@ -598,6 +598,12 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
     def StateChanged(self, iid, state):
         pass
 
+    @dbus.service.signal(paths.DBUS_IFACE, signature="sss")
+    def InstanceFailed(self, iid, why, detail):
+        """A running device stopped and nobody asked it to, sent before its STOPPED. why: "crash"
+        (Android ended by itself), "loop" (it kept rebooting) or "again" (it rebooted, and
+        starting it again failed: detail says how)."""
+
     @dbus.service.signal(paths.DBUS_IFACE, signature="s")
     def InstanceAdded(self, iid):
         pass

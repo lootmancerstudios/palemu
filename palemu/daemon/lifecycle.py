@@ -191,6 +191,10 @@ class LifecycleMixin:
             self.start_helper(Instance.load(iid))
             # a restart during the first boot ends the waits the start began: begin them again
             self._after_start(Instance.load(iid))
+        except Exception as e:
+            # before the STOPPED below, on which the session quits
+            GLib.idle_add(lambda msg=str(e): (self.InstanceFailed(iid, "again", msg), False)[1])
+            raise
         finally:
             self.picked.discard(iid)
             self.set_transient(iid, None)

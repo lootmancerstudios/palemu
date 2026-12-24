@@ -92,7 +92,7 @@ def write_launcher(iid: str, name: str) -> str:
         "Type=Application",
         "Name=" + ("Waydroid" if iid == "0" else "{} (Palemu)".format(_escape(name))),
         "Comment=Android device #{} (Palemu)".format(iid),
-        "Exec=" + _cmd("start", iid),
+        "Exec=" + _cmd("--from-menu", "start", iid),
         "Icon=" + ("waydroid" if iid == "0" else APP_ICON),     # #0 is stock Waydroid's own device
         "Categories=X-WayDroid-App;",
         "StartupWMClass=palemu.{}".format(iid),
@@ -164,7 +164,7 @@ def write_app_entry(iid: str, inst_name: str, app: dict, icons_dir: str) -> None
         "[Desktop Entry]",
         "Type=Application",
         "Name={} ({})".format(_escape(app.get("name", pkg)), _escape(inst_name)),
-        "Exec=" + _cmd("app", "launch", iid, pkg),
+        "Exec=" + _cmd("--from-menu", "app", "launch", iid, pkg),
         "Icon=" + icon,
         "Categories=X-WayDroid-App;",
         "StartupWMClass=palemu.{}.{}".format(iid, pkg),

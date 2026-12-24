@@ -186,13 +186,12 @@ class ShutdownTest(unittest.TestCase):
         session.proxy = mock.Mock()
         session.proxy_fd = os.open(os.devnull, os.O_RDONLY)
         try:
-            with mock.patch.object(window, "notify"), \
-                    mock.patch.object(main.Instance, "load", return_value=Instance.new("1", 1, 1000, "", {}, {})), \
-                    self.assertLogs(main.log, "WARNING"):
+            with self.assertLogs(main.log, "WARNING"):
                 self.assertFalse(session.on_proxy(session.proxy_fd, None))
         finally:
             os.close(session.proxy_fd)
         session.daemon.stop.assert_called_once_with("1")
+        self.assertEqual(session.failure, ("window", ""))
 
     def test_a_proxy_ended_by_our_stop_stops_nothing_more(self):
         session = self.session()
@@ -222,14 +221,14 @@ class BootWatchTest(unittest.TestCase):
     def test_stalled_boot_restarts_once_then_tells_the_user(self):
         from unittest import mock
         s = self.make()
-        with mock.patch.object(main, "notify") as notify, mock.patch.object(main, "Instance"):
+        with mock.patch.object(main, "open_trouble") as tell:
             s.boot_stalled()
             self.assertEqual(s.calls, ["Restart", "armed"])
             s.proxy.send_signal.assert_called_with(main.signal.SIGUSR1)
-            notify.assert_not_called()
+            tell.assert_not_called()
             s.boot_stalled()
             self.assertEqual(s.calls, ["Restart", "armed"])     # no second restart
-            notify.assert_called_once()
+            tell.assert_called_once_with("1", "stuck")
 
     def test_no_action_once_android_is_up(self):
         s = self.make()

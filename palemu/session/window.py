@@ -146,8 +146,7 @@ class WindowMixin:
         else:
             # Without its proxy the instance has no window, and starting it again can't give it
             # one: stop it, so it can be started afresh
-            notify("{} stopped".format(Instance.load(self.iid).name),
-                   "Its window closed unexpectedly.", "dialog-error-symbolic")
+            self.failure = ("window", "")
         self.on_signal()
 
     def _proxy_lines(self) -> None:

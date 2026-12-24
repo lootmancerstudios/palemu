@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**When something goes wrong**
+- A device that stops by itself, keeps rebooting, gets stuck starting up or loses its window says
+  so in a dialog that stays, with buttons to start it again and to save a report. Before, the
+  window just closed, or a short notification came and went.
+- A device that doesn't start says why, also when it was started from the app menu, where nothing
+  showed at all. `palemu start` prints the reason too.
+- *Check this computer* in Palemu's menu shows what `palemu doctor` finds, what needs fixing first.
+  If your firewall blocks devices, its **Allow…** button lets them through, also after
+  "Don't Ask Again".
+- *Save a problem report…* in Palemu's menu writes the file `palemu report` does, and shows where
+  it is.
+- *Google registration…* in a device's menu shows the number to register when Google says the
+  device isn't certified, and opens Google's page for it.
+
 ## 0.7.19
 
 **Fixes**
