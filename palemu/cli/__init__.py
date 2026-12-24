@@ -10,6 +10,7 @@ from typing import Optional
 from .. import __version__, catalog
 from ..client import DaemonError
 from ..schema import ACTIONS
+from . import common
 from .common import daemon, die
 from .controls import cmd_controls, cmd_location, cmd_macros, cmd_record, cmd_sync
 from .voice import cmd_type, cmd_voice
@@ -56,6 +57,7 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="palemu",
                                 description="Create and run Android devices with Waydroid (Android 13 to 17).")
     p.add_argument("-V", "--version", action="version", version="palemu " + __version__)
+    p.add_argument("--from-menu", action="store_true", help=argparse.SUPPRESS)     # a desktop launcher's
     sub = p.add_subparsers(dest="cmd", metavar="COMMAND")
     _instance_commands(sub)
     _running_commands(sub)
@@ -348,6 +350,8 @@ def main(argv: Optional[list] = None) -> int:
         p.print_help()
         return 0
     try:
+        if o.from_menu:
+            common.from_menu = getattr(o, "id", "")
         if o.cmd not in ("session",):
             resolve_refs(o)
         o.fn(o)

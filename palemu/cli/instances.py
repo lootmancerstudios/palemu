@@ -4,13 +4,12 @@ import os
 import sys
 
 from .. import devices
-from ..client import DaemonError, stop_session
+from ..client import UNCERTIFIED_URL, DaemonError, stop_session
 from ..schema import MAX_PER_USER, RESTART_SETTINGS, SETTINGS, numbered_names
 from ..session import desktop
 from .common import ACTIVE, daemon, die, print_table, settings_from_args, stop_stock
 
 PROP_PREFIX = "prop:"
-UNCERTIFIED_URL = "https://www.google.com/android/uncertified"
 
 
 def cmd_list(o) -> None:

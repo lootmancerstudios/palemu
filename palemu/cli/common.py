@@ -4,8 +4,8 @@ import sys
 import time
 from typing import NoReturn
 
-from ..client import (Daemon, DaemonError, daemon_command, platform_service, session_active, start_session,
-                      statusbar_service)
+from ..client import (Daemon, DaemonError, daemon_command, open_trouble, platform_service, session_active,
+                      start_session, statusbar_service)
 from ..instance import ACTIVE
 from ..schema import SETTINGS
 
@@ -14,9 +14,15 @@ START_TIMEOUT_S = 120
 BOOT_TIMEOUT_S = 180
 SETTINGS_SECURE, SETTINGS_SYSTEM, SETTINGS_GLOBAL = 0, 1, 2     # Android's settings tables
 
+from_menu = ""              # the device a desktop launcher started this command for (--from-menu)
 
-def die(msg, code: int = 1) -> NoReturn:
+
+def die(msg, code: int = 1, told: bool = False) -> NoReturn:
+    """Print the error and exit. Started from a desktop launcher nobody sees that, so a dialog says
+    it as well, unless told: the device's session shows its own."""
     print("error: " + str(msg), file=sys.stderr)
+    if from_menu and not told:
+        open_trouble(from_menu, "command", str(msg))
     sys.exit(code)
 
 
@@ -96,7 +102,9 @@ def ensure_running(d: Daemon, iid: str, background: bool = False) -> bool:
     start_session(iid, background=background)
     st = wait_state(d, iid, ACTIVE)
     if st not in ACTIVE:
-        die("instance #{} failed to start (state {}). See: palemu log {}".format(iid, st, iid))
+        from .checkup import why_not
+        why = why_not(iid) or "state {}".format(st)
+        die("#{} didn't start: {} (more: palemu log {})".format(iid, why, iid), told=True)
     return True
 
 

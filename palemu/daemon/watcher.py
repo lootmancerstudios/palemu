@@ -21,9 +21,9 @@ from .util import active_ids, log, lxc_state, open_file_beneath
 
 TICK_S = 3
 SYNC_EVERY = 10             # ticks between checks of stock's images (~30 s)
-# persist.sys.boot.reason = "reboot,…" in the persistent_properties protobuf
-REBOOT_REASON_RE = re.compile(rb"\x0a\x17persist\.sys\.boot\.reason\x12[\x01-\x7f]reboot")
-REBOOT_REASON_FRESH_S = 30  # older, and it was a reboot before this boot
+# persist.sys.boot.reason = "reboot,…" or "shutdown,…" in the persistent_properties protobuf
+STOP_REASON_RE = re.compile(rb"\x0a\x17persist\.sys\.boot\.reason\x12[\x01-\x7f](reboot|shutdown)")
+STOP_REASON_FRESH_S = 30    # older, and it was a stop before this boot
 PERSISTENT_PROPS_MAX = 1 << 20   # Android's own limit for persistent properties is far below
 REBOOT_LIMIT, REBOOT_WINDOW = 3, 300.0
 CAST_RETRY_S = 60           # after the relay couldn't start (its port taken): try again this much later
@@ -116,13 +116,16 @@ class WatcherMixin:
         prev = self.known.get(iid)
         self.known[iid] = st
         stopped_alone = st == "STOPPED" and prev in ACTIVE and iid not in self.transient
-        if stopped_alone and self._rebooted(iid) and self._reboot_allowed(iid):
+        reason = self._stop_reason(iid) if stopped_alone else ""
+        if reason == "reboot" and self._reboot_allowed(iid):
             log.info("%s: android rebooted, starting it again", iid)
             self.set_transient(iid, "STARTING")     # and Android's own reboot request no second time
             self.run_logged(iid, lambda: self._restart(iid))
             return False   # no STOPPED: the session would quit and take the instance down with it
         if stopped_alone:
-            log.info("%s: container stopped on its own, cleaning up", iid)
+            log.info("%s: container stopped on its own (%s), cleaning up", iid, reason or "no reason given")
+            if iid in self.sessions and reason != "shutdown":   # turned off inside Android: as asked
+                self.InstanceFailed(iid, "loop" if reason else "crash", "")
             # by the time the lock is ours, the owner may have started it again
             self.run_logged(iid, lambda: lxc_state(iid) == "STOPPED" and self._stop(iid))
         self.StateChanged(iid, st)
@@ -130,24 +133,26 @@ class WatcherMixin:
 
     # -- Android's reboots --------------------------------------------------------------------
 
-    def _rebooted(self, iid: str) -> bool:
-        """Whether Android stopped to reboot, with a session waiting for it. Its init lacks
-        CAP_SYS_BOOT, so it exits on a reboot as on a power off; the reason stays in its
-        persistent properties (bootstat clears it on the next boot). Only a fresh one counts:
-        an instance that dies early in boot then can't restart forever on a stale reason."""
+    def _stop_reason(self, iid: str) -> str:
+        """Why Android stopped, with a session waiting for it: "reboot", "shutdown", or "" when it
+        gave no reason (it crashed). Its init lacks CAP_SYS_BOOT, so it exits on a reboot as on a
+        power off; the reason stays in its persistent properties (bootstat clears it on the next
+        boot). Only a fresh one counts: an instance that dies early in boot then can't restart
+        forever on a stale reason."""
         if iid not in self.sessions:
-            return False
+            return ""
         # Android writes this file: no links followed, only a regular file opened (a FIFO would
         # block the main loop), and a huge one isn't read whole
         try:
             f = open_file_beneath(Instance.load(iid).data_dir, "property/persistent_properties")
         except (OSError, ValueError):
-            return False
+            return ""
         with f:
             # a time in the future (Android may set any) would keep a reason fresh for good
-            if not -1 <= time.time() - os.fstat(f.fileno()).st_mtime <= REBOOT_REASON_FRESH_S:
-                return False
-            return REBOOT_REASON_RE.search(f.read(PERSISTENT_PROPS_MAX)) is not None
+            if not -1 <= time.time() - os.fstat(f.fileno()).st_mtime <= STOP_REASON_FRESH_S:
+                return ""
+            m = STOP_REASON_RE.search(f.read(PERSISTENT_PROPS_MAX))
+            return m.group(1).decode() if m else ""
 
     def _reboot_allowed(self, iid: str) -> bool:
         """Android reboots on request (an update, a setting) and after some crashes. One that

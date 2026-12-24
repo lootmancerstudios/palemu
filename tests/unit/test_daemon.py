@@ -22,7 +22,7 @@ def manager():
     m.config_turn = {}
     m.sync_failed = None
     m.syncing, m.reboots = threading.Event(), {}
-    m.StateChanged, m.ConfigChanged = mock.Mock(), mock.Mock()
+    m.StateChanged, m.ConfigChanged, m.InstanceFailed = mock.Mock(), mock.Mock(), mock.Mock()
     m.shares = main.sharing.Shares()
     m.net, m.cast_relay = mock.Mock(), None
     return m
@@ -177,7 +177,7 @@ class WatcherTest(unittest.TestCase):
         self.m.run_async = mock.Mock()
         self.m.sessions["1"] = {}
         self.m.run_logged = lambda iid, work: work()
-        with mock.patch.object(self.m, "_rebooted", return_value=True), \
+        with mock.patch.object(self.m, "_stop_reason", return_value="reboot"), \
                 mock.patch.object(self.m, "_restart", side_effect=lambda iid: self.m.transient.pop(iid)) as restart, \
                 mock.patch.object(self.m, "_stop") as stop, \
                 mock.patch.object(watcher, "lxc_state", return_value="STOPPED"):
@@ -187,19 +187,20 @@ class WatcherTest(unittest.TestCase):
         self.assertEqual(restart.call_count, 3)                        # then it's a loop: left stopped
         stop.assert_called_once_with("1")
         self.m.StateChanged.assert_called_once_with("1", "STOPPED")   # the session quits
+        self.m.InstanceFailed.assert_called_once_with("1", "loop", "")
 
     def test_one_android_reboot_restarts_once(self):
         """Android's reboot request and the watcher seeing its container stop are the same reboot."""
         self.m.sessions["1"] = {}
         queued = []
         self.m.run_logged = lambda iid, work: queued.append(work)
-        with mock.patch.object(self.m, "_rebooted", return_value=True):
+        with mock.patch.object(self.m, "_stop_reason", return_value="reboot"):
             self.m.on_hw_event("1", "reboot")
             self.m.known["1"] = "RUNNING"
             self.m._on_observed("1", "STOPPED")       # the stop the reboot made
         self.assertEqual(len(queued), 1)
         self.m.transient.clear()
-        with mock.patch.object(self.m, "_rebooted", return_value=True):      # the other way round
+        with mock.patch.object(self.m, "_stop_reason", return_value="reboot"):      # the other way round
             self.m.known["1"] = "RUNNING"
             self.m._on_observed("1", "STOPPED")
             self.m.on_hw_event("1", "reboot")

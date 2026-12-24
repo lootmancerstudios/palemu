@@ -390,8 +390,12 @@ palemu selftest    # start a device and see that Android draws its screen
 palemu report      # one file to send with a question: versions, graphics, logs
 ```
 
-The report leaves out your name and the computer's; it can name apps that were opened. The same
-file can be saved from the app: About Palemu, Troubleshooting.
+The app has these too: *Check this computer* and *Save a problem report* in Palemu's menu. The
+report leaves out your name and the computer's; it can name apps that were opened.
+
+**Google says the device isn't certified,** or the Play Store won't sign in: open *Google
+registration* in the device's menu, copy its number to the page it opens, and restart the device
+a few minutes later. On the command line, `palemu gsf-id 1` prints the number.
 
 Problems and questions go to the [issues](https://github.com/lootmancerstudios/palemu/issues), with
 that file attached. Releases are marked pre-release for now: Palemu is young, and has been run on

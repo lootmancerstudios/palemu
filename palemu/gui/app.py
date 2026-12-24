@@ -28,6 +28,7 @@ class Application(Adw.Application):
             for name, cb in (("start-all", self.win.start_all), ("stop-all", self.win.stop_all),
                              ("update-images", self.win.update_images), ("about", self.about),
                              ("import", self.win.import_device), ("voice", self.voice),
+                             ("check-computer", self.check_computer), ("report", self.report),
                              ("uninstall", self.win.uninstall)):
                 a = Gio.SimpleAction.new(name, None)
                 a.connect("activate", lambda _a, _p, cb=cb: cb())
@@ -52,6 +53,14 @@ class Application(Adw.Application):
     def voice(self) -> None:
         from .voice import open_voice_window
         open_voice_window(self, self.voice_windows)
+
+    def check_computer(self) -> None:
+        from .check import CheckDialog
+        CheckDialog(self.win.backend.run_cli, self.win.toast).present(self.win)
+
+    def report(self) -> None:
+        from .reporting import save
+        save(self.win)
 
     def about(self) -> None:
         from .about import about_dialog

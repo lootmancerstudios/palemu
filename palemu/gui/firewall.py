@@ -23,7 +23,8 @@ def ask(o, answer: Callable[[str], None]) -> None:
         heading="“{}” has no internet".format(o.name),
         body="Your firewall drops the network traffic of Palemu's devices ({}). Palemu can add "
              "rules that let them through while devices run; your firewall's own configuration "
-             "stays as it is.".format(o.blocked.replace("\n", "; ")))
+             "stays as it is. You can also do this later: Check this computer, in Palemu's "
+             "menu.".format(o.blocked.replace("\n", "; ")))
     dlg.add_response("never", "Don't Ask Again")
     dlg.add_response("later", "Not Now")
     dlg.add_response("allow", "Allow…")

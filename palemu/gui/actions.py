@@ -251,6 +251,11 @@ class ActionsMixin:
             desktop.write_launcher(info["id"], info["name"])
             self.toast("Added “{}” to the app grid".format(info["name"]))
 
+    def google(self, info: dict) -> None:
+        from . import google
+        self.backend.call("GetGsfId", info["id"], ok=lambda gid: google.show(self, info["name"], gid),
+                          fail=self.toast, timeout=120)
+
     def update_images(self) -> None:
         self.toast("Looking for newer Android builds…")
 
