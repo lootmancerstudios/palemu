@@ -20,6 +20,7 @@ FRAME_STEP_S = 0.016        # fingers of ours move a step per frame: games read 
 PINCH_IDLE_S = 0.2          # fingers lift once the wheel has been still this long
 WHEEL_PINCH_PER_UNIT = 0.0093   # one wheel notch (15 units) pinches by about 15%
 MOD_CONTROL = 4             # xkb's Control in wl_keyboard.modifiers
+MOD_LOCKS = 2 | 16          # ... and Caps Lock and Num Lock, which change no shortcut
 POINTER_AXIS_EVENTS = (4, 6, 7, 8, 9, 10)   # axis, axis_source, _stop, _discrete, _value120, _relative_direction
 MY_ID_BASE = 0xfe000000      # proxy-created objects in client space (mapped to real ids by Translator)
 FULL_DAMAGE = 0x7fffffff      # damage covering any surface

@@ -8,13 +8,19 @@ knows nothing of our surfaces and would abort on their ids.
 Handlers return None to pass an event on unchanged, [] to drop it, or the messages to send instead.
 """
 import math
+import time
 from typing import Optional
 
 from .. import wlproto as P
 from ..wlproto import KEY_ESC, fixed_to_float, msg
-from .common import FOCUSED, POINTER_AXIS_EVENTS, TRACE, WHEEL_PINCH_PER_UNIT, trace
+from .common import FOCUSED, MOD_CONTROL, MOD_LOCKS, POINTER_AXIS_EVENTS, TRACE, WHEEL_PINCH_PER_UNIT, trace
 
 KEY_F11 = 87                              # evdev code
+CTRL_KEYS = (29, 97)                      # left, right
+# Ctrl+X, C, V -> Android's own Cut, Copy and Paste keys (evdev codes; clipboard_key)
+CLIPBOARD_KEYS = {45: 137, 46: 133, 47: 135}
+# Apps where Ctrl+C and the like are the app's own: terminals (Ctrl+C stops a program)
+OWN_CTRL_KEYS = ("com.termux", "org.connectbot")
 LEFT_FINGER = ("left",)                   # the finger the left button puts down (fingers.py)
 
 
@@ -35,7 +41,7 @@ class InputMixin:
             depressed, latched = r.u(), r.u()
             self.mods = depressed | latched
         elif op == P.WL_KEYBOARD_EV_KEY:
-            return self._key(r)
+            return self._key(kid, r)
         return None
 
     def _keyboard_enter(self, kid: int, op: int, r) -> Optional[list]:
@@ -60,6 +66,7 @@ class InputMixin:
         serial, sid = r.u(), r.o()
         self.last_serial = serial
         self.kbd_focus = None
+        self.ctrl_down.clear()
         self._focus(False)
         self.controls_release()           # keys held now will never be seen released
         if self.kbd_held:
@@ -70,7 +77,7 @@ class InputMixin:
             return [msg(kid, op, "uo", serial, w.surface)] if w else []
         return None
 
-    def _key(self, r) -> Optional[list]:
+    def _key(self, kid: int, r) -> Optional[list]:
         """F11 toggles fullscreen and Esc leaves it; both stay out of Android, releases included."""
         serial, _time, key, state = r.u(), r.u(), r.u(), r.u()
         self.last_serial = serial
@@ -93,8 +100,32 @@ class InputMixin:
             return []
         if self.overlay_key(key, state == 1) or self.macro_key(key, state == 1) or self.controls_key(key, state == 1):
             return []
+        given = self.clipboard_key(kid, key) if state == 1 else None
+        if given:
+            self.swallowed_keys.add(key)
+            return given
+        if key in CTRL_KEYS:
+            (self.ctrl_down.add if state == 1 else self.ctrl_down.discard)(key)
         self.capture_key(key, state == 1)
         return None
+
+    def clipboard_key(self, kid: int, key: int) -> Optional[list]:
+        """Ctrl+X, C or V while Android's on-screen keyboard is up: the messages giving it as
+        Android's Cut, Copy or Paste key instead, or None. Android takes Ctrl+V as paste only if
+        the app leaves the key alone, and Unity games take every key their text box doesn't use.
+        The box itself handles the Paste key, before the game sees it, but only with no modifier
+        held: Ctrl is let go for it, and pressed again since the user still holds it."""
+        code = CLIPBOARD_KEYS.get(key)
+        if not code or self.mods & ~MOD_LOCKS != MOD_CONTROL or not self.cfg.ime or self.cfg.app in OWN_CTRL_KEYS:
+            return None
+        held = sorted(self.ctrl_down)
+        given = [(k, 0) for k in held] + [(code, 1), (code, 0)] + [(k, 1) for k in held]
+        for k, state in given:
+            # for a macro being recorded, but not input sync's followers: their clipboards are
+            # their own, and without focus don't follow the PC's: they would paste some older text
+            self.macro_record("key {} {}".format(k, state))
+        t = int(time.monotonic() * 1000) & 0xffffffff
+        return [msg(kid, P.WL_KEYBOARD_EV_KEY, "uuuu", self.last_serial, t, k, state) for k, state in given]
 
     def _focus(self, on: bool) -> None:
         """Record this connection's keyboard focus, and tell the session when the window's
