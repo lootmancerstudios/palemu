@@ -19,7 +19,7 @@ def manager():
     m.transient, m.known, m.sessions, m.helpers, m.key_fds = {}, {}, {}, {}, {}
     m.disk, m.last_close, m.picked, m.stopping_by_us = {}, {}, set(), set()
     m.key_lock = threading.Lock()
-    m.config_turn = {}
+    m.config_turn, m.broken = {}, {}
     m.sync_failed = None
     m.syncing, m.reboots = threading.Event(), {}
     m.StateChanged, m.ConfigChanged, m.InstanceFailed = mock.Mock(), mock.Mock(), mock.Mock()

@@ -1,5 +1,56 @@
 # Changelog
 
+## Unreleased
+
+**Devices**
+- A device whose settings file is damaged (after a power cut, say) no longer hides the other
+  devices or keeps Palemu from starting. `palemu doctor` names it. Settings are now written so
+  that a power cut can't empty them.
+- Deleting a device that was cut short is finished at the next start, and a device that won't stop
+  isn't deleted.
+- When another DNS server on the PC (Pi-hole, AdGuard Home) holds port 53, starting a device says
+  so and what to do. Before, it started without a network.
+- Interrupted or damaged downloads of Android recover by themselves.
+- Importing a device file that is incomplete is refused, instead of making a broken device.
+- Updating Palemu while a device starts up no longer skips the last steps of its setup.
+- Cast finds TVs on a network that is joined after Palemu started (Wi-Fi, a dock).
+- *Run slower in the background* no longer raises the limit of a device with less than one CPU.
+
+**The device's window**
+- A toolbar button that fails says why, and the other buttons keep working.
+- Screen recordings are no longer cut short when the sound stops early. When Android restarts or
+  stops, what was recorded is saved, and you are told.
+- Dragging off a toolbar or title bar button before letting go cancels it, the microphone's too.
+- Stopping a macro no longer leaves fingers or keys held on the devices in its sync group.
+- The title bar, the toolbar and what is drawn over the picture are sharp on HiDPI screens.
+- The automatic size fits monitors that are rotated or scaled by a fraction. Windows there may
+  open at another size than before.
+- Game controls are saved to the app the editor was opened on, also when another app came to the
+  front meanwhile.
+- Texts typed shortly after each other no longer mix.
+
+**The app**
+- **Root** and **Writable system** can be turned on in a device's settings: Palemu asks for your
+  password. Before, saving them failed.
+- The settings, new device and clone windows stay open until it worked. An error shows in them,
+  and what you filled in is kept.
+- Settings saves only what you changed, so it no longer undoes what the toolbar changed meanwhile.
+- The Location window shows its side panel (search, saved places, speed) when it opens, and its
+  switches go back when the device isn't running.
+- Changing a macro's settings keeps your notes in its file and the way you wrote its steps.
+- After an update, the settings window no longer offers the version that is already installed.
+- In a narrow window the list keeps to the name and the state. New devices take their place by
+  number, long messages can be read to the end, and names with `&` or `<` show as written.
+- *About* opens without a pause.
+
+**Command line and `palemu mcp`**
+- `palemu logcat | grep …` shows lines as they come.
+- `palemu type 2 "-x"` types text that starts with a dash.
+- A file that can't be read or written gives an error in one line.
+- `palemu mcp` keeps working after Palemu's service restarts. A repeat count given to `play_macro`
+  applies to that one time and leaves your macro as it is, and `wait_for` keeps looking while the
+  screen changes.
+
 ## 0.7.20
 
 **When something goes wrong**

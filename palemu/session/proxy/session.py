@@ -6,7 +6,7 @@ import time
 from .. import wlproto as P
 from ..wlproto import HEADER
 from ..wlproto import msg
-from .common import GRIP_KINDS, MY_ID_BASE, TRACE, trace
+from .common import GRIP_KINDS, MY_ID_BASE, TRACE, log_error, trace
 from .geometry import GeometryMixin
 from .requests import RequestsMixin
 from .surfaces import SurfacesMixin
@@ -54,7 +54,8 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.touch = None
         self.outputs = {}        # output id -> {"mode": (w,h), "scale": int}
         self.comp_version = 0    # of the HWC's wl_compositor (buffer transforms need 2)
-        self.surface_output = None
+        self.surface_output = None  # the one the window is on (_shown_on)
+        self.entered = []        # those it shows on, the last it came to last
         self.shown_turn = 0      # the turn the tree's buffer transforms were last set for
         self.window = None
         self.zoom = None         # current zoom factor (float), None until known
@@ -204,28 +205,40 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         w = self.window
         if not w:
             return
+        w.closing = True
+        frame, w.frame = w.frame, None      # nothing is drawn on it any more
+        self._let_go()
         if w.own_vp:
             self.to_server(msg(w.own_vp, P.WP_VIEWPORT_DESTROY))
-        if w.frame:
+        if frame:
             for key in ("tip_sub", "title_sub", "toolbar_sub", "border_sub", "border_vp", "backdrop_sub",
                         "backdrop_vp", "grip_left_sub", "grip_left_vp", "grip_bottom_sub", "grip_bottom_vp",
-                        "overlay_sub"):
-                oid = w.frame.get(key)
+                        "overlay_sub", "voice_sub"):
+                oid = frame.get(key)
                 if oid:
                     op = P.WL_SUBSURFACE_DESTROY if key.endswith("_sub") else P.WP_VIEWPORT_DESTROY
                     self.to_server(msg(oid, op))
-            for key in ("tip", "title", "toolbar", "border", "backdrop", "overlay") + GRIP_KINDS:
-                oid = w.frame.get(key)
+            for key in ("tip", "title", "toolbar", "border", "backdrop", "overlay", "voice") + GRIP_KINDS:
+                oid = frame.get(key)
                 if oid:
                     self.to_server(msg(oid, P.WL_SURFACE_DESTROY))
         self.window = None
+        self.entered = []
         self.tip_due = self.tip_shown = None
-        self.controls_release()
-        self.mac_rec = None
-        self.macro_stop()
-        self._macro_state()
         self.ctl_editing = False
         self.ovl_size, self.ovl_shown, self.ovl_input = None, False, None
+        self.voice_shown = False
+
+    def _let_go(self) -> None:
+        """The window goes: what it holds or plays is let go of while it still leads the devices that
+        follow it (sync.py), and the session hears that a walk, a macro and the mic ended."""
+        self.pressed = None
+        self.hold_end("voice", over=False)
+        self.mac_rec = None
+        self.controls_release()
+        self.macro_stop()
+        self._macro_state()
+        self.sync_lift()
 
     def _forget_surface(self, sid):
         s = self.surfaces.pop(sid, None)
@@ -247,9 +260,8 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         if iface == "wl_surface":
             self._forget_surface(oid)
         # libwayland-client reuses ids: a stale one would name an object of another interface
-        if oid == self.pointer and self.cursor_dev is not None:
-            self.to_server(msg(self.cursor_dev, 0))     # wp_cursor_shape_device_v1.destroy: made for it
-            self.cursor_dev = None
+        if oid == self.pointer:
+            self.pointer_gone()
         for attr in ("seat", "shm", "pointer", "keyboard", "touch", "cursor_surface", "own_source"):
             if getattr(self, attr) == oid:
                 setattr(self, attr, None)
@@ -261,11 +273,23 @@ class Session(GeometryMixin, RequestsMixin, SurfacesMixin, BuffersMixin, EventsM
         self.subsurfaces.pop(oid, None)
         self.xdg_surfaces.pop(oid, None)
         self.toplevels.pop(oid, None)
-        self.outputs.pop(oid, None)
+        out = self.outputs.pop(oid, None)
+        if out is not None:
+            if out.get("xdg"):
+                self.to_server(msg(out["xdg"], P.ZXDG_OUTPUT_DESTROY))
+            self._output_left(oid)
+            if self.surface_output == oid:
+                self.surface_output = None
         self.registries.discard(oid)
 
     def close(self):
         """The connection is gone: let go of the GPU's buffers and the dmabuf fds kept for params."""
+        if self.window:
+            self.window.frame = None        # nothing is drawn on it any more
+            try:
+                self._let_go()
+            except Exception:  # noqa: BLE001  what is left below has to go all the same
+                log_error("error letting go of the window")
         self._focus(False)
         for oid in list(self.copies):
             self._forget(oid)

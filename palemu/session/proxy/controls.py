@@ -475,6 +475,16 @@ class ControlsMixin:
             self.to_server(msg(constraints, POINTER_CONSTRAINTS_LOCK, "nooou", self.ctl_lock, focus,
                                self.pointer, 0, LOCK_PERSISTENT))
 
+    def pointer_gone(self) -> None:
+        """The HWC's wl_pointer was replaced: what we had made for it goes, and is made for the new
+        one when needed."""
+        self._pointer_unlock()
+        for attr in ("ctl_relative", "cursor_dev"):
+            oid = getattr(self, attr)
+            if oid is not None:
+                self.to_server(msg(oid, DESTROY))
+                setattr(self, attr, None)
+
     def _pointer_unlock(self) -> None:
         if self.ctl_lock:
             self.to_server(msg(self.ctl_lock, DESTROY))

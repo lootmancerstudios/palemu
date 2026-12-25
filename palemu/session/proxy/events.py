@@ -106,13 +106,39 @@ class EventsMixin:
         if op == P.WL_OUTPUT_EV_SCALE:
             out["scale"] = r.i()
             return [msg(obj, op, "i", HWC_SCALE)]
-        if op == P.WL_OUTPUT_EV_MODE:
+        if op == P.WL_OUTPUT_EV_GEOMETRY:
+            for read in (r.i, r.i, r.i, r.i, r.i, r.s, r.s):     # its place, size, subpixels, make, model
+                read()
+            out["transform"] = r.i()
+        elif op == P.WL_OUTPUT_EV_MODE:
             flags, w, h = r.u(), r.i(), r.i()
             if flags & MODE_CURRENT:
                 out["mode"] = (w, h)
         elif op == P.WL_OUTPUT_EV_DONE and obj == self.surface_output:
             self.follow_display()        # once per change: done ends a burst of output events
+            self.scale_changed()
         return None
+
+    def watch_output(self, output: int) -> None:
+        """The HWC took a monitor: ask for its logical size (output_size), where the compositor says."""
+        manager = self._bind("zxdg_output_manager_v1", 1)
+        if manager:
+            oid = self.outputs[output]["xdg"] = self.new_id("xdg_output")
+            self.to_server(msg(manager, P.ZXDG_OUTPUT_MANAGER_GET_XDG_OUTPUT, "no", oid, output))
+
+    def xdg_output_event(self, obj: int, op: int, payload: bytes) -> None:
+        if op == P.ZXDG_OUTPUT_EV_LOGICAL_SIZE:
+            r = Reader(payload)
+            size = r.i(), r.i()
+            for out in self.outputs.values():
+                if out.get("xdg") == obj:
+                    out["logical"] = size
+
+    def _shown_on(self, output: Optional[int]) -> None:
+        """The monitor the window counts as on, of those it shows on: the last one it came to."""
+        self.surface_output = output
+        self.follow_display()
+        self.scale_changed()
 
     def _fractional_scale_event(self, obj: int, op: int, r, payload: bytes) -> Optional[list]:
         if op == P.WP_FRACTIONAL_SCALE_EV_PREFERRED:
@@ -120,10 +146,22 @@ class EventsMixin:
         return None
 
     def _surface_event(self, obj: int, op: int, r, payload: bytes) -> Optional[list]:
-        if op == 0 and self.window and obj == self.window.surface:      # enter(output)
-            self.surface_output = r.o()
-            self.follow_display()
+        if not self.window or obj != self.window.surface:
+            return None
+        if op == P.WL_SURFACE_EV_ENTER:
+            output = r.o()
+            self.entered = [o for o in self.entered if o != output] + [output]
+            self._shown_on(output)
+        elif op == P.WL_SURFACE_EV_LEAVE:
+            self._output_left(r.o())
         return None
+
+    def _output_left(self, output: int) -> None:
+        """The window left a monitor. One that shows nowhere (another workspace) counts as where it
+        was last: it comes back there, most likely."""
+        self.entered = [o for o in self.entered if o != output]
+        if output == self.surface_output and self.entered:
+            self._shown_on(self.entered[-1])
 
     def _wm_base_event(self, obj: int, op: int, r, payload: bytes) -> Optional[list]:
         if op != 0:

@@ -3,6 +3,7 @@ import json
 import math
 import os
 import random
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -14,6 +15,14 @@ from palemu.daemon import location as dloc
 from palemu.session import wlproto as P
 from tests.unit.test_controls import ControlsBase
 from tests.unit.test_proxy import KBD
+
+try:
+    from palemu.gui import location as gl
+    from gi.repository import Gdk, Gtk
+    # GTK 4.20 and newer start without a screen too: a widget made then crashes
+    DISPLAY = Gtk.init_check() and Gdk.Display.get_default() is not None
+except (ImportError, ValueError):     # no GTK 4 / libadwaita typelibs (CI)
+    gl, DISPLAY = None, False
 
 TIMES_SQUARE = (40.758, -73.9855)
 UP, LEFT, DOWN, RIGHT, SHIFT = 103, 105, 108, 106, 42
@@ -470,6 +479,56 @@ class CliTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             cc.cmd_location(mock.Mock(id="2", action="set", args=["nowhere"]))
 
+
+
+@unittest.skipUnless(DISPLAY, "needs GTK 4, libadwaita, libshumate and a display")
+class WindowTest(unittest.TestCase):
+    def setUp(self):
+        run = tempfile.mkdtemp()
+        os.makedirs(os.path.join(run, "palemu", "3"))
+        self.addCleanup(shutil.rmtree, run)
+        for p in (mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": run}),
+                  mock.patch.object(gl.loc, "home_place", lambda: None),
+                  mock.patch.object(gl.loc, "load_saved", lambda _i: {})):
+            p.start()
+            self.addCleanup(p.stop)
+        with open(gl.loc.state_path("3"), "w") as f:
+            json.dump({"on": True, "lat": 1.0, "lon": 2.0, "preset": "bike", "natural": True}, f)
+        self.win = gl.LocationWindow("3", "Rom #3")
+        self.addCleanup(self.win.destroy)
+
+    def test_the_panel_is_open_at_first(self):
+        def find(w):
+            while w:
+                if isinstance(w, gl.Adw.OverlaySplitView):
+                    return w
+                inside = find(w.get_first_child())
+                if inside:
+                    return inside
+                w = w.get_next_sibling()
+        self.assertTrue(find(self.win.get_first_child()).get_show_sidebar())
+
+    def test_what_nobody_took_goes_back_and_says_so_once(self):
+        shown = []
+        with mock.patch.object(self.win.toasts, "add_toast", shown.append):
+            self.win.switch.set_active(False)
+            self.win.natural_row.set_active(False)
+            self.win.preset_row.set_selected(0)
+            for _ in range(5):
+                self.win.on_stick(1.0, 0.0)
+                self.win.last_stick = 0.0
+            self.assertEqual(len(shown), 1)
+            shown[0].emit("dismissed")
+            self.win.jump((1.0, 1.0))
+            self.assertEqual(len(shown), 2)
+        self.assertTrue(self.win.switch.get_active() and self.win.natural_row.get_active())
+        self.assertEqual(gl.PRESETS[self.win.preset_row.get_selected()][0], "bike")
+
+    def test_a_device_that_stopped_is_nowhere(self):
+        os.unlink(gl.loc.state_path("3"))
+        self.win.on_changed()
+        self.assertFalse(self.win.switch.get_active())
+        self.assertEqual(gl.PRESETS[self.win.preset_row.get_selected()][0], "bike")
 
 
 class WhereAmITest(unittest.TestCase):

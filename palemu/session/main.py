@@ -258,8 +258,10 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         log.info("stopping")
         self.stopping = True
         try:
+            if getattr(self, "rec", None):
+                self.stop_recording()   # its last part can only be finished while Android runs
             self.daemon.stop(self.iid)
-        except DaemonError as e:
+        except Exception as e:  # noqa: BLE001  whatever it was, this session ends
             log.warning("stop: %s", e)
         self.quit()
         return True
@@ -268,7 +270,7 @@ class Session(NestedMixin, WindowMixin, PromptsMixin, RendererMixin, AppEntriesM
         self.voice_close()             # the worker goes with the device, mid-word or not
         self.stopping = True
         if self.rec:
-            self.stop_recording()       # the file is finished, not cut off
+            self.stop_recording()       # Android stopped by itself, or from outside
         self.location_cleanup()
         self.shared_cleanup()
         if getattr(self, "_focus_timer", None):

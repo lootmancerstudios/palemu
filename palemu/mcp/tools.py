@@ -171,17 +171,22 @@ def build(devices: Devices, read_only: bool = False) -> dict:
             time.sleep(min(max(float(args["seconds"]), 0), WAIT_MAX_S))
             return text("waited")
         deadline = time.monotonic() + min(max(float(args.get("timeout", 20)), 0), WAIT_MAX_S)
+        why = ""
         while True:
             if args.get("app") and d.window_state(iid).get("app") == args["app"]:
                 return text("{} is in front".format(args["app"]))
             if args.get("text"):
                 want = args["text"].lower()
-                if any(want in e["text"].lower() or want in e["description"].lower() for e in d.ui_tree(iid, info)):
+                try:
+                    elements, why = d.ui_tree(iid, info), ""
+                except ToolError as e:          # Android gives none while its screen changes: look again
+                    elements, why = [], ": {}".format(e)
+                if any(want in e["text"].lower() or want in e["description"].lower() for e in elements):
                     return text("{!r} is on screen".format(args["text"]))
             if not args.get("app") and not args.get("text"):
                 raise ToolError("wait for app, text or seconds")
             if time.monotonic() >= deadline:
-                raise ToolError("timed out")
+                raise ToolError("timed out" + why)
             time.sleep(0.5 if args.get("app") and not args.get("text") else 1.0)
 
     # -- acting -------------------------------------------------------------------------------
@@ -314,7 +319,8 @@ def build(devices: Devices, read_only: bool = False) -> dict:
             raise ToolError(str(e)) from None
         return text(json.dumps({"id": m.id, "name": m.name}))
 
-    @tool("play_macro", "Play a macro on a device (repeat 0: until stop_macro).",
+    @tool("play_macro", "Play a macro on a device. repeat: how many times this once (0: until stop_macro), "
+          "in place of the macro's own setting.",
           {"device": DEVICE, "macro": {"type": "string"}, "repeat": {"type": "integer"}}, ("device", "macro"),
           acts=True)
     def play_macro(args):
@@ -322,9 +328,14 @@ def build(devices: Devices, read_only: bool = False) -> dict:
         m = ms.find(args["macro"])
         if not m:
             raise ToolError("no macro {!r}".format(args["macro"]))
-        if "repeat" in args and args["repeat"] != m.repeat:
-            ms.update(m.id, repeat=int(args["repeat"]))
-        d.send(iid, "macro play " + m.id)
+        line = "macro play " + m.id
+        if "repeat" in args:
+            times = int(args["repeat"])
+            if not 0 <= times <= ms.MAX_REPEAT:
+                raise ToolError("repeat is from 0 (until stop_macro) to {}".format(ms.MAX_REPEAT))
+            if times != m.repeat:               # for this once: the macro is the user's
+                line += " {}".format(times or "loop")
+        d.send(iid, line)
         return text("playing {} ({})".format(m.name, m.id))
 
     @tool("stop_macro", "Stop the macro playing (or recording) on a device.", {"device": DEVICE}, ("device",),
@@ -346,6 +357,8 @@ def build(devices: Devices, read_only: bool = False) -> dict:
     def record_macro_stop(args):
         import os
         iid, _ = device_arg(args)
+        if not windowcontrol.read_state(iid, windowcontrol.MACRO_STATE).get("recording"):
+            raise ToolError("nothing is being recorded on this device: record_macro_start first")
         state_path = windowcontrol.state_path(iid, windowcontrol.MACRO_STATE)
         before = os.stat(state_path).st_mtime if os.path.exists(state_path) else 0
         d.send(iid, "macro stop")

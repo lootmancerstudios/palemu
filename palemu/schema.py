@@ -306,7 +306,7 @@ def validate_adb_key(key) -> str:
 
 def validate_prop(key: str, value: str, trusted: bool = False) -> str:
     """trusted: the caller is root (may set protected properties)."""
-    if not PROP_KEY_RE.match(key):
+    if not PROP_KEY_RE.fullmatch(key):      # match would let a line break at the end through
         raise ValueError("invalid property name '{}'".format(key))
     # lowercased: the config file stores keys lowercased, so RO.DEBUGGABLE would become ro.debuggable
     if not trusted and PROTECTED_PROP_RE.match(key.lower()):

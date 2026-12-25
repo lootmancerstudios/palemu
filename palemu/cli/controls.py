@@ -6,7 +6,7 @@ import sys
 
 from .. import controlmap as cm
 from .. import windowcontrol
-from .common import die
+from .common import die, read_file, write_file
 
 LIVE = ("on", "off", "toggle", "edit", "reload", "hints")
 
@@ -45,16 +45,13 @@ def cmd_controls(o) -> None:
             die("no profile for " + name)
         text = cm.dumps(controls)
         if a == "export" and o.file:
-            with open(o.file, "w", encoding="utf-8") as f:
-                f.write(text)
-            print("Saved to " + o.file)
+            write_file(o.file, text)
         else:
             sys.stdout.write(text)
     elif a == "import":
+        text = read_file(o.file, 1 << 20)
         try:
-            with open(o.file, encoding="utf-8") as f:
-                controls = cm.parse(f.read(1 << 20))
-            print("Saved to " + cm.save(name, controls))
+            print("Saved to " + cm.save(name, cm.parse(text)))
         except (OSError, cm.ProfileError) as e:
             die(e)
         print("Open windows pick it up with: palemu controls reload <device>")
@@ -112,12 +109,12 @@ def cmd_macros(o) -> None:
         cmd = shlex.split(editor) + [path] if editor else ["xdg-open", path]
         os.execvp(cmd[0], cmd)
     if a == "import":
+        text = read_file(o.file, ms.READ_MAX)
         try:
-            with open(o.file, encoding="utf-8") as f:
-                m = ms.parse(f.read(ms.READ_MAX))
+            m = ms.parse(text)
             m.created = ""
             m.id, m.shortcut = "", None          # a new macro here; shortcuts are set in the window
-            ms.save(m)
+            ms.save(m, text)
         except (OSError, ms.MacroError) as e:
             die(e)
         print("Imported \u201c{}\u201d as {}".format(m.name, m.id))
@@ -137,11 +134,9 @@ def cmd_macros(o) -> None:
         ms.delete(m.id)
         print("Deleted \u201c{}\u201d".format(m.name))
     elif a == "export":
-        text = ms.dumps(m)
+        text = ms.file_text(m.id)
         if o.file:
-            with open(o.file, "w", encoding="utf-8") as f:
-                f.write(text)
-            print("Saved to " + o.file)
+            write_file(o.file, text)
         else:
             sys.stdout.write(text)
 

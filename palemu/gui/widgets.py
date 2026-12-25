@@ -8,19 +8,30 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk, Pango  # noqa: E402
 
 # The manager's app id (app.py). The session's small dialogs use it too, so they get its icon
 APP_ID = "com.palemu.Palemu"
+TOAST_CHARS = 50            # a toast's own title is one line, cut off at about this
+TOAST_WRAP_CHARS = 30
+READ_CHARS_S = 15           # how fast a longer one is read
+SLOW_MS = 2000              # a dialog's answer takes longer than this: it says so
 
 
-def toast(overlay: Adw.ToastOverlay, text: str, timeout: int = 0) -> None:
+def toast(overlay: Adw.ToastOverlay, text: str, timeout: int = 0) -> Adw.Toast:
     """Show text in a toast. A toast's title is markup, so text is escaped: a place's name or an
-    error with & or < in it shows as written. timeout: seconds, 0 for libadwaita's own."""
+    error with & or < in it shows as written. A long one wraps, and stays long enough to be read.
+    timeout: seconds, 0 for libadwaita's own."""
     t = Adw.Toast(title=GLib.markup_escape_text(text))
+    if len(text) > TOAST_CHARS:
+        # as wide as a narrow window has room for: a toast is as high as its text at that width
+        t.set_custom_title(Gtk.Label(label=text, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, xalign=0,
+                                     max_width_chars=TOAST_WRAP_CHARS, css_classes=["heading"]))
+        timeout = max(timeout, len(text) // READ_CHARS_S)
     if timeout:
         t.set_timeout(timeout)
     overlay.add_toast(t)
+    return t
 
 
 def flat_button(icon: str, tooltip: str, on_click: Optional[Callable[[], None]] = None, **props) -> Gtk.Button:
@@ -58,7 +69,10 @@ def notice(parent: Gtk.Widget, heading: str, body: str, on_close: Callable[[], N
 
 
 class Dialog(Adw.Dialog):
-    """A dialog with Cancel and a submit button, whose signal handlers go when it closes."""
+    """A dialog with Cancel and a submit button, whose signal handlers go when it closes. It stays
+    until what was filled in is taken (_hand_over, answer): what is refused can be put right."""
+
+    waiting = gone = False      # for an answer; closed
 
     def _on(self, obj, signal, handler) -> None:
         """obj.connect, undone when the dialog closes. Handlers on our widgets hold self: a cycle
@@ -79,18 +93,62 @@ class Dialog(Adw.Dialog):
         header = Adw.HeaderBar()
         header.set_show_end_title_buttons(False)
         header.set_show_start_title_buttons(False)
-        cancel = Gtk.Button(label="Cancel")
-        self._on(cancel, "clicked", lambda *_: self.close())
-        header.pack_start(cancel)
+        self.cancel = Gtk.Button(label="Cancel")
+        self._on(self.cancel, "clicked", lambda *_: self.close())
+        header.pack_start(self.cancel)
         self.submit = Gtk.Button(label=submit_label)
         # added, not css_classes=: that would drop the text-button class GTK gives a label's padding
         self.submit.add_css_class("suggested-action")
         self._on(self.submit, "clicked", self._on_submit)
         header.pack_end(self.submit)
         view.add_top_bar(header)
+        self.message = Adw.Banner(use_markup=False)
+        view.add_top_bar(self.message)
+        self.form = content
         view.set_content(content)
         self.set_child(view)
-        self.connect("closed", lambda d: GLib.idle_add(d._disconnect))
+        self.connect("closed", Dialog._closed)
+
+    def _closed(self) -> None:
+        self.gone = True
+        GLib.idle_add(self._disconnect)
+
+    def _say(self, text: str) -> None:
+        """A line above what is filled in; "" takes it away."""
+        if text:
+            self.message.set_title(text)
+        self.message.set_revealed(bool(text))
+
+    def _wait(self, on: bool) -> None:
+        self.waiting = on
+        self.form.set_sensitive(not on)
+        self.submit.set_sensitive(not on)
+        self.cancel.set_label("Close" if on else "Cancel")
+
+    def _hand_over(self, send: Callable[[], None]) -> None:
+        """send() passes on what was filled in; the dialog waits for its answer()."""
+        self._say("")
+        self._wait(True)
+
+        def slow():
+            if self.waiting and not self.gone:
+                self._say("Still at work. You can close this window: it goes on without it")
+            return False
+        GLib.timeout_add(SLOW_MS, slow)
+        send()
+
+    def answer(self, error: str = "") -> bool:
+        """What became of it: closes the dialog, or shows the error over what was filled in. False
+        if the dialog is closed already, and the error still has to be told."""
+        if self.gone:
+            return False
+        self._wait(False)
+        if error:
+            self._say(error)
+        else:
+            self.gone = True
+            self.close()
+        return True
 
 
 def run_prompt(prog: str, argv: Optional[list], ask: Callable, default: str, options=(),

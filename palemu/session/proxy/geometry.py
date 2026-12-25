@@ -231,14 +231,22 @@ class GeometryMixin:
     # -- zoom ---------------------------------------------------------------------------------
 
     def output_size(self) -> Optional[Size]:
-        """The logical size of the monitor the window is on (the largest one before it is shown)."""
+        """The logical size of the monitor the window is on (the largest one before it is shown):
+        what the compositor says it is, else its mode, turned as the monitor is, at its scale.
+        wl_output rounds a fractional scale up (125% is 2), so that alone makes a monitor too small."""
         out = self.outputs.get(self.surface_output)
         if out is None and self.outputs:
             out = max(self.outputs.values(), key=lambda o: (o.get("mode") or (0, 0))[0] * (o.get("mode") or (0, 0))[1])
         if not out or not out.get("mode"):
             return None
-        scale = max(1, out.get("scale", 1))
-        return out["mode"][0] // scale, out["mode"][1] // scale
+        scale, (w, h) = max(1, out.get("scale", 1)), out["mode"]
+        if out.get("transform", 0) & 1:
+            w, h = h, w
+        logical = out.get("logical")
+        # GNOME without fractional scaling gives the mode there, whatever the scale
+        if logical and min(logical) > 0 and not (scale > 1 and logical == (w, h)):
+            return logical
+        return w // scale, h // scale
 
     def fit_zoom(self, avail_w: int, avail_h: int) -> float:
         """The zoom at which the picture and its frame fill (avail_w, avail_h)."""

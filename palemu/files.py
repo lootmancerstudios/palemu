@@ -5,11 +5,12 @@ import json
 import os
 
 
-def write_atomic(path: str, data, mode: int = 0o644, makedirs: bool = False) -> None:
+def write_atomic(path: str, data, mode: int = 0o644, makedirs: bool = False, durable: bool = False) -> None:
     """Write text or bytes to path through a temporary file beside it, then put it in place.
 
     The temporary file is made with mode (a private file is never readable by others meanwhile)
-    and never through a symlink. makedirs: create path's directory first."""
+    and never through a symlink. makedirs: create path's directory first. durable: on the disk
+    before this returns; without it, a power cut soon afterwards can leave an empty file."""
     if makedirs:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
@@ -17,6 +18,9 @@ def write_atomic(path: str, data, mode: int = 0o644, makedirs: bool = False) -> 
     try:
         with os.fdopen(fd, "wb" if isinstance(data, bytes) else "w") as f:
             f.write(data)
+            if durable:
+                f.flush()
+                os.fsync(f.fileno())
         os.chmod(tmp, mode)             # whatever the umask, or a temporary file left from before
         os.replace(tmp, path)
     except BaseException:
@@ -25,6 +29,19 @@ def write_atomic(path: str, data, mode: int = 0o644, makedirs: bool = False) -> 
         except OSError:
             pass
         raise
+    if durable:
+        sync_dir(os.path.dirname(path) or ".")
+
+
+def sync_dir(path: str) -> None:
+    """Have the names in a folder (a file put there or renamed) reach the disk."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass            # a filesystem that can't: the file is in place all the same
+    finally:
+        os.close(fd)
 
 
 def write_json(path: str, data, mode: int = 0o644, makedirs: bool = False) -> None:

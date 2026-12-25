@@ -7,13 +7,20 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from .. import paths
 from ..schema import numbered_names
 from ..session import desktop
-from .dialogs import COUNT, CloneDialog, InstanceDialog, restart_dialog, save_settings
+from .dialogs import COUNT, CloneDialog, InstanceDialog, restart_dialog, save_settings, split_admin
 from .listrows import ACTIVE
 from .pickapk import apk_dialog
-from .widgets import confirm
+from .rootcmd import turn_on
+from .widgets import confirm, notice
 
 LONG_TOAST_S = 8
+ACCEPTED_MS = 3000          # the daemon refuses a new device's settings at once: from here on it's at work
 SHOWN_NAMES = 5             # names a batch delete's question lists
+
+
+def unasked(_error: str = "") -> bool:
+    """A dialog's answer() where there is no dialog: errors are the window's to tell."""
+    return False
 
 
 def plural(n: int, word: str) -> str:
@@ -50,9 +57,10 @@ class ActionsMixin:
     # -- making, changing, removing -----------------------------------------------------------
 
     def new_instance(self) -> None:
-        InstanceDialog("create", self._create).present(self)
+        dlg = InstanceDialog("create", lambda values: self._create(values, dlg.answer))
+        dlg.present(self)
 
-    def _create(self, values: dict) -> None:
+    def _create(self, values: dict, answer=unasked) -> None:
         name = values.get("name") or "new instance"
 
         def started(n, count):
@@ -62,29 +70,45 @@ class ActionsMixin:
         def made(ids, count, last_name):
             self.toast("Created #{} “{}”".format(ids[0], last_name) if count == 1
                        else "Created {} devices".format(len(ids)))
-        self._create_each(values, started, made)
+        self._create_each(values, started, made, answer)
 
-    def _create_each(self, values: dict, started, made) -> None:
+    def _create_each(self, values: dict, started, made, answer=unasked) -> None:
         """Create (or clone) as many devices as the dialog asked for, one after another: the
         daemon makes one at a time. started(n, count) before each, made(ids, count, the last one's
-        name) at the end; a failure ends it, saying how many there are."""
-        values = dict(values)
+        name) at the end; a failure ends it, saying how many there are. answer: the dialog's, which
+        shows what is refused and goes once the first device is made, or on its way (ACCEPTED_MS)."""
+        values, admin = split_admin(values)
         count = int(values.pop(COUNT, 1))
         try:
             names = numbered_names(values.get("name"), count, [i["name"] for i in self.instances])
         except ValueError as e:
-            self.toast(str(e))
+            if not answer(str(e)):
+                self.toast(str(e))
             return
-        ids = []
+        ids, refused = [], []
+
+        def ended(say):
+            """say() how it went, once the devices there are have what only root may turn on."""
+            def told(why=""):
+                say()
+                if why:
+                    notice(self, "Not turned on", why)
+                self.refresh()
+            if admin and ids:
+                turn_on(ids, admin, told)
+            else:
+                told()
 
         def failed(message):
-            self.toast("{} ({} of {} made)".format(message, len(ids), count) if count > 1 else message)
-            self.refresh()
+            if not ids and answer(message):
+                refused.append(message)
+                self.refresh()
+                return
+            ended(lambda: self.toast("{} ({} of {} made)".format(message, len(ids), count) if count > 1 else message))
 
         def step(last_name=None):
             if len(ids) == count:
-                made(ids, count, last_name)
-                self.refresh()
+                ended(lambda: made(ids, count, last_name))
                 return
             one = dict(values)
             if names[len(ids)] is not None:
@@ -95,16 +119,20 @@ class ActionsMixin:
                 name = one.get("name") or "Instance {}".format(iid)
                 desktop.write_launcher(iid, name)
                 ids.append(str(iid))
+                answer()
                 step(name)
             self.backend.call("Create", one, ok=ok, fail=failed)
         step()
+        GLib.timeout_add(ACCEPTED_MS, lambda: (refused or answer(), False)[1])
 
     def clone(self, info: dict) -> None:
-        CloneDialog(info, self._clone).present(self)
+        dlg = CloneDialog(info, lambda source, values: self._clone(source, values, dlg.answer))
+        dlg.present(self)
 
-    def _clone(self, source: dict, values: dict) -> None:
+    def _clone(self, source: dict, values: dict, answer=unasked) -> None:
         def do_clone(ok=True):
-            if not ok:
+            if not ok:              # _cli has said why
+                answer("Could not stop “{}”".format(source["name"]))
                 return
             def started(n, count):
                 self.toast("Copying “{}”…{}".format(source["name"], "" if count == 1 else " {} of {}".format(n, count)),
@@ -116,7 +144,7 @@ class ActionsMixin:
                 if values.get("reset_ids") == "true":
                     msg += " — new device identity on first start"
                 self.toast(msg, timeout=6)
-            self._create_each(values, started, made)
+            self._create_each(values, started, made, answer)
 
         if source["state"] in ACTIVE or source["id"] == "0":  # 'stop 0' also stops stock Waydroid itself
             self._cli(source["id"], ["stop", source["id"]], "Could not stop " + source["name"], then=do_clone)
@@ -125,18 +153,26 @@ class ActionsMixin:
 
     def edit(self, iid: str) -> None:
         def got(info):
-            InstanceDialog("edit", lambda iid, values: self._save(iid, values, info), info=info).present(self)
+            dlg = InstanceDialog("edit", lambda iid, values: self._save(iid, values, info, dlg.answer), info=info)
+            dlg.present(self)
         self.backend.call("Get", iid, ok=got, fail=self.toast, timeout=30)
 
-    def _save(self, iid: str, values: dict, before: dict) -> None:
-        def ok(restart):
-            info = next((i for i in self.instances if i["id"] == iid), {})
+    def _save(self, iid: str, values: dict, before: dict, answer=unasked) -> None:
+        def ok(restart, refused):
+            answer()
             self.refresh()
+            if refused:
+                notice(self, "Not turned on", refused, on_close=lambda: saved(restart))
+            else:
+                saved(restart)
+
+        def saved(restart):
+            info = next((i for i in self.instances if i["id"] == iid), {})
             if restart and info.get("state") in ACTIVE:
                 restart_dialog(info["name"], lambda: self.restart(info)).present(self)
             else:
                 self.toast("Saved")
-        save_settings(self.backend, before, values, ok, self.toast)
+        save_settings(self.backend, before, values, ok, lambda m: answer(m) or self.toast(m))
 
     def delete(self, info: dict) -> None:
         confirm(self, "Delete “{}”?".format(info["name"]),

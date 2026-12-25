@@ -16,6 +16,7 @@ from typing import Callable, Optional
 from gi.repository import Adw, Gio, GLib  # noqa: E402
 
 from ..client import SETTINGS_NAME as APP_ID  # noqa: E402
+from .. import updates  # noqa: E402
 from ..instance import ACTIVE  # noqa: E402
 from .adwcompat import present_alone  # noqa: E402
 from .backend import Backend  # noqa: E402
@@ -97,7 +98,7 @@ class SettingsApp(Adw.Application):
         open_voice_window(self, self.windows, closed=lambda: GLib.idle_add(lambda: (self.quit_if_idle(), False)[1]))
 
     def _settings(self, info: dict, closed: Callable[[], None]) -> InstanceDialog:
-        dlg = InstanceDialog("edit", lambda _iid, values: self.save(info, values), info=info,
+        dlg = InstanceDialog("edit", lambda _iid, values: self.save(info, values, dlg.answer), info=info,
                              count_running=self.count_running)
         dlg.connect("closed", lambda *_: closed())
         present_alone(dlg)
@@ -116,8 +117,12 @@ class SettingsApp(Adw.Application):
                           fail=lambda _m: then(0), timeout=30)
 
     def quit_if_idle(self) -> None:
-        """Quit once no window or message is open and no device runs: a running one's toolbar may want us again."""
+        """Quit once no window or message is open and no device runs: a running one's toolbar may want
+        us again. After an update quit all the same: the next click starts the version installed."""
         if self.windows or self.busy:
+            return
+        if updates.is_newer(updates.installed()):
+            self.quit()
             return
 
         def listed(items):
@@ -138,10 +143,23 @@ class SettingsApp(Adw.Application):
         dlg.connect("response", lambda *_: (then and then(), self.done()))
         present_alone(dlg)
 
-    def save(self, before: dict, values: dict) -> None:
+    def save(self, before: dict, values: dict, answer: Callable[..., bool]) -> None:
+        """Save what a settings dialog gives; answer: the dialog's (widgets.Dialog.answer)."""
         self.busy += 1
-        save_settings(self.backend, before, values, lambda restart: self.saved(before["id"], restart),
-                      lambda m: self.alert("Could not save the settings", m, self.done))
+
+        def ok(restart, refused):
+            answer()
+            if refused:
+                self.alert("Not turned on", refused, lambda: self.saved(before["id"], restart))
+            else:
+                self.saved(before["id"], restart)
+
+        def fail(msg):
+            if answer(msg):
+                self.done()
+            else:
+                self.alert("Could not save the settings", msg, self.done)
+        save_settings(self.backend, before, values, ok, fail)
 
     def saved(self, iid: str, needs_restart: bool) -> None:
         """Saved: offer a restart if a changed setting needs one and the device runs."""

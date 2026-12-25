@@ -60,7 +60,7 @@ def merge_extras(path: str) -> tuple:
             m = ms.parse(text)
             if _same(m) not in existing:
                 m.id, m.shortcut = "", None      # a new macro here; its key stays free
-                ms.save(m)
+                ms.save(m, text)
                 existing[_same(m)] = m.id
                 macros += 1
             here[name[:-len(ms.EXT)]] = existing[_same(m)]
@@ -112,6 +112,8 @@ def cmd_export(o) -> None:
             size = d.export_device(o.id, path, extras)
         except DaemonError as e:
             die(e)              # what was at path before is still there
+        except OSError as e:
+            die("can't write {}: {}".format(path, e.strerror))
     print("Saved {} ({}).".format(path, _human(size)))
     print("It holds the device's sign-ins: keep it as private as an unlocked phone.")
 

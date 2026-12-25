@@ -139,6 +139,7 @@ class LocationWindow(Adw.Window):
         self.last_search = 0.0
         self.last_stick = 0.0
         self.pending_stick = None
+        self.closed_toast = None        # says that the device's window isn't open, while it shows
         self.monitor = None
         self.places_monitor = None
 
@@ -150,7 +151,8 @@ class LocationWindow(Adw.Window):
         # the panel beside the map, over it in a narrow window (a tiled one, often)
         split = Adw.OverlaySplitView(sidebar_position=Gtk.PackType.END, content=self._map_area(),
                                      sidebar=self._side_panel(), min_sidebar_width=320, max_sidebar_width=380)
-        panel = Gtk.ToggleButton(icon_name="sidebar-show-right-symbolic", tooltip_text="Show the panel")
+        # open at first; a narrow window hides it when it collapses the split
+        panel = Gtk.ToggleButton(icon_name="sidebar-show-right-symbolic", tooltip_text="Show the panel", active=True)
         panel.bind_property("active", split, "show-sidebar",
                             GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.BIDIRECTIONAL)
         header.pack_end(panel)
@@ -394,9 +396,10 @@ class LocationWindow(Adw.Window):
 
     def on_changed(self) -> None:
         state = self._read()
-        if state is not None:
-            self.state = state
-            self.refresh()
+        if state is None:       # the device stopped, and it was left nowhere
+            state = {k: v for k, v in self.state.items() if k in ("preset", "speed", "natural")}
+        self.state = state
+        self.refresh()
 
     def refresh(self, center: bool = False) -> None:
         s = self.state
@@ -480,8 +483,15 @@ class LocationWindow(Adw.Window):
     def send(self, *words: str) -> bool:
         if loc.send(self.iid, *words):
             return True
-        toast(self.toasts, "The device's window isn't open")
+        if self.closed_toast is None:   # one, however often the joystick tries
+            self.closed_toast = toast(self.toasts, "The device's window isn't open")
+            self.closed_toast.connect("dismissed", lambda _t: setattr(self, "closed_toast", None))
         return False
+
+    def tell(self, *words: str) -> None:
+        """A switch or a list was changed: it goes back when nobody took it."""
+        if not self.send(*words):
+            self.refresh()
 
     def jump(self, point: tuple) -> None:
         self.send("set", loc.point_text(*point))
@@ -496,9 +506,9 @@ class LocationWindow(Adw.Window):
         if self.updating:
             return
         if not sw.get_active():
-            self.send("off")
+            self.tell("off")
         elif "lat" in self.state or loc.home_place():
-            self.send("on")             # where it was last, else at the home place
+            self.tell("on")             # where it was last, else at the home place
         else:
             toast(self.toasts, "Pick a place first: search, click the map, or make a saved place the home")
             self.updating = True
@@ -510,15 +520,15 @@ class LocationWindow(Adw.Window):
             return
         key = PRESETS[row.get_selected()][0]
         self.custom_row.set_visible(key == "custom")
-        self.send("speed", "{:g}".format(self.custom_row.get_value() / 3.6) if key == "custom" else key)
+        self.tell("speed", "{:g}".format(self.custom_row.get_value() / 3.6) if key == "custom" else key)
 
     def on_custom(self, row, _p) -> None:
         if not self.updating and PRESETS[self.preset_row.get_selected()][0] == "custom":
-            self.send("speed", "{:g}".format(round(row.get_value() / 3.6, 2)))
+            self.tell("speed", "{:g}".format(round(row.get_value() / 3.6, 2)))
 
     def on_natural(self, row, _p) -> None:
         if not self.updating:
-            self.send("natural", "1" if row.get_active() else "0")
+            self.tell("natural", "1" if row.get_active() else "0")
 
     def on_stick(self, east: float, north: float) -> None:
         """Sent at most every STICK_SEND_S; letting go always is."""
@@ -617,11 +627,11 @@ class LocationWindow(Adw.Window):
             b.connect("clicked", lambda _b, cb=cb: cb())
             row.add_suffix(b)
 
-    def save_place(self, point: tuple, suggested: str = "") -> None:
-        """Ask for the place's name, and keep it (location.add_place)."""
+    def save_place(self, point: tuple, suggested: str = "", problem: str = "") -> None:
+        """Ask for the place's name, and keep it (location.add_place); problem: with the name before."""
         entry = Gtk.Entry(text=suggested[:loc.PLACE_NAME_MAX], activates_default=True,
                           placeholder_text="Home, the gym, a raid spot…")
-        dlg = Adw.AlertDialog(heading="Save this place", body="{:.6f}, {:.6f}".format(*point),
+        dlg = Adw.AlertDialog(heading="Save this place", body=problem or "{:.6f}, {:.6f}".format(*point),
                               extra_child=entry, default_response="save", close_response="cancel")
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("save", "Save")
@@ -633,7 +643,7 @@ class LocationWindow(Adw.Window):
             try:
                 place = loc.add_place(entry.get_text(), *point)
             except (ValueError, OSError) as e:
-                toast(self.toasts, "Not saved: {}".format(e))
+                self.save_place(point, entry.get_text(), "Not saved: {}".format(e))
                 return
             toast(self.toasts, "Saved \u201c{}\u201d".format(place["name"]))
             self._places_rows()

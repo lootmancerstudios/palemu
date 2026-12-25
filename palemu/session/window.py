@@ -15,7 +15,7 @@ import dbus
 from gi.repository import GLib
 
 from .. import gpu, paths
-from ..client import open_settings, open_tool
+from ..client import error_text, open_settings, open_tool
 from ..instance import Instance
 from .notices import notify
 
@@ -42,6 +42,9 @@ ACTIONS = {
     "action voice cancel": "voice_cancel",
     "fullscreen": "toggle_x11_fullscreen",
 }
+# What the user is told when one of these fails; for the others, that it didn't work
+FAILED = {"action screenshot": "Screenshot failed", "action install": "Install failed",
+          "action record": "Recording failed"}
 
 
 def color_scheme() -> str:
@@ -152,7 +155,20 @@ class WindowMixin:
     def _proxy_lines(self) -> None:
         while b"\n" in self.proxy_buf:
             line, _, self.proxy_buf = self.proxy_buf.partition(b"\n")
-            self.handle_proxy_event(line.decode("utf-8", "replace").strip())
+            ev = line.decode("utf-8", "replace").strip()
+            try:
+                self.handle_proxy_event(ev)
+            except Exception as e:  # noqa: BLE001
+                # GLib drops a watch whose callback raises: nothing the window says after this one
+                # would be heard, closing it included
+                self._event_failed(ev, e)
+
+    def _event_failed(self, ev: str, e: Exception) -> None:
+        what = " ".join(ev.split()[:2])              # not the text of an "action type"
+        log.error("the window's \"%s\" failed", what, exc_info=e)
+        if ev.startswith(("action ", "install ")) or ev in ("close", "fullscreen"):      # the user's doing
+            notify(FAILED.get(what, "That didn't work"), error_text(e) or type(e).__name__,
+                   "dialog-error-symbolic")
 
     def handle_proxy_event(self, ev: str) -> None:
         if ev in ACTIONS:
@@ -268,6 +284,8 @@ class WindowMixin:
     def _turn(self, w: int, h: int) -> None:
         """Give the device its new size, and restart Android in it."""
         log.info("turning #%s to %dx%d", self.iid, w, h)
+        if getattr(self, "rec", None):
+            self.stop_recording()       # its last part can only be finished while Android runs
 
         def saved(*_):
             try:

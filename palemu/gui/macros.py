@@ -56,6 +56,7 @@ class MacrosWindow(Adw.Window):
         self.state = read_state(iid)
         self.seen_saved = self.state.get("saved")    # named already, or from before this window
         self.renaming = None
+        self.naming = None                           # that macro's row, while it is being named
         self.timer = None
         self.rows = []
         self.record = Gtk.Button()
@@ -122,9 +123,13 @@ class MacrosWindow(Adw.Window):
         playing, app = self.state.get("playing"), self.state.get("app")
         # the game in front first; list_all is newest first, and the sort keeps that within each
         macros = sorted(ms.list_all(), key=lambda m: m.app != app)
+        # what is typed of a name stays while the rows are made again (another macro starts, or is saved)
+        typed = self.naming and (self.naming.get_text(), self.naming.get_position())
+        named, self.naming = self.naming and self.naming.get_name(), None
         self._clear()
         for m in macros:
-            self.list.add(self._rename_row(m) if m.id == self.renaming else self._row(m, m.id == playing))
+            self.list.add(self._rename_row(m, typed if m.id == named else None) if m.id == self.renaming
+                          else self._row(m, m.id == playing))
         self.stack.set_visible_child_name("list" if macros else "empty")
 
     def _clear(self) -> None:
@@ -178,12 +183,18 @@ class MacrosWindow(Adw.Window):
         self.rows.append(row)
         return row
 
-    def _rename_row(self, m: ms.Macro) -> Adw.EntryRow:
-        row = Adw.EntryRow(title="Name this macro", text=m.name, show_apply_button=True)
+    def _rename_row(self, m: ms.Macro, typed: Optional[tuple] = None) -> Adw.EntryRow:
+        """typed: (text, cursor position) of a name begun already."""
+        row = self.naming = Adw.EntryRow(name=m.id, title="Name this macro", text=m.name, show_apply_button=True)
         row.connect("apply", lambda r: self.on_renamed(m, r.get_text()))
         row.connect("entry-activated", lambda r: self.on_renamed(m, r.get_text()))
         self.rows.append(row)
-        GLib.idle_add(lambda: (row.grab_focus(), row.select_region(0, -1), False)[2])
+        if typed and typed[0] != m.name:
+            row.set_text(typed[0])
+        else:
+            typed = None
+        GLib.idle_add(lambda: (row.grab_focus(), row.set_position(typed[1]) if typed else row.select_region(0, -1),
+                               False)[2])
         return row
 
     # -- doing --------------------------------------------------------------------------------
@@ -215,15 +226,15 @@ class MacrosWindow(Adw.Window):
                 lambda: (ms.delete(m.id), self.refresh()))
 
     def on_edit(self, m: ms.Macro) -> None:
-        EditDialog(m, self.refresh, self.toasts).present(self)
+        EditDialog(m, self.refresh).present(self)
 
 
 class EditDialog(Dialog):
     """A macro's name and how it plays."""
 
-    def __init__(self, m: ms.Macro, done: Callable, toasts: Adw.ToastOverlay):
+    def __init__(self, m: ms.Macro, done: Callable):
         super().__init__(content_width=420)
-        self.m, self.done, self.toasts = m, done, toasts
+        self.m, self.done = m, done
         self.name = Adw.EntryRow(title="Name", text=m.name)
         self.shortcut = Adw.ComboRow(title="Shortcut", subtitle="Plays and stops it in the device's window",
                                      model=Gtk.StringList.new(SHORTCUT_NAMES))
@@ -271,7 +282,7 @@ class EditDialog(Dialog):
                       repeat=0 if mode == 2 else int(self.times.get_value()) if mode == 1 else 1,
                       pause_ms=int(self.pause.get_value() * 1000), speed=round(self.speed.get_value(), 2))
         except (OSError, ms.MacroError) as e:
-            toast(self.toasts, str(e))
+            self._say(str(e))
             return
         self.close()
         self.done()

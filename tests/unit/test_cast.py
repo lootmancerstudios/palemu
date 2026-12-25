@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Cast to TVs (daemon/cast.py): what the relay reads, passes on, asks and remembers."""
+import errno
 import socket
 import struct
 import unittest
@@ -146,6 +147,32 @@ class HomeAddressesTest(unittest.TestCase):
         with mock.patch.object(cast.subprocess, "run", return_value=mock.Mock(stdout=links)):
             self.assertEqual(cast.home_addresses(), ["192.168.86.46"])
 
+
+
+class LateNetworkTest(unittest.TestCase):
+    def test_a_network_that_comes_later_is_heard_too(self):
+        homes, joined = [], set()
+        r = cast.CastRelay("192.168.241.1", "192.168.241.0/24", mock.Mock(), homes=lambda: list(homes),
+                           clock=lambda: 1000.0)
+
+        def setsockopt(_level, option, value):
+            if option == socket.IP_ADD_MEMBERSHIP:
+                addr = socket.inet_ntoa(value[4:])
+                if addr in joined:
+                    raise OSError(errno.EADDRINUSE, "Address already in use")
+                joined.add(addr)
+        r.sock = mock.Mock()
+        r.sock.setsockopt.side_effect = setsockopt
+        with mock.patch.object(cast.select, "select", return_value=([], [], [])), \
+                mock.patch.object(cast.log, "warning") as warned:
+            r.tick()
+            homes.append("192.168.86.46")           # Wi-Fi is up now
+            r.last_query = None
+            r.tick()
+            self.assertEqual(joined, {"192.168.241.1", "192.168.86.46"})
+            r.last_query = None
+            r.tick()                                # already heard: nothing to say
+        warned.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

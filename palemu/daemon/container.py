@@ -6,6 +6,7 @@ jobs a start is made of are in the modules beside this one: the root filesystem 
 configuration (lxcconf, hostdev, cpus), the property files (props), and the fixes to the image's
 files (fixes). Callers hold the device's lock.
 """
+import contextlib
 import os
 import pwd
 import threading
@@ -73,7 +74,7 @@ def start(inst: Instance, net: Network, hosts, session_in: dict, uid: int, in_us
         write_props(inst, session, arm, render)
         _lxc_start(inst)
         net.isolate(inst.veth)
-        threading.Thread(target=finish_boot, args=(inst,), daemon=True, name="boot-" + inst.id).start()
+        follow_boot(inst)
     except Exception:
         cleanup(inst)
         raise
@@ -122,6 +123,7 @@ def _stage_session(inst: Instance, session_in: dict, uid: int, mode: str) -> Non
         stage_dir(session_in.get("venus_dir", ""), venus, uid)
     write_atomic(os.path.join(inst.lxc_dir, "config_session"),
                  lxcconfig.session_entries(wl, pulse, inst.data_dir, venus))
+    write_atomic(boot_mark(inst), "")
 
 
 def private_stage(stage: str) -> None:
@@ -165,6 +167,20 @@ def _lxc_start(inst: Instance) -> None:
 
 # -- after boot -------------------------------------------------------------------------------
 
+def boot_mark(inst: Instance) -> str:
+    """A file there from a device's start until what follows its boot is done: a daemon restarted
+    meanwhile (an update) then sees to it, and leaves a device that already had it alone."""
+    return os.path.join(paths.staging_dir(inst.id), "booting")
+
+
+def boot_pending(inst: Instance) -> bool:
+    return os.path.exists(boot_mark(inst))
+
+
+def follow_boot(inst: Instance) -> None:
+    threading.Thread(target=finish_boot, args=(inst,), daemon=True, name="boot-" + inst.id).start()
+
+
 def finish_boot(inst: Instance) -> None:
     """Runs in a thread once the container is up: what can only be done in a running Android."""
     try:
@@ -176,6 +192,8 @@ def finish_boot(inst: Instance) -> None:
             hide_emulator_props(inst)
             if catalog.get(inst.get("android"), "adb_switch"):
                 switch_adb_on(inst)
+            with contextlib.suppress(OSError):
+                os.unlink(boot_mark(inst))
     except Exception:  # noqa: BLE001
         log.exception("%s: post-boot property scrub failed", inst.id)
 
@@ -198,7 +216,12 @@ def wait_boot(inst: Instance, timeout: int = BOOT_TIMEOUT_S) -> bool:
     deadline = time.time() + timeout
     env = dict(ANDROID_ENV, ANDROID_ROOT="/system", ANDROID_DATA="/data")
     while time.time() < deadline:
-        if lxc_state(inst.id) not in ("RUNNING",):
+        st = lxc_state(inst.id)
+        if st == "FROZEN":          # paused while booting (its window closed): it boots on once thawed
+            time.sleep(BOOT_POLL_S)
+            deadline += BOOT_POLL_S
+            continue
+        if st != "RUNNING":
             return False
         r = attach(inst.id, ["/system/bin/getprop", "sys.boot_completed"], check=False, env=env)
         if r.stdout.strip() == "1":

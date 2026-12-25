@@ -85,6 +85,7 @@ class ChromeMixin:
         self.to_server(msg(region, P.WL_REGION_DESTROY))
         # the game controls' overlay on the picture (overlay.py), above it and below the grips
         self.overlay_create(f)
+        self.drawn_scale = self._out_scale()
         w.frame = f
         self.surface_kinds = {f[part]: part for part in INPUT_PARTS}
 
@@ -202,6 +203,22 @@ class ChromeMixin:
         out = self.outputs.get(self.surface_output) or {}
         return max(1, out.get("scale", 1))
 
+    def scale_changed(self) -> None:
+        """The window may show on a monitor of another scale now (it first shows before anyone says
+        which): what we drew is drawn again at that scale, or it would be blurred."""
+        scale = self._out_scale()
+        if not self.window or not self.window.frame or scale == self.drawn_scale:
+            return
+        self.drawn_scale = scale
+        self._redraw("title")
+        self._redraw("toolbar")
+        if self.tip_shown:
+            self._show_tip(self.tip_shown)
+        if self.ovl_shown:
+            self.overlay_changed()
+        if self.voice_pill:
+            self._voice_draw()
+
     def _draw(self, part: str) -> list:
         """Render the title bar or the toolbar at its current size, hover and press."""
         f = self.window.frame
@@ -281,6 +298,9 @@ class ChromeMixin:
         if kind == "relative_pointer" and op == 0:                 # relative_motion: aiming
             self.controls_relative_event(payload)
             return
+        if kind == "xdg_output":
+            self.xdg_output_event(obj, op, payload)
+            return
         if kind in ("buffer_shm", "buffer_pixel") and op == 0:     # wl_buffer.release
             # destroyed once: Hyprland can release a buffer twice, and a second destroy (before the
             # compositor's delete_id) names a dead object, which ends the connection
@@ -307,14 +327,20 @@ class ChromeMixin:
         if not size or size == HIDDEN:
             return None
         floating = not (self.window.fill_size or self.window.fullscreen)
-        if part == "title":
-            return (floating and fr.grip_edge(x, y, *size, ("top", "left", "right"))) or fr.hit_title(x, y, size[0])
-        if part == "toolbar":
-            return ((floating and fr.grip_edge(x, y, *size, ("right", "bottom")))
-                    or fr.hit_toolbar(x, y, size[1], self.tb_scroll))
+        if part in DRAWN:
+            edges = ("top", "left", "right") if part == "title" else ("right", "bottom")
+            return (floating and fr.grip_edge(x, y, *size, edges)) or self._button_at(part, x, y)
         if part in GRIP_KINDS:
             return fr.grip_edge(x, y, *size, ("left", "bottom"))
         return fr.border_edge(x, y, size[0], size[1])
+
+    def _button_at(self, part: str, x: float, y: float) -> Optional[str]:
+        """The button of the title bar or the toolbar at (x, y) as it is drawn, under the resize
+        edges too, or "move"; None outside."""
+        size = self.window.frame["sizes"].get(part)
+        if not size or size == HIDDEN:
+            return None
+        return fr.hit_title(x, y, size[0]) if part == "title" else fr.hit_toolbar(x, y, size[1], self.tb_scroll)
 
     def _part_of(self, sid: int) -> Optional[str]:
         return getattr(self, "surface_kinds", {}).get(sid)
@@ -372,28 +398,34 @@ class ChromeMixin:
         part = self._part_of(sid)
         if not part or not self.window:
             return
+        if not pressed:
+            self._frame_released(part, x, y)
+            return
         action = self._hit(part, x, y)
         if part not in DRAWN or action in P.RESIZE_EDGE:
-            if pressed and action:
+            if action:
                 self._start_resize(action, serial)
             return
         if part == "title" and action == "move":
-            if pressed:
-                self._title_pressed(serial)
+            self._title_pressed(serial)
             return
-        if pressed:
-            self._tip(None)
-            self.pressed = (part, action)
-            self._redraw(part)
-            if action in HOLD_ACTIONS:
-                self.hold_start(action)        # held, not clicked: it acts while down (voice.py)
-            return
-        was, self.pressed = self.pressed, None
+        self._tip(None)
+        self.pressed = (part, action)
         self._redraw(part)
-        if was and was[1] in HOLD_ACTIONS:
-            self.hold_end(was[1], over=was == (part, action))
-        elif was == (part, action) and action:
-            self.do_action(action)
+        if action in HOLD_ACTIONS:
+            self.hold_start(action)        # held, not clicked: it acts while down (voice.py)
+
+    def _frame_released(self, part: str, x: float, y: float) -> None:
+        """The button pressed on the frame, if one was, is let go at (x, y): it acts there only."""
+        was, self.pressed = self.pressed, None
+        if not was or not self.window.frame:
+            return
+        over = part == was[0] and self._button_at(part, x, y) == was[1]
+        self._redraw(was[0])
+        if was[1] in HOLD_ACTIONS:
+            self.hold_end(was[1], over=over)
+        elif over and was[1]:
+            self.do_action(was[1])
 
     def _start_resize(self, edge: str, serial: int) -> None:
         if not self.seat:

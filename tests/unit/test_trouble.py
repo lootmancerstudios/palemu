@@ -229,7 +229,7 @@ class WindowsTest(unittest.TestCase):
     @unittest.skipUnless(DISPLAY, "needs a display")
     def test_the_windows_build(self):
         run = mock.Mock()
-        dlg = check.CheckDialog(run, mock.Mock())
+        dlg = check.CheckDialog(run)
         run.call_args.args[1](False, DOCTOR)
         self.assertTrue(dlg.again.get_sensitive())
         run.call_args.args[1](False, "")

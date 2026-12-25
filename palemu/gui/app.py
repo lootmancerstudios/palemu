@@ -56,7 +56,7 @@ class Application(Adw.Application):
 
     def check_computer(self) -> None:
         from .check import CheckDialog
-        CheckDialog(self.win.backend.run_cli, self.win.toast).present(self.win)
+        CheckDialog(self.win.backend.run_cli).present(self.win)
 
     def report(self) -> None:
         from .reporting import save

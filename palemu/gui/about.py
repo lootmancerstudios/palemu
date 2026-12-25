@@ -2,8 +2,8 @@
 """The About dialog: what Palemu is, what's new, who it stands on, and details for a problem report.
 
 The release notes come from CHANGELOG.md and the modification notice from NOTICE, both installed
-next to the package; the troubleshooting details (report.py) are gathered when the dialog opens, so
-a user can copy or save them for a report.
+next to the package; the troubleshooting details (`palemu report`) are gathered while the dialog is
+open, so a user can copy or save them for a report.
 """
 import html
 import os
@@ -17,6 +17,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import HOMEPAGE, ISSUES, __version__, paths, report  # noqa: E402
+from .backend import run_cli  # noqa: E402
 
 TAGLINE = "Several Android devices on your desktop, side by side"
 DETAILS = ("Palemu runs Android devices on Linux with Waydroid, each in a window of its own, with its own "
@@ -99,6 +100,8 @@ def about_dialog() -> Adw.AboutDialog:
         dlg.add_legal_section("Changes", None, Gtk.License.CUSTOM, notice.strip())
     if os.path.isfile(paths.GBINDER_LIB):
         dlg.add_legal_section("libgbinder", None, Gtk.License.BSD_3, None)
-    dlg.set_debug_info(report.build())      # the page's Save button writes the file to send
     dlg.set_debug_info_filename(report.REPORT_FILE)
+    # in a process of its own: it checks the computer and asks the daemon, which would hold up the
+    # window. The page is there once it is done; its Save button writes the file to send
+    run_cli(["report", "--stdout"], lambda _ok, out: dlg.set_debug_info(out))
     return dlg

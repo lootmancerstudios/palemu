@@ -107,3 +107,4 @@ class Window:
         self.saved_zoom = None
         self.own_vp = None       # our wp_viewport on the surface, when the HWC has none (Android 11)
         self.raw_states = b""    # the states of the last configure the HWC got
+        self.closing = False     # the HWC is destroying it: no event may name its surface

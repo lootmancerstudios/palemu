@@ -5,6 +5,7 @@ Android's /data belongs to raw Android uids and is written from inside the conta
 it is trusted: no link is followed out of it, no file is read without a bound, and copies keep it
 guarded from the host (util.guard_mount).
 """
+import contextlib
 import fcntl
 import os
 import pwd
@@ -15,8 +16,9 @@ import stat
 import tempfile
 
 from .. import paths
+from ..files import write_atomic
 from ..instance import Instance
-from .util import attach, is_mount, open_file_beneath, run, umount_tree
+from .util import attach, is_mount, log, open_file_beneath, run, umount_tree
 
 SSAID_FILES = ("system/users/0/settings_ssaid.xml", "system/users/0/settings_ssaid.xml.fallback")
 # A clone made for another account starts signed out: Android's account databases (the Google
@@ -346,11 +348,27 @@ def gsf_id(inst: Instance) -> str:
     return row[0] if row and str(row[0]).isdigit() else ""
 
 
+DELETE_MARK = ".deleting"
+
+
+def delete_mark(iid: str) -> str:
+    """A file beside a device's directory while the device is being removed. If that is cut short
+    (a power cut), the daemon's next start finishes it, whichever files went first."""
+    return paths.instance_dir(iid) + DELETE_MARK
+
+
 def delete_instance_files(inst: Instance) -> None:
     """Everything of an instance on disk: its directory, its LXC config, its staged sockets."""
     umount_tree(inst.dir)
     umount_tree(paths.staging_dir(inst.id))
+    mark = delete_mark(inst.id)
+    try:
+        write_atomic(mark, "", durable=True)
+    except OSError as e:        # a full disk: deleting is what makes room
+        log.warning("%s: can't note that it is being deleted: %s", inst.id, e)
     for p in (inst.lxc_dir, inst.dir, paths.staging_dir(inst.id)):
         if os.path.isdir(p):
             # cp/rm stay on this filesystem: never follow into a stray mount
             run(["rm", "-rf", "--one-file-system", p], timeout=COPY_TIMEOUT_S)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(mark)

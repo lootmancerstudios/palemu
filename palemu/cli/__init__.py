@@ -288,7 +288,8 @@ def _voice_commands(sub) -> None:
     c = sub.add_parser("type", help="type text into a running device's text box in focus (English letters, "
                                     "digits and punctuation)")
     c.add_argument("id")
-    c.add_argument("text", nargs="+")
+    # REMAINDER: text that starts with a "-" is text (cmd_type finds an --enter around it)
+    c.add_argument("text", nargs=argparse.REMAINDER, help="what to type")
     c.add_argument("--enter", action="store_true", help="press Enter after it")
     c.set_defaults(fn=cmd_type)
 

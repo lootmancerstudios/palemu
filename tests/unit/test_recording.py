@@ -3,7 +3,9 @@ import io
 import os
 import shutil
 import struct
+import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -82,6 +84,124 @@ class SegmentTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-ss") + 1], "182.500")
         self.assertEqual(cmd[cmd.index("-t") + 1], "179.900")
         self.assertLess(cmd.index("-ss"), cmd.index("audio.raw"))          # seeks the sound, not the picture
+
+
+    def test_its_end_is_told_with_why(self):
+        with tempfile.TemporaryDirectory() as work:
+            r, w = os.pipe()
+            ended = threading.Event()
+            reader = R.SegmentReader("1", r, work, ended.set)
+            reader.start()
+            os.write(w, struct.pack("<4sdQ", b"PSEG", 1.0, 100) + b"cut off")
+            self.assertFalse(ended.wait(0.1))
+            os.close(w)
+            self.assertTrue(ended.wait(5))
+            reader.join(5)
+            self.assertEqual(reader.segments, [])
+            self.assertIn("whole", reader.error)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+class JoinTest(unittest.TestCase):
+    """The segments and the sound put together by ffmpeg itself."""
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.path = os.path.join(self.work, "out.mp4")
+
+    def segment(self, i, seconds):
+        path = os.path.join(self.work, "segment-{:03d}.mp4".format(i))
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "testsrc=size=320x240:rate=10:duration={}".format(seconds), path], check=True)
+        return path
+
+    def sound(self, seconds):
+        path = os.path.join(self.work, "audio.raw")
+        with open(path, "wb") as f:
+            f.write(b"\x10\x20" * int(seconds * R.RATE * R.CHANNELS))
+        return path
+
+    def streams(self):
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of",
+                              "csv=p=0", self.path], capture_output=True, text=True, check=True).stdout
+        return {k: float(v) for k, v in (line.split(",")[:2] for line in out.split())}
+
+    def assemble(self, sound, *segments):
+        return R._assemble(list(segments), self.sound(sound), 100.0, self.work, self.path)
+
+    def test_sound_that_ended_early_doesn_t_cut_the_picture(self):
+        self.assertEqual(self.assemble(1, (self.segment(0, 3), 100.0), (self.segment(1, 2), 103.0)), (True, ""))
+        for kind, seconds in self.streams().items():
+            self.assertAlmostEqual(seconds, 5, delta=0.3, msg=kind)
+
+    def test_no_sound_at_all(self):
+        self.assertEqual(self.assemble(0, (self.segment(0, 2), 110.0)), (True, ""))
+        self.assertEqual(set(self.streams()), {"audio", "video"})
+        self.assertAlmostEqual(self.streams()["video"], 2, delta=0.2)
+
+    def test_a_joined_file_that_is_too_short_doesn_t_count(self):
+        segment = self.segment(0, 2)
+        real = R.segment_command
+        with mock.patch.object(R, "segment_command",
+                               lambda *a: real(*a)[:-1] + ["-t", "0.8", real(*a)[-1]]):
+            ok, err = self.assemble(2, (segment, 100.0))
+        self.assertFalse(ok)
+        self.assertIn(self.path, err)
+
+    def test_a_segment_that_can_t_be_read_isn_t_left_out_silently(self):
+        broken = os.path.join(self.work, "segment-001.mp4")
+        with open(broken, "wb") as f:
+            f.write(os.urandom(20000))
+        self.assertFalse(self.assemble(2, (self.segment(0, 1), 100.0), (broken, 101.0))[0])
+
+    def test_a_segment_stopped_as_it_began_has_nothing_to_lose(self):
+        empty = os.path.join(self.work, "segment-001.mp4")
+        open(empty, "wb").close()
+        self.assertEqual(self.assemble(2, (self.segment(0, 1), 100.0), (empty, 101.0)), (True, ""))
+
+
+class EndedTest(unittest.TestCase):
+    """A recording that ends by itself (Android restarted) is saved, once."""
+
+    def setUp(self):
+        self.me = type("Me", (R.RecordingMixin,), {})()
+        self.me.iid, self.me.daemon, self.lines = "1", mock.Mock(), []
+        self.me._recording_line = self.lines.append
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.rec = {"video": mock.Mock(segments=[("s", 0.0)], error=""), "audio": mock.Mock(started=0.0, found=True),
+                    "work": self.work, "path": "/v/out.mp4", "since": 0}
+        self.me.rec = self.rec
+        for patch in (mock.patch.object(R, "_assemble", return_value=(True, "")),
+                      mock.patch("palemu.session.notices.notify")):
+            mocked = patch.start()
+            self.addCleanup(patch.stop)
+        self.notify = mocked
+
+    def test_saved_and_told_and_no_longer_shown(self):
+        with self.assertLogs(R.log, "WARNING"):
+            self.assertFalse(self.me._recording_ended(self.rec))
+        self.assertIsNone(self.me.rec)
+        self.assertEqual(self.lines, ["rec 0\n"])
+        self.me.daemon.call.assert_not_called()             # it isn't recording any more
+        summary, body = self.notify.call_args.args[:2]
+        self.assertIn("ended", summary)
+        self.assertIn("/v/out.mp4", body)
+
+    def test_after_the_user_s_stop_there_is_nothing_to_do(self):
+        self.me.stop_recording()
+        self.me.rec = later = dict(self.rec)                # and another one was started
+        self.me._recording_ended(self.rec)
+        self.assertIs(self.me.rec, later)
+        self.notify.assert_called_once_with("Recording saved", "/v/out.mp4")
+
+    def test_a_join_that_fails_oddly_keeps_the_pieces(self):
+        with mock.patch.object(R, "_assemble", side_effect=OSError("No space left on device")), \
+                self.assertLogs(R.log, "WARNING"):
+            self.me.stop_recording()
+        self.assertTrue(os.path.isdir(self.work))
+        self.assertIn(self.work, self.notify.call_args.args[1])
 
 
 class StopTest(unittest.TestCase):

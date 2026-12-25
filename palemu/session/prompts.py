@@ -23,7 +23,7 @@ log = logging.getLogger("palemu.session")
 
 INSTALL_TIMEOUT_S = 900
 SCREENSHOT_TIMEOUT_S = 60
-PKEXEC_CANCELLED = (126, 127)   # authentication dismissed or failed
+PKEXEC_CANCELLED = 126          # the password prompt was closed; 127: refused, or nothing to ask with
 
 
 class PromptsMixin:
@@ -122,7 +122,7 @@ class PromptsMixin:
             if status == 0:
                 notify("Devices can reach the network", "Your firewall lets them through now.",
                        "network-wired-symbolic")
-            elif status not in PKEXEC_CANCELLED:
+            elif status != PKEXEC_CANCELLED:
                 notify("Could not open your firewall", "Run: sudo palemu firewall allow", "dialog-error-symbolic")
         proc.wait_async(None, done)
 

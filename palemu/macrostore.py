@@ -52,6 +52,7 @@ SWIPE_S = 0.25
 SWIPE_STEP_MS = 16                      # a swipe moves once per frame
 SHORTHAND_FINGER = "h"
 CREATED_FORMAT = "%Y-%m-%d %H:%M:%S"
+SETTING_RE = re.compile(r"(?P<start>\s*(?P<key>[A-Za-z]\w*))(?P<gap>\s*)(?P<rest>.*)")     # "repeat  3   # a note"
 
 
 @dataclass
@@ -278,6 +279,43 @@ def dumps(m: Macro) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _settings(m: Macro) -> dict:
+    """The settings lines' values, as dumps() writes them."""
+    return {"name": m.name, "app": m.app or "any", "created": m.created, "repeat": str(m.repeat),
+            "pause": "{:g}".format(m.pause_ms / 1000), "speed": "{:g}".format(m.speed),
+            "shortcut": key_name(m.shortcut) if m.shortcut else "none"}
+
+
+def edited(text: str, m: Macro) -> str:
+    """text, a macro's file that can be read, with its settings as m has them. Only the lines of
+    those that differ change: the user's notes and how they wrote the steps stay."""
+    old, new = _settings(parse(text)), _settings(m)
+    changed = {k: v for k, v in new.items() if v != old[k]}
+    lines, after, step, written = text.splitlines(), None, None, set()
+    for n, line in enumerate(lines):
+        found = SETTING_RE.fullmatch(line)
+        if not found:
+            if step is None and line.strip() and not line.lstrip().startswith("#"):
+                step = n
+            continue
+        after = n + 1
+        key = found["key"].lower()
+        if key not in changed:
+            continue
+        written.add(key)
+        value, note = found["rest"], ""
+        if key != "name" and "#" in value:          # a name may hold a #
+            note = value[value.index("#"):]
+            value = value[:-len(note)]
+        # as wide as before, so the notes stay in line
+        lines[n] = (found["start"] + (found["gap"] or " ") + changed[key].ljust(len(value) - 1) + " " + note).rstrip()
+    for key in [k for k in changed if k not in written]:    # without a line yet: after the other settings
+        at = after if after is not None else step if step is not None else len(lines)
+        lines.insert(at, "{:<9} {}".format(key, changed[key]))
+        after = at + 1
+    return "\n".join(lines) + "\n"
+
+
 # -- the user's files -------------------------------------------------------------------------
 
 def macros_dir() -> str:
@@ -322,8 +360,15 @@ def list_all() -> list:
     return sorted(out, key=lambda m: m.created, reverse=True)
 
 
-def save(m: Macro) -> str:
-    """Write a macro (given an id if it has none), atomically; its shortcut leaves any other."""
+def file_text(mid: str) -> str:
+    """A macro's file as the user wrote it."""
+    with open(path_for(mid), encoding="utf-8") as f:
+        return f.read(READ_MAX)
+
+
+def save(m: Macro, text: Optional[str] = None) -> str:
+    """Write a macro (given an id if it has none), atomically; its shortcut leaves any other.
+    text: the file it was read from, whose steps and notes stay as they are written."""
     if not m.id:
         m.id = new_id()
     if not valid_name(m.name):
@@ -336,17 +381,17 @@ def save(m: Macro) -> str:
         for other in list_all():
             if other.id != m.id and other.shortcut == m.shortcut:
                 other.shortcut = None
-                _write(path_for(other.id), other)
-    _write(path, m)
+                _write(path_for(other.id), other, file_text(other.id))
+    _write(path, m, text)
     return path
 
 
-def _write(path: str, m: Macro) -> None:
-    files.write_atomic(path, dumps(m).encode("utf-8"), 0o600)
+def _write(path: str, m: Macro, text: Optional[str] = None) -> None:
+    files.write_atomic(path, (dumps(m) if text is None else edited(text, m)).encode("utf-8"), 0o600)
 
 
 def update(mid: str, **changes) -> Macro:
-    """Change a macro's name or how it plays (keys of Macro), keeping its steps."""
+    """Change a macro's name or how it plays (keys of Macro), keeping the rest of its file."""
     m = load(mid)
     if m is None:
         raise MacroError("no macro {} that can be read".format(mid))
@@ -358,7 +403,7 @@ def update(mid: str, **changes) -> Macro:
         raise MacroError("a shortcut is one of F1 to F10")
     if not (0 <= m.repeat <= MAX_REPEAT and 0 <= m.pause_ms <= MAX_PAUSE_MS and SPEEDS[0] <= m.speed <= SPEEDS[1]):
         raise MacroError("repeat, pause or speed out of range")
-    save(m)
+    save(m, file_text(mid))
     return m
 
 

@@ -114,6 +114,10 @@ Those three are the ones that fully work, and the only ones the app offers.
 copied on the PC can't be pasted in Android. Android 11 is no longer offered for new devices; a
 device made with it keeps running.
 
+**Root** (Magisk) and a **writable system** are switches on *System* in a device's settings. Turning
+one on asks for your password; turning it off doesn't. On the command line: `sudo palemu config 1
+set root true`.
+
 ### Game controls
 
 Press the **gamepad button** on the toolbar to put controls on the game: pick *Tap*, *Stick*, *Aim*,
@@ -167,7 +171,8 @@ long enough for the game to see it. Played on a device in an input sync group, a
 every device in it.
 
 Each macro is a plain text file, so its timings can be made exact in any text editor (**Edit →
-Steps**, or `palemu macros edit`). Save it and it plays as written:
+Steps**, or `palemu macros edit`). Save it and it plays as written; your notes (after a `#`) and the
+way you wrote the steps stay when you change its settings in the window:
 
 ```text
 name      Daily rewards
@@ -282,7 +287,7 @@ or:
 palemu voice setup           # the accurate model (Moonshine Medium); "setup small" for older PCs
 palemu voice                 # what's set up and chosen
 palemu voice remove          # delete the download
-palemu type 2 "gg, rally at the gate" --enter    # type text without speaking
+palemu type 2 "gg, rally at the gate" --enter    # type text without speaking; --enter goes last or first
 ```
 
 - **Look**: how the screen shows it's listening, for every device: a **capsule** with a waveform

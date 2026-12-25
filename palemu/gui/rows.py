@@ -28,6 +28,7 @@ CPU_CHOICES = (1, 2, 3, 4, 6, 8)
 MEMORY_CHOICES = [("1G", 1), ("1536M", 1.5), ("2G", 2), ("3G", 3), ("4G", 4), ("6G", 6), ("8G", 8), ("12G", 12),
                   ("16G", 16)]
 LABEL_CHARS = 22            # where a combo's options wrap
+LEAST_CHARS = 10            # and the width one that wraps keeps in a narrow window
 
 
 def gpu_options(current: str) -> list:
@@ -78,11 +79,17 @@ def with_current(options: list, value: str, fmt: Callable[[str], str]) -> list:
 # -- rows -------------------------------------------------------------------------------------
 
 def wrapping(row: Adw.ComboRow) -> Adw.ComboRow:
-    """Options wrap onto more lines instead of ending in "…" when they don't fit."""
+    """Long options wrap onto more lines, between words, instead of ending in "…". Short ones
+    don't: beside a long subtitle the row would leave the value a few letters' width."""
+    def bind(_f, item):
+        label, text = item.get_child(), item.get_item().get_string()
+        label.set_label(text)
+        label.set_wrap(len(text) > LABEL_CHARS)
+        label.set_width_chars(LEAST_CHARS if len(text) > LABEL_CHARS else -1)
     f = Gtk.SignalListItemFactory()
     f.connect("setup", lambda _f, item: item.set_child(
-        Gtk.Label(wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=LABEL_CHARS, xalign=0)))
-    f.connect("bind", lambda _f, item: item.get_child().set_label(item.get_item().get_string()))
+        Gtk.Label(wrap_mode=Pango.WrapMode.WORD, max_width_chars=LABEL_CHARS, xalign=0)))
+    f.connect("bind", bind)
     row.set_factory(f)
     return row
 

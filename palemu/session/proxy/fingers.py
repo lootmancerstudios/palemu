@@ -86,7 +86,10 @@ class FingersMixin:
         return True
 
     def fingers_lost(self) -> None:
-        """The HWC let go of every touch (a cancel, its wl_touch released): forget ours."""
+        """The HWC let go of every touch (a cancel, its wl_touch released): forget ours, and tell the
+        devices that follow, and a macro being recorded."""
+        for tid in self.fingers.values():
+            self.capture_touch("up", "f{}".format(tid))
         self.fingers = {}
         self.fingers_moved = False
 

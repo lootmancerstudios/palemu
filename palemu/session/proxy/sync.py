@@ -107,10 +107,10 @@ class SyncMixin:
 
     def _sync_key(self, code: int, pressed: bool) -> None:
         kb, w = self.keyboard, self.window
-        if not kb:
-            return
         # Android takes keys only with focus: a follower's window has none, so it gets it for the key
         focused = self.kbd_focus is not None
+        if not kb or not focused and (not w or w.closing):
+            return
         if not focused:
             self.to_client(msg(kb, P.WL_KEYBOARD_EV_ENTER, "uoa", self.last_serial, w.surface, b""))
         self.to_client(msg(kb, P.WL_KEYBOARD_EV_KEY, "uuuu", self.last_serial, now_ms(), code, int(pressed)))

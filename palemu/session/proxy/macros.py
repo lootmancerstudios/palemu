@@ -150,9 +150,12 @@ class MacroMixin:
         play = self.mac_play
         if not play:
             return                   # macro_due may be a message's time ("Saved"): it stays
+        self._macro_ended(play)
+
+    def _macro_ended(self, play: dict) -> None:
+        self._macro_let_go(play)     # while it still counts as playing: the group hears of it too
         self.mac_play = self.macro_due = None
         self.emit("macro running 0")
-        self._macro_let_go(play)
         self._macro_state()
         self.overlay_changed()
 
@@ -203,11 +206,7 @@ class MacroMixin:
             self.macro_due = (play["start"],)
             self.overlay_changed()
         else:
-            self.mac_play = self.macro_due = None
-            self.emit("macro running 0")
-            self._macro_let_go(play)
-            self._macro_state()
-            self.overlay_changed()
+            self._macro_ended(play)
         self.fingers_frame()
         return True
 
@@ -221,7 +220,7 @@ class MacroMixin:
     # -- from the control socket, and to the Macros window ------------------------------------
 
     def macro_command(self, words: list) -> None:
-        """`macro record`, `macro stop`, `macro play <id> [loop]`."""
+        """`macro record`, `macro stop`, `macro play <id> [loop | how many times]`."""
         if words == ["record"]:
             self.macro_record_start()
         elif words == ["stop"]:
@@ -229,7 +228,10 @@ class MacroMixin:
                 self._macro_stop_recording()
             self.macro_stop()
         elif len(words) in (2, 3) and words[0] == "play" and ms.ID_RE.fullmatch(words[1]):
-            self.macro_play(words[1], repeat=0 if words[2:] == ["loop"] else None)
+            times = "".join(words[2:])
+            count = int(times) if times.isascii() and times.isdigit() else 0
+            repeat = 0 if times == "loop" else count if 0 < count <= ms.MAX_REPEAT else None
+            self.macro_play(words[1], repeat=repeat)
 
     def _macro_state(self, saved: Optional[str] = None) -> None:
         """What is recording or playing, for the Macros window: written only beside a live

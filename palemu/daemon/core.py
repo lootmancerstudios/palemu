@@ -39,12 +39,20 @@ class CoreMixin:
             raise Error("instance #{} belongs to another user".format(inst.id), "AccessDenied")
 
     def all_instances(self) -> list:
+        """Every device whose settings can be read, with an owner. A broken one is left out, so it
+        can't take the others down with it; its files and its number stay as they are."""
         out = []
         for iid in list_ids():
             try:
-                out.append(Instance.load(iid))
+                inst = Instance.load(iid)
+                inst.owner_uid          # KeyError: none recorded
             except Exception as e:  # noqa: BLE001
-                log.warning("skipping broken instance %s: %s", iid, e)
+                if self.broken.get(iid) != str(e):      # once: List comes round every few seconds
+                    self.broken[iid] = str(e)
+                    log.error("skipping broken instance %s: %r", iid, e)
+                continue
+            self.broken.pop(iid, None)
+            out.append(inst)
         return out
 
     def check_android(self, android: str, settings: dict) -> None:

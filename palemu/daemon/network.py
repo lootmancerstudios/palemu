@@ -6,11 +6,13 @@ under a running dnsmasq breaks its DHCP socket. dnsmasq runs as a transient
 systemd unit (without systemd: daemonized, found by its pidfile) so restarting
 the daemon does not take networking down.
 """
+import errno
 import ipaddress
 import json
 import os
 import shutil
 import signal
+import socket
 import threading
 import time
 from typing import Callable, Optional
@@ -22,6 +24,7 @@ from ..netconfig import (NetConfig, dhcp_hosts_text, etc_hosts_text, firewall_bl
 from .util import log, run
 
 DNSMASQ_UNIT = "palemu-dnsmasq.service"
+DNS_PORT = 53
 
 
 def dnsmasq_pid() -> Optional[int]:
@@ -70,6 +73,20 @@ def nft_ruleset() -> Optional[dict]:
         return json.loads(r.stdout) if r.returncode == 0 else None
     except ValueError:
         return None
+
+
+def dns_port_taken(addr: str) -> bool:
+    """Is there a DNS server that keeps our dnsmasq from listening on addr (one listening on every
+    address does)? Tried as dnsmasq itself binds; anything but "in use" is left to dnsmasq."""
+    for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+        with socket.socket(socket.AF_INET, kind) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((addr, DNS_PORT))
+            except OSError as e:
+                if e.errno == errno.EADDRINUSE:
+                    return True
+    return False
 
 
 class Network:
@@ -186,6 +203,12 @@ class Network:
             with open(paths.NET_ENV_FILE, "w") as f:  # lets uninstall.sh tear down a custom setup
                 f.write(self.cfg.env_file_text())
             run(["sh", paths.NET_SCRIPT, "setup"], env=self._rules_env())
+            # under systemd nothing else tells: the unit starts, and dnsmasq then ends on its own
+            if dns_port_taken(str(self.cfg.gateway)):
+                raise RuntimeError(
+                    "port 53 is in use by another DNS server on this PC (Pi-hole, AdGuard Home, dnsmasq…), so "
+                    "devices would have no network. Set it to listen on its own addresses only, not on all of them "
+                    "(dnsmasq: bind-interfaces), or stop it; devices need port 53 on {}".format(self.cfg.gateway))
             self._dnsmasq_start()
             self.sync_firewall()
 
@@ -217,7 +240,8 @@ class Network:
         Rewritten in place: a new file would lose its owner, ACLs and SELinux label, and can't
         replace a bind-mounted /etc/hosts."""
         try:
-            with open("/etc/hosts", "r+") as f:
+            # its other lines are the admin's, in whatever encoding: kept byte for byte
+            with open("/etc/hosts", "r+", encoding="utf-8", errors="surrogateescape") as f:
                 old = f.read()
                 new = etc_hosts_text(old, entries)
                 if new != old:

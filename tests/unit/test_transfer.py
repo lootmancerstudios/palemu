@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import gzip
 import io
 import json
 import os
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -332,6 +334,40 @@ class ExtrasTest(TempDirs):
         self.assertEqual(cli.merge_extras(back), (1, 0))                    # "Daily" is already here
         self.assertEqual(cli.merge_extras(back), (0, 0))
         self.assertEqual(len([m for m in ms.list_all() if m.name == "Daily"]), 1)
+
+
+
+class CutShortTest(TempDirs):
+    """A device file that isn't all there never becomes a device, wherever it was cut."""
+
+    def tar(self, end=True):
+        members = [entry("data/a", data=b"1" * 700), entry("data/b", data=b"2" * 700)]
+        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive(members)))) as tf:
+            stop = tf.getmembers()[-1].offset       # right before the last file: an end like any other
+        raw = gzip.decompress(archive(members))
+        return raw if end else raw[:stop]
+
+    def packed(self, raw):
+        yield gzip.compress(raw)
+        if shutil.which("zstd"):
+            yield subprocess.run(["zstd", "-qc"], input=raw, stdout=subprocess.PIPE, check=True).stdout
+
+    def test_cut_between_two_files(self):
+        for data in self.packed(self.tar(end=False)):
+            with self.assertRaisesRegex(tr.TransferError, "its end is missing"):
+                self.extract(data)
+        for data in self.packed(self.tar()):
+            self.extract(data)
+
+    def test_cut_inside_a_file(self):
+        with self.assertRaisesRegex(tr.TransferError, "is damaged"):
+            self.extract(gzip.compress(self.tar(end=False)[:-600]))
+
+    @unittest.skipUnless(shutil.which("zstd"), "needs zstd")
+    def test_damage_only_zstd_can_see(self):
+        whole = subprocess.run(["zstd", "-qc"], input=self.tar(), stdout=subprocess.PIPE, check=True).stdout
+        with self.assertRaisesRegex(tr.TransferError, "zstd can't read all of it"):
+            self.extract(whole + b"not zstd's")
 
 
 if __name__ == "__main__":
