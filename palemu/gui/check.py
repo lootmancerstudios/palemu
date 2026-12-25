@@ -12,6 +12,7 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from . import reporting  # noqa: E402
 from .backend import cli_argv  # noqa: E402
 from .rootcmd import pkexec  # noqa: E402
+from .widgets import notice  # noqa: E402
 
 LINE_RE = re.compile(r"^  \[(ok|!!|--)\]\s+(.*)$")
 ICONS = {"!!": ("dialog-warning-symbolic", "warning"), "--": ("dialog-information-symbolic", "dim-label"),
@@ -45,9 +46,9 @@ def summary(found: list) -> tuple:
 class CheckDialog(Adw.Dialog):
     """Runs the check when it opens. run: backend.run_cli."""
 
-    def __init__(self, run: Callable, toast: Callable[[str], None]):
+    def __init__(self, run: Callable):
         super().__init__(title="Check This Computer", content_width=560, content_height=620)
-        self.run_cli, self.toast = run, toast
+        self.run_cli = run
         self.again = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Check again")
         self.again.connect("clicked", lambda *_: self.check())
         report = Gtk.Button(label="Save Report…")
@@ -97,12 +98,15 @@ class CheckDialog(Adw.Dialog):
         return row
 
     def allow(self) -> None:
+        def failed(why):            # not a toast: those are the main window's, behind this dialog
+            notice(self, "Could not open your firewall", why)
+
         def done(status, out):
             if status is None:
                 return              # the password prompt was cancelled
             if status:
-                self.toast("Could not open your firewall: " + (out.strip().splitlines() or ["no reason given"])[-1])
+                failed((out.strip().splitlines() or ["no reason given"])[-1])
             self.check()
         error = pkexec(cli_argv("firewall", "allow"), done)
         if error:
-            self.toast("Could not open your firewall: " + error)
+            failed(error)

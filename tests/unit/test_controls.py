@@ -9,7 +9,7 @@ from palemu import controlmap as cm
 from palemu.daemon.rotation import passed_lines
 from palemu.session import wlproto as P
 from palemu.session.wlproto import msg, parse
-from tests.unit.test_proxy import KBD, LSUB, PTR, S, SEAT, V0, XS, Harness, args, fixed, wp
+from tests.unit.test_proxy import KBD, LSUB, PTR, REG, S, SEAT, V0, XS, Harness, args, fixed, wp
 
 TOUCH = 40
 SPACE, W, A, D, F12 = 57, 17, 30, 32, 88
@@ -114,6 +114,46 @@ class ControlsBase(unittest.TestCase):
             out += parse(bytes(self.h.s2c.out))
             self.h.s2c.out.clear()
         return out
+
+
+class PointerReplacedTest(ControlsBase):
+    """The HWC gets a new wl_pointer (a mouse plugged in again): aiming locks that one."""
+    REL, LOCK = "zwp_relative_pointer_manager_v1", "zwp_pointer_constraints_v1"
+
+    def setUp(self):
+        super().setUp()
+        self.h.ev(msg(REG, P.WL_REGISTRY_EV_GLOBAL, "usu", 31, self.REL, 1),
+                  msg(REG, P.WL_REGISTRY_EV_GLOBAL, "usu", 32, self.LOCK, 1))
+        self.use(cm.Control("aim", 0.6, 0.4, key=BTN_RIGHT, mode="toggle", r=0.3))
+
+    def aim(self, pointer):
+        """The pointers what aiming made was made for."""
+        h = self.h
+        h.ev(msg(pointer, P.WL_POINTER_EV_ENTER, "uoff", 6, S, fixed(100.0), fixed(100.0)))
+        h.server_out()
+        h.ev(msg(pointer, P.WL_POINTER_EV_BUTTON, "uuuu", 7, 0, BTN_RIGHT, 1))
+        out, mine = h.server_out(), h.s.my_globals
+        return ([args(p, "no")[1] for o, op, p in out if (o, op) == (mine[self.REL], 1)]
+                + [args(p, "noo")[2] for o, op, p in out if (o, op) == (mine[self.LOCK], 1)])
+
+    def replaced(self, new, *events):
+        s = self.h.s
+        old = [s.ctl_relative, s.ctl_lock]
+        self.h.ev(*events)
+        out = self.h.server_out() + self.h.req(msg(SEAT, P.WL_SEAT_GET_POINTER, "n", new))
+        self.assertEqual(sorted(o for o, op, p in out if o in old and op == 0), sorted(old))
+        s.controls_release()
+        self.assertEqual(self.aim(new), [new, new])
+
+    def test_the_old_one_is_gone_first(self):
+        self.assertEqual(self.aim(PTR), [PTR, PTR])
+        self.replaced(PTR, msg(1, P.WL_DISPLAY_EV_DELETE_ID, "u", PTR))      # its id is used again
+
+    def test_the_new_one_comes_first(self):
+        self.aim(PTR)
+        self.replaced(45)
+        self.h.ev(msg(1, P.WL_DISPLAY_EV_DELETE_ID, "u", PTR))
+        self.assertIsNotNone(self.h.s.ctl_lock)                              # the new one's stays
 
 
 class SwitchingWindowsTest(ControlsBase):
@@ -392,6 +432,26 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual(h.events[-1], "controls saved default")
         self.addCleanup(os.unlink, cm.profile_path("default"))
         self.assertEqual([c.to_json() for c in cm.load("default")], [c.to_json() for c in h.s.ctl_profile])
+
+    def test_saved_for_the_app_it_was_opened_on(self):
+        """Another app may come to the front meanwhile: its controls are its own."""
+        h = self.h
+        other = [cm.Control("tap", 0.1, 0.1, key=W)]
+        cm.save("com.game.b", other)
+        self.addCleanup(os.unlink, cm.profile_path("com.game.b"))
+        h.s.cfg.app = "com.game.a"
+        h.s.app_changed()
+        h.s.do_action("controls")
+        h.s._overlay_add("tap")
+        h.s._overlay_bind(SPACE)
+        h.s.cfg.app = "com.game.b"
+        h.s.app_changed()
+        h.s._overlay_save()
+        self.addCleanup(os.unlink, cm.profile_path("com.game.a"))
+        self.assertEqual(h.events[-1], "controls saved com.game.a")
+        self.assertEqual([c.key for c in cm.load("com.game.a")], [SPACE])
+        self.assertEqual([c.key for c in cm.load("com.game.b")], [W])
+        self.assertEqual((h.s.ctl_name, [c.key for c in h.s.ctl_profile]), ("com.game.b", [W]))
 
     def test_escape_cancels(self):
         h = self.h

@@ -6,6 +6,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 from .. import paths
@@ -131,7 +132,8 @@ def cmd_shell(o, logcat: bool = False) -> None:
 
 def _attach(cmd: list) -> int:
     """Run lxc-attach on our terminal, or, without one, through pipes: it chowns and chmods its
-    stdio, so it never gets the caller's files. Our stdout's mode is put back after."""
+    stdio, so it never gets the caller's files. What it says is passed on as it comes (a log never
+    ends). Our stdout's mode is put back after."""
     try:
         mode = stat.S_IMODE(os.fstat(sys.stdout.fileno()).st_mode)
     except OSError:
@@ -139,13 +141,23 @@ def _attach(cmd: list) -> int:
     try:
         if sys.stdin.isatty() and sys.stdout.isatty():
             return subprocess.run(cmd).returncode
-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL if sys.stdin.isatty() else subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        out, err = p.communicate(None if sys.stdin.isatty() else sys.stdin.buffer.read())
-        sys.stdout.buffer.write(out)
         sys.stdout.flush()
-        sys.stderr.buffer.write(err)
-        return p.returncode
+        with_input = not sys.stdin.isatty()
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE if with_input else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            if with_input:              # not waited for: it may never end
+                threading.Thread(target=_give, args=(p,), daemon=True).start()
+            errors = threading.Thread(target=_copy, args=(p.stderr.fileno(), sys.stderr.fileno()), daemon=True)
+            errors.start()
+            if not _copy(p.stdout.fileno(), sys.stdout.fileno()):
+                return 128 + signal.SIGPIPE     # nobody reads on (`| head`): a log would run for ever
+            code = p.wait()
+            errors.join(1)
+            return code
+        finally:
+            if p.poll() is None:
+                p.kill()
     except KeyboardInterrupt:
         return 130
     finally:
@@ -154,6 +166,24 @@ def _attach(cmd: list) -> int:
                 os.fchmod(sys.stdout.fileno(), mode)
             except OSError:
                 pass
+
+
+def _copy(src: int, dst: int) -> bool:
+    """Everything from one file descriptor to another, as it comes; False if dst was closed."""
+    try:
+        while True:
+            chunk = os.read(src, 65536)
+            if not chunk:
+                return True
+            while chunk:
+                chunk = chunk[os.write(dst, chunk):]
+    except OSError:
+        return False
+
+
+def _give(p: subprocess.Popen) -> None:
+    _copy(sys.stdin.fileno(), p.stdin.fileno())
+    p.stdin.close()
 
 
 # -- logs -------------------------------------------------------------------------------------

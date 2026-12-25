@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Voice typing (palemu/voice): the download, the choices, the sound and the worker."""
 import array
+import base64
 import io
 import json
 import math
@@ -302,8 +303,24 @@ class CommandLineTest(XdgCase):
         from palemu.cli import parser
         o = parser().parse_args(["voice", "setup", "small"])
         self.assertEqual((o.action, o.model), ("setup", "small"))
-        o = parser().parse_args(["type", "2", "hello", "there", "--enter"])
-        self.assertEqual((o.id, o.text, o.enter), ("2", ["hello", "there"], True))
+
+    def test_type_takes_text_as_it_is_written(self):
+        from palemu.cli import parser
+        from palemu.cli import voice as cv
+        for words, typed, enter in ((["hello", "there", "--enter"], "hello there", "1"),
+                                    (["--enter", "gg"], "gg", "1"), (["-x"], "-x", "0"),
+                                    (["-5 or --less"], "-5 or --less", "0"),
+                                    (["--", "-x", "--enter"], "-x", "1")):
+            with self.subTest(words=words), mock.patch.object(cv, "send_control") as send:
+                o = parser().parse_args(["type", "2"] + words)
+                o.fn(o)
+                iid, line = send.call_args.args
+                _type, data, enter_sent = line.split()
+                self.assertEqual((iid, base64.b64decode(data).decode(), enter_sent), ("2", typed, enter))
+        for words in ([], ["--enter"]):
+            with self.subTest(words=words), self.assertRaises(SystemExit):
+                o = parser().parse_args(["type", "2"] + words)
+                o.fn(o)
 
 
 if __name__ == "__main__":

@@ -206,6 +206,53 @@ class ShutdownTest(unittest.TestCase):
         session.daemon.stop.assert_not_called()
 
 
+    def test_a_signal_ends_the_session_whatever_the_stop_says(self):
+        session = self.session()
+        session.daemon.stop.side_effect = ValueError("odd answer")
+        with self.assertLogs(main.log, "WARNING"):
+            self.assertTrue(session.on_signal())
+        session.loop.quit.assert_called_once_with()
+
+    def test_a_recording_is_finished_while_android_still_runs(self):
+        session = self.session()
+        calls = mock.Mock()
+        session.stop_recording, session.daemon = calls.recording, calls.daemon
+        session.rec = {"video": None}
+        session.on_signal()
+        self.assertEqual([c[0] for c in calls.method_calls], ["recording", "daemon.stop"])
+
+
+class ProxyEventTest(unittest.TestCase):
+    """One event that fails is told, and the ones after it are still heard."""
+
+    def heard(self, *events):
+        session = main.Session.__new__(main.Session)
+        session.iid, session.stopping, session.proxy_buf = "1", False, b""
+        session.proxy_fd, w = os.pipe()
+        self.addCleanup(os.close, session.proxy_fd)
+        os.write(w, "".join(e + "\n" for e in events).encode())
+        os.close(w)
+        session.window_focus = self.focus = mock.Mock(side_effect=OSError("no sound server"))
+        session.screenshot = mock.Mock(side_effect=PermissionError(13, "Permission denied", "/home/u/Pictures"))
+        session.open_macros_app = self.macros = mock.Mock()
+        with mock.patch.object(window, "notify") as notify, self.assertLogs(main.log, "ERROR") as logs:
+            self.assertIs(session.on_proxy(session.proxy_fd, None), True)       # GLib keeps the watch
+        self.assertIn("Traceback", logs.output[0])
+        return notify
+
+    def test_a_button_that_fails_is_told_and_the_next_one_works(self):
+        notify = self.heard("action screenshot", "action macros")
+        self.macros.assert_called_once_with()
+        summary, body, _icon = notify.call_args.args
+        self.assertEqual(summary, "Screenshot failed")
+        self.assertIn("Permission denied", body)
+
+    def test_what_the_user_didn_t_do_is_only_logged(self):
+        notify = self.heard("focus 1", "action macros")
+        self.macros.assert_called_once_with()
+        notify.assert_not_called()
+
+
 class BootWatchTest(unittest.TestCase):
     def make(self):
         from unittest import mock

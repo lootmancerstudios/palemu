@@ -15,7 +15,7 @@ import time
 from gi.repository import GLib
 
 from .. import paths, stock
-from ..instance import ACTIVE, Instance, list_ids
+from ..instance import ACTIVE, ID_RE, Instance, list_ids
 from . import binder, cast, container, images, rootfs, stockguard, storage
 from .util import active_ids, log, lxc_state, open_file_beneath
 
@@ -47,26 +47,32 @@ class WatcherMixin:
         try:
             up = active_ids()
             for iid in list_ids():
-                if iid in self.transient or iid in self.stopping_by_us:
-                    continue
-                # only the daemon starts containers, and it records their state itself; one lxc-ls
-                # for all still corrects a STOPPED recorded from a failed lxc-info
-                if self.known.get(iid) == "STOPPED" and iid not in up:
-                    continue
-                st = lxc_state(iid)
-                # act on where a container lands: a STOPPING caught on the way would hide a
-                # RUNNING -> STOPPED (an Android reboot) from _on_observed
-                if st not in ACTIVE + ("STOPPED",):
-                    continue
-                if self.known.get(iid) != st:
-                    GLib.idle_add(self._on_observed, iid, st)
-                if st == "RUNNING":
-                    self._share_tick(iid)
-                elif st == "STOPPED":
-                    self.shares.forget(iid)
+                try:
+                    self._watch_one(iid, up)
+                except Exception:  # noqa: BLE001 - the other devices are still watched
+                    log.exception("%s: state watcher", iid)
             self._cast_tick(up)
         except Exception:  # noqa: BLE001 - a failed lxc-info (fork under memory pressure) must not end the watcher
             log.exception("state watcher")
+
+    def _watch_one(self, iid: str, up: set) -> None:
+        if iid in self.transient or iid in self.stopping_by_us:
+            return
+        # only the daemon starts containers, and it records their state itself; one lxc-ls
+        # for all still corrects a STOPPED recorded from a failed lxc-info
+        if self.known.get(iid) == "STOPPED" and iid not in up:
+            return
+        st = lxc_state(iid)
+        # act on where a container lands: a STOPPING caught on the way would hide a
+        # RUNNING -> STOPPED (an Android reboot) from _on_observed
+        if st not in ACTIVE + ("STOPPED",):
+            return
+        if self.known.get(iid) != st:
+            GLib.idle_add(self._on_observed, iid, st)
+        if st == "RUNNING":
+            self._share_tick(iid)
+        elif st == "STOPPED":
+            self.shares.forget(iid)
 
     def _cast_tick(self, up) -> None:
         """The relay runs while a running device has Cast on, and the firewall lets those devices
@@ -202,27 +208,52 @@ class WatcherMixin:
             binder.ensure_binderfs(stock.make_args(paths.STATE_DIR, paths.STATE_DIR + "/none.cfg"))
         except Exception as e:  # noqa: BLE001
             log.warning("binder setup: %s", e)
+        self._finish_deletions()
         active = False
-        for inst in self.all_instances():
-            if inst.cfg["instance"].get("incomplete") == "true":
-                log.warning("%s: removing it: its clone didn't finish", inst.id)
-                try:
-                    storage.delete_instance_files(inst)
-                except OSError as e:
-                    log.error("%s: %s", inst.id, e)
-                continue
-            active = self._reconcile_one(inst) or active
-        if active:
+        whole = {inst.id: inst for inst in self.all_instances()}
+        for iid in list_ids():
             try:
+                if iid in whole:
+                    active = self._reconcile_one(whole[iid]) or active
+                    continue
+            except Exception:  # noqa: BLE001 - the daemon must come up for the other devices
+                log.exception("%s: taking stock of it failed", iid)
+            active = lxc_state(iid) != "STOPPED" or active      # it may be running: keep the network
+        try:
+            if active:
                 self.net.ensure_up(self.hosts())
-            except Exception as e:  # noqa: BLE001
-                log.error("network: %s", e)
-        else:
-            self.net.ensure_down()
+            else:
+                self.net.ensure_down()
+        except Exception as e:  # noqa: BLE001
+            log.error("network: %s", e)
         self.refresh_names()
+
+    def _finish_deletions(self) -> None:
+        """Remove what is left of devices whose deletion was cut short (storage.delete_mark). A
+        folder without an instance.cfg and without that mark is only told of: it may hold someone's
+        data. An empty one (a create the disk had no room for) goes, and frees its number."""
+        names = os.listdir(paths.INSTANCES_DIR)
+        for iid in sorted({n[:-len(storage.DELETE_MARK)] if n.endswith(storage.DELETE_MARK) else n for n in names}):
+            d = os.path.join(paths.INSTANCES_DIR, iid)
+            try:
+                if not ID_RE.fullmatch(iid):
+                    continue
+                if os.path.exists(storage.delete_mark(iid)):
+                    log.warning("%s: finishing its deletion", iid)
+                    storage.delete_instance_files(Instance(iid))
+                elif os.path.isdir(d) and not os.listdir(d):
+                    os.rmdir(d)
+                elif os.path.isdir(d) and not os.path.isfile(os.path.join(d, "instance.cfg")):
+                    log.warning("%s has no instance.cfg: it isn't a device any more, but its files are left alone", d)
+            except Exception as e:  # noqa: BLE001 - tried again at the next start
+                log.error("%s: %s", iid, e)
 
     def _reconcile_one(self, inst: Instance) -> bool:
         """Adopt or clean up one instance; True if its container may be running."""
+        if inst.cfg["instance"].get("incomplete") == "true":
+            log.warning("%s: removing it: its clone didn't finish", inst.id)
+            storage.delete_instance_files(inst)
+            return False
         st = lxc_state(inst.id)
         if st == "UNKNOWN":
             # neither adopted nor cleaned up: the watcher settles it once lxc-info answers
@@ -232,6 +263,9 @@ class WatcherMixin:
         if st in ACTIVE:
             log.info("%s: adopting running container", inst.id)
             self.start_helper(inst)
+            if container.boot_pending(inst):        # what follows its boot went with the old daemon
+                container.follow_boot(inst)
+                self._after_start(inst)
             if inst.index == 0 and not paths.systemd_booted():
                 try:
                     stockguard.hold_stock()      # the old daemon's hold went with it

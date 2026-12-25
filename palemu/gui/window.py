@@ -22,11 +22,14 @@ from .uninstall import UNINSTALL_SCRIPT, UninstallMixin  # noqa: E402
 from .updatebar import UpdateMixin  # noqa: E402
 from .widgets import toast  # noqa: E402
 
-# The instance list's rows scroll inside a card; plain lists would draw the view's colour over it
-CSS = ".instances list { background: none; }"
+# The instance list's rows scroll inside a card; plain lists would draw the view's colour over it,
+# and a line under the last row, just above the card's edge
+CSS = """.instances list { background: none; }
+.instances list > row:last-child { border-bottom: none; }"""
 DEFAULT_SIZE = (720, 560)
 MAX_OPEN_HEIGHT = 800       # the window opens as tall as its list, up to this
 MAX_WIDTH = 1200
+NARROW = "max-width: 560sp"     # the rows leave out the disk use and the limits
 TICK_S = 5
 LIST_TIMEOUT_S = 30
 
@@ -40,6 +43,7 @@ class MainWindow(ActionsMixin, UninstallMixin, UpdateMixin, Adw.ApplicationWindo
         self.rows = {}
         self.instances = []
         self.busy = set()
+        self.narrow = False
         self.backend = Backend(self.refresh)
         css = Gtk.CssProvider()
         css.load_from_string(CSS)
@@ -54,6 +58,11 @@ class MainWindow(ActionsMixin, UninstallMixin, UpdateMixin, Adw.ApplicationWindo
         view.add_top_bar(self.update_banner())
         view.set_content(self.toasts)
         self.set_content(view)
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(NARROW))
+        narrow.connect("apply", lambda _b: self._set_narrow(True))
+        narrow.connect("unapply", lambda _b: self._set_narrow(False))
+        self.add_breakpoint(narrow)
+        self.set_size_request(360, 300)         # what a window with a breakpoint has to say
         self.refresh()
         GLib.timeout_add_seconds(TICK_S, self._tick)
         self.connect("notify::suspended", lambda *_: self.is_suspended() or self.refresh())
@@ -227,7 +236,14 @@ class MainWindow(ActionsMixin, UninstallMixin, UpdateMixin, Adw.ApplicationWindo
             if info["id"] == "0":
                 self.stock_group.add(row)
             else:
-                self.list.append(row)
+                # a new device takes the lowest free number, which may be before others; the empty row is first
+                self.list.insert(row, 1 + sum(1 for i in self.instances if i["id"] != "0"
+                                              and int(i["index"]) < int(info["index"])))
+
+    def _set_narrow(self, on: bool) -> None:
+        self.narrow = on
+        for row in self.rows.values():
+            row.update(row.info)
 
     def dot(self, state: str) -> str:
         """The state dot's markup."""

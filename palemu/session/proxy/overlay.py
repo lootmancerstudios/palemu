@@ -47,6 +47,7 @@ class OverlayMixin:
         self.ovl_hints = True        # show where the controls are while playing
         self.ctl_editing = False
         self.ovl_edit = []           # the controls being edited (a copy until saved)
+        self.ovl_app = ""            # the app they are for, "" for every app: another may come up meanwhile
         self.ovl_sel = None          # index of the selected one
         self.ovl_drag = None         # (index, "start" | "end", dx, dy) while dragging
         self.ovl_hover = None        # the palette button under the pointer
@@ -130,7 +131,7 @@ class OverlayMixin:
             self.controls_release()
             self.ovl_edit = copy.deepcopy(self.ctl_profile)
             self.ovl_sel = self.ovl_drag = None
-            app = self.cfg.app if cm.valid_name(self.cfg.app or "") else ""
+            app = self.ovl_app = self.cfg.app if cm.valid_name(self.cfg.app or "") else ""
             self.ovl_msg = "Controls for {}{}".format(
                 app or "every app", " (new: starts from the default)" if app and self.ctl_name != app else "")
         self.ctl_editing = on
@@ -139,15 +140,14 @@ class OverlayMixin:
         self.overlay_changed()
 
     def _overlay_save(self) -> None:
-        name = self.cfg.app if cm.valid_name(self.cfg.app or "") else cm.DEFAULT_PROFILE
+        name = self.ovl_app or cm.DEFAULT_PROFILE
         try:
             cm.save(name, self.ovl_edit)
         except (OSError, cm.ProfileError) as e:
             self.ovl_msg = "Couldn't save: {}".format(e)
             self.overlay_changed()
             return
-        self.ctl_name, self.ctl_profile = name, self.ovl_edit
-        self._controls_index()
+        self.controls_load()         # of the app in front now
         self.ctl_on = True
         self.emit("controls saved " + name)
         self.overlay_edit(False)
@@ -219,7 +219,7 @@ class OverlayMixin:
 
     def _overlay_macros(self) -> list:
         """The macros a macro control here can play: this app's and those for any app, by name."""
-        app = self.cfg.app or None
+        app = self.ovl_app or None
         return sorted((m for m in ms.list_all() if not m.error and m.events and m.app in (None, app)),
                       key=lambda m: (m.name.lower(), m.id))
 

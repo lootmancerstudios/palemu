@@ -14,6 +14,7 @@ private address (palemu-net.sh). For the devices with the "cast" setting on, thi
 
 The mDNS reading is the little the relay needs (RFC 6762, RFC 1035 names with compression).
 """
+import errno
 import ipaddress
 import json
 import select
@@ -215,13 +216,19 @@ class CastRelay:
         s.bind(("", PORT))
         s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)     # as mDNS requires
         s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
-        for addr in [self.bridge_addr] + self.homes():
-            try:
-                s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
-                             socket.inet_aton(GROUP) + socket.inet_aton(addr))
-            except OSError as e:
-                log.warning("cast: can't listen on %s: %s", addr, e)
+        self._listen(s, self.homes())
         return s
+
+    def _listen(self, sock: socket.socket, homes: list) -> None:
+        """Hear the devices' network and the home networks. Asked again before each question: a
+        network can come later (Wi-Fi after the start, a dock)."""
+        for addr in [self.bridge_addr] + homes:
+            try:
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                                socket.inet_aton(GROUP) + socket.inet_aton(addr))
+            except OSError as e:
+                if e.errno != errno.EADDRINUSE:         # that one is heard already
+                    log.warning("cast: can't listen on %s: %s", addr, e)
 
     def _run(self) -> None:
         while not self.stop_now.is_set():
@@ -236,7 +243,9 @@ class CastRelay:
         if self.ask_now.is_set() or self.last_query is None or now - self.last_query >= QUERY_EVERY_S:
             self.ask_now.clear()
             self.last_query = now
-            for addr in self.homes():
+            homes = self.homes()
+            self._listen(self.sock, homes)
+            for addr in homes:
                 self._send(addr, query())
         self._expire(now)
         ready, _, _ = select.select([self.sock], [], [], wait)

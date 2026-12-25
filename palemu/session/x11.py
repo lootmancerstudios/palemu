@@ -14,6 +14,13 @@ NET_WM_STATE_TOGGLE = 2
 XRES_CLIENT_ID_PID_MASK = 1 << 1
 
 
+@ctypes.CFUNCTYPE(ctypes.c_int, _P, _P)
+def _on_error(_display, _event) -> int:
+    """libX11 ends the process on any error, and a window can close between listing it and asking
+    about it: the call that asked fails instead."""
+    return 0
+
+
 class _ClientMessage(ctypes.Structure):
     _fields_ = [("type", ctypes.c_int), ("serial", _UL), ("send_event", ctypes.c_int), ("display", _P),
                 ("window", _UL), ("message_type", _UL), ("format", ctypes.c_int), ("data", _L * 5)]
@@ -43,6 +50,8 @@ class Display:
         x.XChangeProperty.argtypes = [_P, _UL, _UL, _UL, ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
         x.XSendEvent.argtypes = [_P, _UL, ctypes.c_int, _L, ctypes.POINTER(_Event)]
         x.XFree.argtypes, x.XFlush.argtypes, x.XCloseDisplay.argtypes = [_P], [_P], [_P]
+        x.XSetErrorHandler.argtypes, x.XSetErrorHandler.restype = [type(_on_error)], _P
+        x.XSetErrorHandler(_on_error)
         self.dpy = x.XOpenDisplay(None)
         if not self.dpy:
             raise OSError("can't open the X display")

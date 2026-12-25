@@ -162,17 +162,25 @@ class Instance:
 
     @classmethod
     def load(cls, iid, path: Optional[str] = None) -> "Instance":
+        """FileNotFoundError if there is none; ValueError if its file is damaged (empty after a
+        power cut, say): every device has its number in it."""
         cfg = configparser.ConfigParser(interpolation=None)
         p = path or os.path.join(paths.instance_dir(validate_id(iid)), "instance.cfg")
-        if not cfg.read(p):
-            raise FileNotFoundError("instance #{} does not exist".format(iid))
-        return cls(iid, cfg)
+        try:
+            if not cfg.read(p):
+                raise FileNotFoundError("instance #{} does not exist".format(iid))
+            inst = cls(iid, cfg)
+            if not 0 <= inst.index <= MAX_INDEX:
+                raise ValueError("index")
+        except (configparser.Error, KeyError, ValueError) as e:
+            raise ValueError("the settings of instance #{} are damaged ({})".format(iid, p)) from e
+        return inst
 
     def save(self, path: Optional[str] = None) -> None:
         text = io.StringIO()
         self.cfg.write(text)
         # 0644: the CLI reads binder names/protocols from it
-        files.write_atomic(path or self.cfg_path, text.getvalue(), 0o644, makedirs=True)
+        files.write_atomic(path or self.cfg_path, text.getvalue(), 0o644, makedirs=True, durable=True)
 
     def info(self) -> dict:
         """Flat string dict for D-Bus / CLI display."""

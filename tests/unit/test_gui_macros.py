@@ -52,6 +52,32 @@ class MacrosWindowTest(unittest.TestCase):
         self.assertEqual(ms.load(new.id).name, "Daily rewards")
         self.assertEqual(self.rows(win)[0], ("ActionRow", "Daily rewards"))
 
+    def test_a_name_half_typed_stays_when_the_list_is_made_again(self):
+        m = ms.Macro([(0, ["up", "p"])], name="25 Nov 10:42", created="1")
+        ms.save(m)
+        win = gm.MacrosWindow("3", "Rom #3")
+        self.addCleanup(win.destroy)
+        win.renaming = m.id
+        win.refresh()
+        win.rows[0].set_text("Daily rew")
+        win.refresh()
+        self.assertEqual(self.rows(win), [("EntryRow", "Daily rew")])
+        win.on_renamed(m, "Daily rewards")
+        win.renaming = m.id                 # named again later: from its name now
+        win.refresh()
+        self.assertEqual(self.rows(win), [("EntryRow", "Daily rewards")])
+
+    def test_a_refused_change_is_told_in_the_dialog_which_stays(self):
+        m = ms.Macro([(0, ["up", "p"])], name="A")
+        ms.save(m)
+        dlg = gm.EditDialog(m, mock.Mock())
+        dlg.name.set_text("")
+        with mock.patch.object(dlg, "close") as close:
+            dlg._on_submit(None)
+        close.assert_not_called()
+        self.assertTrue(dlg.message.get_revealed())
+        self.assertIn("a name is", dlg.message.get_title())
+
     def test_recording_shows_stop_and_the_playing_row_a_stop_button(self):
         m = ms.Macro([(0, ["up", "p"])], name="Loop", created="1")
         ms.save(m)

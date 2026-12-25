@@ -150,6 +150,48 @@ class ScreenTest(unittest.TestCase):
             dev.ascii_input_text("héllo")
 
 
+class MacroToolsTest(unittest.TestCase):
+    def setUp(self):
+        self.d, self.sent = devices(), []
+        self.d.send = lambda iid, line: self.sent.append(line)
+        self.tools = mt.build(self.d)
+        self.m = mt.ms.Macro([(0, ["up", "p"])], name="Mine", repeat=2)
+        mt.ms.save(self.m)
+        self.addCleanup(mt.ms.delete, self.m.id)
+
+    def test_a_repeat_is_for_this_play_only(self):
+        for repeat, line in ((None, ""), (2, ""), (0, " loop"), (5, " 5")):
+            args = {"device": "1", "macro": "Mine"}
+            self.tools["play_macro"][2](args if repeat is None else dict(args, repeat=repeat))
+            self.assertEqual(self.sent.pop(), "macro play " + self.m.id + line)
+        self.assertEqual(mt.ms.load(self.m.id).repeat, 2)
+        with self.assertRaisesRegex(ToolError, "repeat is from"):
+            self.tools["play_macro"][2]({"device": "1", "macro": "Mine", "repeat": -1})
+
+    def test_stopping_when_nothing_records_leaves_the_last_macro_alone(self):
+        with mock.patch.object(mt.windowcontrol, "read_state", return_value={"recording": False, "saved": self.m.id}):
+            with self.assertRaisesRegex(ToolError, "record_macro_start"):
+                self.tools["record_macro_stop"][2]({"device": "1", "name": "Other"})
+        self.assertEqual((self.sent, mt.ms.load(self.m.id).name), ([], "Mine"))
+
+
+class WaitForTest(unittest.TestCase):
+    def wait(self, answers, **args):
+        d, now = devices(), [0.0]
+        d.ui_tree = mock.Mock(side_effect=answers)
+        with mock.patch.object(mt.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(mt.time, "sleep", lambda s: now.__setitem__(0, now[0] + s)):
+            return mt.build(d)["wait_for"][2](dict(args, device="1", text="Play"))
+
+    def test_a_screen_that_cant_be_read_yet_is_looked_at_again(self):
+        found = [{"text": "Play now", "description": ""}]
+        self.assertIn("on screen", str(self.wait([ToolError("no tree"), found])))
+
+    def test_the_time_out_says_why(self):
+        with self.assertRaisesRegex(ToolError, "timed out: no tree"):
+            self.wait(ToolError("no tree"), timeout=3)
+
+
 class AgentLinesTest(unittest.TestCase):
     def test_agent_lines_touch_android_only_from_the_user_s_socket(self):
         h = Harness(zoom="50")

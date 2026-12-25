@@ -14,6 +14,7 @@ import base64
 import binascii
 import logging
 import os
+import queue
 import re
 import shlex
 import threading
@@ -98,6 +99,9 @@ class VoiceMixin:
             self.voice_client.cancel()
 
     def voice_close(self) -> None:
+        if getattr(self, "voice_jobs", None):
+            self.voice_jobs.put(None)
+            self.voice_jobs = None
         if getattr(self, "voice_client", None):
             self.voice_client.close()
             self.voice_client = None
@@ -107,8 +111,23 @@ class VoiceMixin:
         words = ev.split()
         text = unb64(words[2]) if len(words) == 4 else None
         if text:
-            threading.Thread(target=self._voice_type, args=(text, words[3] == "1", False), daemon=True,
+            self._voice_queue(text, words[3] == "1", False)
+
+    def _voice_queue(self, *job) -> None:
+        """Have a text typed (_voice_type's arguments) after those that came before it: two typed
+        at once would mix their letters."""
+        if getattr(self, "voice_jobs", None) is None:
+            self.voice_jobs = queue.SimpleQueue()
+            threading.Thread(target=self._voice_typist, args=(self.voice_jobs,), daemon=True,
                              name="voice-type").start()
+        self.voice_jobs.put(job)
+
+    def _voice_typist(self, jobs) -> None:
+        for job in iter(jobs.get, None):
+            try:
+                self._voice_type(*job)
+            except Exception:  # noqa: BLE001  the next one is typed all the same
+                log.exception("voice typing")
 
     # -- the worker's answers (main loop) -------------------------------------------------------
 
@@ -121,8 +140,7 @@ class VoiceMixin:
             self._voice_to_window("voice say quiet")
         elif isinstance(msg.get("final"), str):
             cfg = getattr(self, "voice_cfg", None) or config.load()
-            threading.Thread(target=self._voice_type, args=(msg["final"], cfg["enter"], cfg["sync"]),
-                             daemon=True, name="voice-type").start()
+            self._voice_queue(msg["final"], cfg["enter"], cfg["sync"])
         elif isinstance(msg.get("error"), str):
             log.warning("voice typing: %s", msg["error"])
             self._voice_to_window("voice say error " + b64(msg["error"][:200]))

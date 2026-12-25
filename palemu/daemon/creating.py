@@ -21,7 +21,7 @@ from ..registry import allocate_index
 from . import images, rootfs, storage, transfer
 from .wallpaper import wallpaper_path
 from .errors import Error
-from .util import log, lxc_state
+from .util import active_ids, log, lxc_state
 
 PROP_PREFIX = "prop:"       # an option or setting that is an Android property
 IMPORT_RESERVE = 2 << 30    # free space an import or a clone leaves on the disk, whatever its size
@@ -133,6 +133,8 @@ class CreateMixin:
             # from here the store's gc sees the instance (should one have removed its set since the
             # pick, its first start fetches the set again)
             with images.lock:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(storage.delete_mark(iid))     # an earlier device's: not this one's
                 inst.save()
             try:
                 rootfs.ensure_dirs(inst, own_data=not fill)
@@ -267,6 +269,10 @@ class CreateMixin:
         inst = Instance.load(iid)
         if lxc_state(iid) != "STOPPED":
             self._stop(iid)
+            # never under a running Android. UNKNOWN: lxc-info can't read a damaged container either
+            st = lxc_state(iid)
+            if st != "STOPPED" and (st != "UNKNOWN" or iid in active_ids()):
+                raise Error("instance #{} didn't stop, so nothing was deleted; try again".format(iid), "Busy")
         self.set_transient(iid, "DELETING")
         self._close_key_fd(iid)
         self.last_close.pop(iid, None)

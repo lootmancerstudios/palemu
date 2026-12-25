@@ -131,15 +131,15 @@ def cgroup_dir(iid: str, root: str = "/sys/fs/cgroup") -> str:
 
 def set_background(iid: str, cpus: str, background: bool, root: str = "/sys/fs/cgroup") -> None:
     """A running device's CPU share: in the background a fifth of the weight and at most half its
-    cores (one at least); back in front, its own limit again. A new start writes a fresh cgroup,
-    so nothing outlives the device's run."""
+    cores (one at least, but never more than its limit); back in front, its own limit again. A new
+    start writes a fresh cgroup, so nothing outlives the device's run."""
     d = cgroup_dir(iid, root)
     try:
         n = float(cpus or 0)
     except ValueError:
         n = 0.0
     if background:
-        quota = max(1.0, n / 2 if n else (os.cpu_count() or 2) / 2)
+        quota = max(min(n, 1.0), n / 2) if n else max(1.0, (os.cpu_count() or 2) / 2)
         cpu_max = "{} {}".format(int(quota * PERIOD), PERIOD)
     else:
         cpu_max = "{} {}".format(max(1000, int(n * PERIOD)), PERIOD) if n else "max {}".format(PERIOD)

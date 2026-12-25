@@ -142,8 +142,11 @@ def title_buttons(width: int) -> list:
     return out
 
 
-def hit_title(x: float, y: float, width: int) -> str:
-    """What of the title bar is at (x, y): a button's action, or "move"."""
+def hit_title(x: float, y: float, width: int) -> Optional[str]:
+    """What of the title bar is at (x, y): a button's action, or "move"; None outside it (a held
+    pointer is told of there too)."""
+    if not (0 <= x < width and 0 <= y < TITLE_H):
+        return None
     for action, x0, x1 in title_buttons(width):
         if x0 <= x < x1:
             return action
@@ -219,7 +222,10 @@ def toolbar_scroll_max(height: int) -> int:
 
 
 def hit_toolbar(x: float, y: float, height: int, scroll: int = 0) -> Optional[str]:
-    """The action of the toolbar button at (x, y), or None."""
+    """The action of the toolbar button at (x, y), or None: also beside the toolbar, where a held
+    pointer is still told of."""
+    if not (0 <= x < TOOLBAR_W and 0 <= y < height):
+        return None
     end = toolbar_end(height)
     for action, y0, y1 in toolbar_layout(height, scroll):
         if action and y0 <= y < y1 and (action in NAV or y < end):

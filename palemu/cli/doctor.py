@@ -9,6 +9,7 @@ from ctypes.util import find_library
 
 from .. import gpu, paths, stock
 from ..client import Daemon, DaemonError
+from ..instance import Instance, list_ids
 from .common import FIREWALL_HINT
 
 # kernel modules some Android versions need: (module, what needs it)
@@ -187,6 +188,38 @@ def kernel_shares(release: str) -> bool:
     return bool(m) and (int(m.group(1)), int(m.group(2))) >= (5, 19)
 
 
+def dns_on_every_address(proc: str = "/proc/net") -> bool:
+    """Whether a DNS server listens on all of this PC's addresses, devices' network included, where
+    ours then can't (daemon/network.py's dns_port_taken)."""
+    for name in ("tcp", "tcp6"):
+        try:
+            with open(os.path.join(proc, name)) as f:
+                rows = [line.split() for line in f][1:]
+        except OSError:
+            continue
+        for row in rows:
+            address, _, port = row[1].partition(":")
+            if port == "0035" and row[3] == "0A" and not address.strip("0"):      # 53, listening
+                return True
+    return False
+
+
+def damaged_devices() -> list:
+    """The numbers of devices whose settings file can't be read: no list shows them."""
+    out = []
+    try:
+        for iid in list_ids():
+            try:
+                Instance.load(iid)
+            except FileNotFoundError:
+                pass                    # deleted meanwhile
+            except Exception:  # noqa: BLE001
+                out.append(iid)
+    except OSError:
+        pass
+    return out
+
+
 def _daemon(r: Report) -> None:
     try:
         info = Daemon().info()
@@ -194,6 +227,9 @@ def _daemon(r: Report) -> None:
         return r.check(False, "", "daemon not reachable: {}".format(e))
     r.check(True, "daemon {} running".format(info["version"]), "")
     r.check(not info["warnings"], "no warnings", info["warnings"])
+    for iid in damaged_devices():
+        r.check(False, "", "device #{0}'s settings are damaged, so it can't be used or listed; its data is still in "
+                           "{1}/{0}".format(iid, paths.INSTANCES_DIR))
     try:
         open_to = ["#" + i["id"] for i in Daemon().list() if i.get("agent") == "on"]
     except DaemonError:
@@ -205,6 +241,9 @@ def _daemon(r: Report) -> None:
     cfg = NetConfig.load()
     bad = cfg.overlapping_routes()
     free = cfg.free_subnet() if bad and cfg.auto else None
+    r.check(not dns_on_every_address(), "port 53 is free for devices' DNS",
+            "another DNS server on this PC (Pi-hole, AdGuard Home, dnsmasq…) holds port 53 on every address: "
+            "devices can't start. Set it to listen on its own addresses only, or stop it")
     r.check(not bad or free, "subnet {} is free".format(info["subnet"]) if not bad else
             "subnet {} is in use; devices move to {} when they next start".format(info["subnet"], free),
             "subnet overlaps: " + ", ".join(bad))

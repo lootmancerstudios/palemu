@@ -1219,6 +1219,8 @@ class ClipboardTest(unittest.TestCase):
         h.server_out()
         done(b"late")
         self.assertEqual(h.server_out(), [])                # a set_selection of a gone source would be fatal
+        self.assertIsNone(h.s.copy_due)                     # nor is anything waited for
+        self.assertFalse(h.s.tick())
 
     def test_new_pc_text_is_reported_once(self):
         events = []

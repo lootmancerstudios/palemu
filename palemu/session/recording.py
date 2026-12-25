@@ -14,6 +14,7 @@ two together, the picture shifted by the difference, into
 ~/Videos/Palemu/<device>/Recording_<date>.mp4.
 """
 import json
+import logging
 import os
 import struct
 import shutil
@@ -29,6 +30,8 @@ from gi.repository import GLib
 from ..instance import Instance
 from . import media
 
+log = logging.getLogger("palemu.session")
+
 RATE, CHANNELS, SAMPLE_BYTES = 48000, 2, 2
 BYTES_PER_S = RATE * CHANNELS * SAMPLE_BYTES
 FEED_STEP_S = 0.02
@@ -38,6 +41,8 @@ AHEAD_S = 0.25              # the stream's samples past real time by more than t
 STOP_TIMEOUT_S = 30
 CHUNK = 1 << 16
 SEGMENT_MAX = 4 << 30       # bytes: three minutes of screen are far less
+EMPTY_BYTES = 4096          # a segment smaller than this has no picture in it (stopped as it began)
+SHORT_S = 0.5               # a joined recording may be this much shorter per segment, no more
 
 
 # -- finding and recording the device's sound -------------------------------------------------
@@ -109,9 +114,14 @@ class AudioFeed(threading.Thread):
                     self.out.write(bytes(due - written))         # nothing playing: silence
                     written = due
                 self.stop.wait(FEED_STEP_S)
+        except OSError as e:            # a full disk: the picture goes on, silent from here
+            log.warning("recording the sound: %s", e)
         finally:
             self._close()
-            self.out.close()
+            try:
+                self.out.close()
+            except OSError:
+                pass
 
     def _open(self) -> None:
         idx = find_stream(self.iid)
@@ -155,10 +165,12 @@ class SegmentReader(threading.Thread):
 
     HEADER = struct.Struct("<4sdQ")
 
-    def __init__(self, iid: str, src: int, work: str):
+    def __init__(self, iid: str, src: int, work: str, on_end=None):
         super().__init__(daemon=True, name="record-video-" + iid)
         self.src, self.work = src, work
+        self.on_end = on_end        # called (in this thread) once no more segments come
         self.segments = []          # [(path, start epoch)]
+        self.error = ""             # why the last one didn't get in whole
 
     def run(self) -> None:
         try:
@@ -175,14 +187,18 @@ class SegmentReader(threading.Thread):
                     while left:
                         data = os.read(self.src, min(CHUNK, left))
                         if not data:
+                            self.error = "the last part didn't arrive whole"
                             return
                         f.write(data)
                         left -= len(data)
                 self.segments.append((path, start))
-        except OSError:
-            return
+        except OSError as e:            # a full disk
+            log.warning("recording the screen: %s", e)
+            self.error = e.strerror or str(e)
         finally:
             os.close(self.src)
+            if self.on_end:
+                self.on_end()
 
     def _read(self, n: int) -> bytes:
         out = b""
@@ -204,11 +220,12 @@ def duration(path: str) -> float:
 
 
 def segment_command(video: str, audio: str, at: float, seconds: float, path: str) -> list:
-    """One segment's picture with the sound from `at` seconds into the recording, as AAC."""
+    """One segment's picture with the sound from `at` seconds into the recording, as AAC. The
+    sound must reach that far (_pad_sound); the picture is never cut to its length."""
     return ["ffmpeg", "-loglevel", "error", "-y", "-nostdin", "-i", video,
             "-ss", "{:.3f}".format(max(0.0, at)), "-t", "{:.3f}".format(seconds),
             "-f", "s16le", "-ar", str(RATE), "-ac", str(CHANNELS), "-i", audio,
-            "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", path]
+            "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", path]
 
 
 def concat_command(listing: str, path: str) -> list:
@@ -222,7 +239,7 @@ class RecordingMixin:
     """One recording at a time per device."""
 
     def recording_init(self) -> None:
-        self.rec = None             # {"video", "audio", "src", "work", "path", "since"} while recording
+        self.rec = None             # {"video", "audio", "work", "path", "since"} while recording
 
     def toggle_recording(self) -> None:
         if self.rec:
@@ -249,14 +266,23 @@ class RecordingMixin:
             notify("Couldn't record", str(e), "dialog-error-symbolic")
             return
         os.close(sink)
-        video = SegmentReader(self.iid, src, work)
+        video = SegmentReader(self.iid, src, work, lambda: GLib.idle_add(self._recording_ended, rec))
         audio = AudioFeed(self.iid, open(os.path.join(work, "audio.raw"), "wb"))
+        rec = {"video": video, "audio": audio, "work": work, "path": path, "since": time.time()}
+        self.rec = rec
         video.start()
         audio.start()
-        self.rec = {"video": video, "audio": audio, "work": work, "path": path, "since": time.time()}
-        self._recording_line("rec {}\n".format(int(self.rec["since"])))
+        self._recording_line("rec {}\n".format(int(rec["since"])))
 
-    def stop_recording(self) -> None:
+    def _recording_ended(self, rec: dict) -> bool:
+        """No more segments come: Android stopped or restarted, or the disk is full. After a stop
+        of the user's it is no longer the recording going on, and there is nothing to do."""
+        if self.rec is rec:
+            log.warning("the recording ended by itself")
+            self.stop_recording(by_itself=True)
+        return False
+
+    def stop_recording(self, by_itself: bool = False) -> None:
         """The daemon finishes the last segment; each segment gets its slice of the sound, and
         they are joined into the recording."""
         from .notices import notify
@@ -264,10 +290,11 @@ class RecordingMixin:
         if not rec:
             return
         self._recording_line("rec 0\n")
-        try:
-            self.daemon.call("StopRecording", self.iid, timeout=30)
-        except Exception:  # noqa: BLE001  the device stopped: its segments are in already
-            pass
+        if not by_itself:
+            try:
+                self.daemon.call("StopRecording", self.iid, timeout=30)
+            except Exception:  # noqa: BLE001  the device stopped: its segments are in already
+                pass
         rec["video"].join(timeout=STOP_TIMEOUT_S)
         rec["audio"].stop.set()
         rec["audio"].join(timeout=5)
@@ -275,6 +302,9 @@ class RecordingMixin:
         try:
             ok, err = _assemble(rec["video"].segments, os.path.join(rec["work"], "audio.raw"),
                                 rec["audio"].started, rec["work"], rec["path"])
+        except Exception as e:  # noqa: BLE001  the user hears of it, and what called this goes on
+            log.warning("recording: %s", e)
+            err = str(e)
         finally:
             # what was recorded stays where it is when it couldn't be joined (a full disk): the
             # only copy of it
@@ -282,12 +312,20 @@ class RecordingMixin:
                 shutil.rmtree(rec["work"], ignore_errors=True)
         if ok:
             note = "" if rec["audio"].found else " (no sound: the device played none)"
-            notify("Recording saved" + note, rec["path"])
+            if by_itself or rec["video"].error:
+                # Android gives each part (three minutes) once it is finished
+                notify("The recording ended: " + (rec["video"].error or "Android stopped or restarted"),
+                       "Saved without its last moments{}: {}".format(note, rec["path"]), "dialog-warning-symbolic")
+            else:
+                notify("Recording saved" + note, rec["path"])
         elif rec["video"].segments:
             notify("The recording failed", "{}. What was recorded is kept in {}".format(
                 err or "it couldn't be put together", rec["work"]), "dialog-error-symbolic")
         else:
-            notify("The recording failed", err or "nothing was recorded", "dialog-error-symbolic")
+            if by_itself and not rec["video"].error:
+                err = "Android stopped or restarted before any of it was saved"
+            notify("The recording failed", rec["video"].error or err or "nothing was recorded",
+                   "dialog-error-symbolic")
 
     def _recording_line(self, line: str) -> None:
         """The window shows "● REC 0:42" while recording (proxy/fpscount.py's rec_status)."""
@@ -298,10 +336,13 @@ class RecordingMixin:
 
 
 def _assemble(segments: list, audio: str, audio_start: float, work: str, path: str) -> tuple:
-    """(ok, error): each segment with its sound, then all of them, into path."""
+    """(ok, error): each segment with its sound, then all of them, into path. ok only when all of
+    it is in there: the segments are deleted then."""
+    segments = [s for s in segments if os.path.getsize(s[0]) > EMPTY_BYTES]
+    lengths = [duration(video) for video, _ in segments]
+    _pad_sound(audio, max([max(0.0, start - audio_start) + s for (_, start), s in zip(segments, lengths)] or [0]))
     parts = []
-    for i, (video, start) in enumerate(segments):
-        seconds = duration(video)
+    for i, ((video, start), seconds) in enumerate(zip(segments, lengths)):
         if seconds <= 0:
             continue
         part = os.path.join(work, "part-{:03d}.mp4".format(i))
@@ -316,4 +357,17 @@ def _assemble(segments: list, audio: str, audio_start: float, work: str, path: s
     with open(listing, "w") as f:
         f.writelines("file '{}'\n".format(p.replace("'", "'\\''")) for p in parts)
     r = subprocess.run(concat_command(listing, path), capture_output=True, timeout=600, check=False)
-    return r.returncode == 0, r.stderr.decode("utf-8", "replace")[-300:]
+    if r.returncode != 0:
+        return False, r.stderr.decode("utf-8", "replace")[-300:]
+    if len(parts) < len(segments) or duration(path) < sum(lengths) - SHORT_S * len(parts):
+        return False, "only part of it could be put together, in {}".format(path)
+    return True, ""
+
+
+def _pad_sound(audio: str, seconds: float) -> None:
+    """Silence after the sound up to seconds, where it ended early (a full disk, a sound server
+    that hung): the picture has a sound track all the way. It takes no room on the disk."""
+    want = (int(seconds * RATE) + RATE) * CHANNELS * SAMPLE_BYTES       # and a second more
+    with open(audio, "ab") as f:
+        if f.tell() < want:
+            f.truncate(want)

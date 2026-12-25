@@ -247,6 +247,28 @@ class KernelUpdatedTest(unittest.TestCase):
             self.assertFalse(doctor.modules_replaced("7.4.0-1", d))
             self.assertFalse(doctor.modules_replaced("7.3.9-2", d + "/none"))
 
+    def test_a_dns_server_on_every_address_is_told_from_one_on_its_own(self):
+        head = "  sl  local_address rem_address   st\n"
+        for local, state, taken in (("00000000:0035", "0A", True), ("3500007F:0035", "0A", False),
+                                    ("00000000:0050", "0A", False), ("00000000:0035", "01", False)):
+            with tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "tcp"), "w") as f:
+                    f.write(head + "   0: {} 00000000:0000 {} 0 0\n".format(local, state))
+                self.assertEqual(doctor.dns_on_every_address(d), taken, (local, state))
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "tcp6"), "w") as f:
+                f.write(head + "   0: {}:0035 {}:0000 0A 0 0\n".format("0" * 32, "0" * 32))
+            self.assertTrue(doctor.dns_on_every_address(d))
+            self.assertFalse(doctor.dns_on_every_address(d + "/none"))
+
+    def test_a_device_with_damaged_settings_is_named(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(doctor.paths, "INSTANCES_DIR", d):
+            for iid, text in (("1", "[instance]\nindex = 1\nowner_uid = 1000\n"), ("2", "")):
+                os.mkdir(os.path.join(d, iid))
+                with open(os.path.join(d, iid, "instance.cfg"), "w") as f:
+                    f.write(text)
+            self.assertEqual(doctor.damaged_devices(), ["2"])
+
     def test_the_doctor_says_to_restart_and_nothing_else(self):
         r, out = doctor.Report(), io.StringIO()
         with mock.patch.object(doctor, "modules_replaced", return_value=True), mock.patch("sys.stdout", out):

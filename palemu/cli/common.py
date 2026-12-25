@@ -26,6 +26,27 @@ def die(msg, code: int = 1, told: bool = False) -> NoReturn:
     sys.exit(code)
 
 
+def write_file(path: str, text: str) -> None:
+    """What a command exports, into the file it was given."""
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError as e:
+        die("can't write {}: {}".format(path, e.strerror))
+    print("Saved to " + path)
+
+
+def read_file(path: str, limit: int) -> str:
+    """The text file a command imports."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read(limit)
+    except OSError as e:
+        die("can't read {}: {}".format(path, e.strerror))
+    except UnicodeDecodeError:
+        die("{} isn't a text file".format(path))
+
+
 def daemon() -> Daemon:
     try:
         return Daemon()

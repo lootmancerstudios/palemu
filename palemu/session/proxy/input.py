@@ -85,6 +85,8 @@ class InputMixin:
         """F11 toggles fullscreen and Esc leaves it; both stay out of Android, releases included."""
         serial, _time, key, state = r.u(), r.u(), r.u(), r.u()
         self.last_serial = serial
+        if state == 1:
+            self.swallowed_keys.discard(key)    # its last release went to another window
         if state == 0 and key in self.swallowed_keys:
             self.swallowed_keys.discard(key)
             return []
@@ -307,7 +309,11 @@ class InputMixin:
             self.touch_group = [False, False]
             on_android = bool(self.fingers) or any(v[0] != "mine" for v in self.touches.values())
             if op == P.WL_TOUCH_EV_CANCEL:
-                self.touches = {}         # every touch is cancelled, ours and the HWC's
+                # every touch is cancelled, ours and the HWC's: followers and a recording see them end
+                for point, touch in self.touches.items():
+                    if touch[0] == "tree":
+                        self.capture_touch("up", "t{}".format(point))
+                self.touches = {}
                 self.pinch = self.gesture_due = None
                 self.fingers_lost()
             return [] if dropped and not forwarded and not on_android else None
@@ -347,6 +353,7 @@ class InputMixin:
         t, point, x, y = r.u(), r.i(), r.f(), r.f()
         touch = self.touches.get(point)
         if touch and touch[0] == "mine":
+            self.touches[point] = touch[:2] + (fixed_to_float(x), fixed_to_float(y))   # where it is let go
             self.touch_group[1] = True
             return []
         self.touch_group[0] = True

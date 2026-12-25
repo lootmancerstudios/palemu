@@ -4,6 +4,7 @@
 Each runs in a worker thread with the instance's lock held (core.run_async). A start belongs to the
 session that asked for it: when that session's bus name goes away, the instance stops.
 """
+import os
 import threading
 import time
 
@@ -49,6 +50,8 @@ class LifecycleMixin:
         if st in ACTIVE:
             self._rejoin(inst, uid, session, sender)
             return
+        if os.path.exists(storage.delete_mark(iid)):
+            raise Error("instance #{} is half deleted: delete it again".format(iid), "Busy")
         self.set_transient(iid, "STARTING")
         try:
             container.start(inst, self.net, self.hosts(), session, uid, self.images_in_use,

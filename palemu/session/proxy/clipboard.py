@@ -152,7 +152,7 @@ class ClipboardMixin:
         elif op == P.WL_DATA_SOURCE_DESTROY:
             self.source_types.pop(obj, None)
             if self.copy_wait == obj:
-                self.copy_wait = None       # its held selection is never passed on (_own_copy)
+                self.copy_wait = self.copy_due = None       # its held selection is never passed on (_own_copy)
         return None
 
     def _data_source_event(self, obj: int, op: int, r, payload: bytes) -> None:

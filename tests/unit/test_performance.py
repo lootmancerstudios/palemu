@@ -62,6 +62,8 @@ class BackgroundShareTest(unittest.TestCase):
             self.assertEqual((read("cpu.weight"), read("cpu.max")), ("100", "400000 100000"))
             cpus.set_background("3", "1", True, root)
             self.assertEqual(read("cpu.max"), "100000 100000")        # one core at least
+            cpus.set_background("3", "0.5", True, root)
+            self.assertEqual(read("cpu.max"), "50000 100000")         # never more than its own limit
             cpus.set_background("3", "", False, root)
             self.assertEqual(read("cpu.max"), "max 100000")
 

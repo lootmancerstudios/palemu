@@ -74,10 +74,17 @@ def _setup(name: str) -> None:
 
 
 def cmd_type(o) -> None:
-    text = " ".join(o.text)
+    words, enter = list(o.text), o.enter
+    if "--" in words[:1]:               # some versions of argparse leave it
+        del words[0]
+    for at in (0, -1):                  # before the text, or after it
+        if words and words[at] == "--enter":
+            enter = True
+            del words[at]
+    text = " ".join(words)
     data = text.encode("utf-8")
     if not text.strip():
         die("nothing to type")
     if len(data) > TYPE_BYTES_MAX:
         die("too long: at most {} bytes at a time".format(TYPE_BYTES_MAX))
-    send_control(o.id, "type {} {}".format(base64.b64encode(data).decode("ascii"), "1" if o.enter else "0"))
+    send_control(o.id, "type {} {}".format(base64.b64encode(data).decode("ascii"), "1" if enter else "0"))

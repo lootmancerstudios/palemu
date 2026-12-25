@@ -91,6 +91,40 @@ class StoreTest(unittest.TestCase):
         self.assertIn((2700, ["key", "57", "0"]), m.events)
         self.assertEqual(m.events[-2:], [(4000, ["key", "30", "1"]), (4010, ["key", "30", "0"])])
 
+    HAND = ("# my own note\nname      Daily #1\nrepeat    3            # how many times\nSpeed 2\n\n"
+            "0.000     down  p      50%   80%   # the button\n+0.090    up    p\n2.000     tap   25%    40%\n")
+
+    def test_changing_the_settings_keeps_notes_and_steps_as_written(self):
+        m = ms.parse(self.HAND)
+        ms.save(m, self.HAND)
+        ms.update(m.id, repeat=12, speed=1.5, pause_ms=500)
+        text = ms.file_text(m.id)
+        for line in ("# my own note", "name      Daily #1", "repeat    12           # how many times", "Speed 1.5",
+                     "pause     0.5", "0.000     down  p      50%   80%   # the button", "+0.090    up    p",
+                     "2.000     tap   25%    40%"):
+            self.assertIn(line, text.splitlines())
+        back = ms.load(m.id)
+        self.assertEqual((back.name, back.repeat, back.speed, back.pause_ms), ("Daily #1", 12, 1.5, 500))
+        self.assertEqual(back.events, m.events)
+
+    def test_a_macro_that_loses_its_shortcut_keeps_its_file_too(self):
+        m = ms.parse(self.HAND)
+        ms.save(m, self.HAND)
+        ms.update(m.id, shortcut=F3)
+        self.assertEqual(ms.load(m.id).shortcut, F3)
+        other = ms.Macro([(0, ["up", "p"])], name="B", shortcut=F3)
+        ms.save(other)
+        self.assertIsNone(ms.load(m.id).shortcut)
+        self.assertIn("50%   80%   # the button", ms.file_text(m.id))
+
+    def test_settings_a_file_doesnt_have_come_before_its_steps(self):
+        text = "0 tap 5% 5%\n+0.1 tap 6% 6%\n"
+        m = ms.parse(text)
+        m.name, m.repeat = "New", 2
+        lines = ms.edited(text, m).splitlines()
+        self.assertEqual(lines[-2:], text.splitlines())
+        self.assertEqual((ms.parse("\n".join(lines)).name, ms.parse("\n".join(lines)).repeat), ("New", 2))
+
     def test_a_broken_file_is_listed_with_its_error(self):
         os.makedirs(ms.macros_dir(), exist_ok=True)
         mid = ms.new_id()
@@ -188,6 +222,13 @@ class MacroTest(unittest.TestCase):
         self.assertIsNone(h.s.mac_play)
         self.assertIsNone(self.state()["playing"])
         self.assertEqual(h.s.fingers, {})
+
+    def test_a_command_can_say_how_often_this_once(self):
+        m = self.record_a_click_and_a_key()
+        for word, runs in (("5", 5), ("loop", 0), ("x", m.repeat), (str(ms.MAX_REPEAT + 1), m.repeat), ("\u00b2", m.repeat)):
+            self.h.s.macro_command(["play", m.id, word])
+            self.assertEqual(self.h.s.mac_play["macro"].repeat, runs, word)
+        self.assertEqual(ms.load(m.id).repeat, m.repeat)         # the macro itself stays as it was
 
     def test_repeat_pause_and_speed(self):
         m = self.record_a_click_and_a_key()

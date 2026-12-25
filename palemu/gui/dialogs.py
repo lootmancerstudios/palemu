@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The create, settings and clone dialogs, and saving what they give."""
 import os
-from typing import Callable
+from typing import Callable, Optional
 
 import gi
 
@@ -11,10 +11,12 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from .. import __version__, catalog, devices, sharedfolder, updates  # noqa: E402
 from ..instance import ACTIVE  # noqa: E402
-from ..schema import MAX_PER_USER, NEW_DEVICE, RESTART_SETTINGS, preset_of, preset_values, setting_default  # noqa: E402
+from ..schema import (ADMIN_SETTINGS, MAX_PER_USER, NEW_DEVICE, RESTART_SETTINGS, preset_of,  # noqa: E402
+                      preset_values, setting_default)
 from ..session import desktop  # noqa: E402
 from . import updating  # noqa: E402
 from .about import about_dialog  # noqa: E402
+from .rootcmd import turn_on  # noqa: E402
 from .rows import (ACTIONS, ANDROID, ARM, IDLE, MUTE, PRESETS, WHEEL_ZOOM, chosen, classify, combo, cpu_options,  # noqa: E402
                    gpu_options, memory_options, resolution_presets, select, spin, switch, toggles, with_current,
                    wrapping)
@@ -23,6 +25,8 @@ from .widgets import Dialog, flat_button  # noqa: E402
 DEVICE_PROP = "prop:ro.product.waydroid."   # a custom device model's fields
 COUNT = "count"             # in a create or clone dialog's values: how many to make (not a setting)
 DEFAULT_PRESET = {"tablet": 1, "phone": 2}     # 1280x720 tablet / 720x1600 phone (schema.NEW_DEVICE)
+# Settings that only make sense saved with each other
+TOGETHER = (("width", "height", "dpi"), ("performance", "cpus", "memory"))
 
 
 class InstanceDialog(Dialog):
@@ -62,6 +66,7 @@ class InstanceDialog(Dialog):
         if count_running:
             self._about_page(count_running)
         self.nav.select_row(self.nav.get_row_at_index(0))
+        self.opened = self.values() if self.editing else {}
 
     @property
     def editing(self) -> bool:
@@ -159,11 +164,11 @@ class InstanceDialog(Dialog):
         g = self._group(page, title="Shared folder",
                         description="A folder on this PC that Android shows in its storage as “{}”, to move "
                                     "files in and out. Applies while the device runs.".format(sharedfolder.NAME))
-        self.shared_row = switch("Share a folder with this device",
-                                 self.info.get("shared_status") or "Android's apps can read and change what is in it",
-                                 setting != "off")
+        self.shared_row = switch("Share a folder with this device", GLib.markup_escape_text(
+            self.info.get("shared_status") or "Android's apps can read and change what is in it"), setting != "off")
         g.add(self.shared_row)
-        self.shared_dir_row = Adw.ActionRow(title="Folder", subtitle=self.shared_path, subtitle_selectable=True)
+        self.shared_dir_row = Adw.ActionRow(title="Folder", subtitle=GLib.markup_escape_text(self.shared_path),
+                                            subtitle_selectable=True)
         for icon, tip, handler in (("folder-open-symbolic", "Open the folder", self._shared_open),
                                    ("document-open-symbolic", "Choose another folder…", self._shared_choose),
                                    ("edit-undo-symbolic", "Back to the usual folder", self._shared_reset)):
@@ -176,10 +181,10 @@ class InstanceDialog(Dialog):
     def _shared_set(self, path: str) -> None:
         why = sharedfolder.refused(path, os.path.expanduser("~"))
         if why:
-            self.shared_dir_row.set_subtitle("{}: {}".format(self.shared_path, why))
+            self.shared_dir_row.set_subtitle(GLib.markup_escape_text("{}: {}".format(self.shared_path, why)))
             return
         self.shared_path = path
-        self.shared_dir_row.set_subtitle(path)
+        self.shared_dir_row.set_subtitle(GLib.markup_escape_text(path))
 
     def _shared_choose(self, *_) -> None:
         def picked(dialog, res):
@@ -297,10 +302,12 @@ class InstanceDialog(Dialog):
     def _system_page(self) -> None:
         page = self._page("system", "System", "emblem-system-symbolic")
         g = self._group(page, description=self._next_start("Restart the instance to apply"))
-        self.writable_row = switch("Writable system", "Lets Android change its system files",
+        self.writable_row = switch("Writable system", "Lets Android change its system files. Turning it on "
+                                   "asks for your password",
                                    self.info.get("system_writable", "false") == "true")
         g.add(self.writable_row)
-        self.root_row = switch("Root", "Installs Magisk; needs internet the first time",
+        self.root_row = switch("Root", "Installs Magisk; needs internet the first time. Turning it on asks "
+                               "for your password",
                                self.info.get("root", "false") == "true")
         g.add(self.root_row)
         self.arm_row = combo("ARM translation", ARM, subtitle="Runs ARM-only apps; needs internet the first time",
@@ -390,12 +397,17 @@ class InstanceDialog(Dialog):
                       max_age=updates.FRESH_S)
 
     def _show_update(self, latest, looked: bool, asked: bool = False) -> None:
-        """What the last look found: latest, the newest version known (None: nothing known)."""
-        self.newer = latest if updates.is_newer(latest) else None
+        """What the last look found: latest, the newest version known (None: nothing known). An
+        update can have been installed since this process started, which goes on as the old one."""
+        have = updates.installed()
+        self.newer = latest if updates.is_newer(latest) and updates.is_newer(latest, have) else None
         self.update_dot.set_visible(bool(self.newer))
         self.update_button.set_sensitive(True)
         if self.newer:
             title, subtitle, button = "Palemu {} is out".format(self.newer), "", "Update…"
+        elif updates.is_newer(have):
+            title, button = "Palemu {} is installed".format(have), "Check Now"
+            subtitle = "Close this window and open it again to use it here"
         elif latest and looked:
             title, subtitle, button = "Palemu is up to date", "", "Check Now"
         else:
@@ -527,12 +539,21 @@ class InstanceDialog(Dialog):
                 v["prop:" + pk] = ""
         return v
 
+    def changes(self) -> dict:
+        """The settings changed in the dialog. The others may have changed elsewhere while it was
+        open (the toolbar turned the device), and stay as they are now."""
+        values = self.values()
+        changed = {k for k, v in values.items() if self.opened.get(k) != v}
+        for group in TOGETHER:
+            if changed & set(group):
+                changed |= set(group)
+        return {k: v for k, v in values.items() if k in changed}
+
     def _on_submit(self, *_) -> None:
         if self.editing:
-            self.on_submit(self.info["id"], self.values())
+            self._hand_over(lambda: self.on_submit(self.info["id"], self.changes()))
         else:
-            self.on_submit(self.values())
-        self.close()
+            self._hand_over(lambda: self.on_submit(self.values()))
 
 
 def count_row() -> Adw.SpinRow:
@@ -552,7 +573,7 @@ class CloneDialog(Dialog):
         self._frame("Clone “{}”".format(source["name"]), "Clone", page)
         what = "apps and data" if source["id"] == "0" else "apps, data and settings"
         g = Adw.PreferencesGroup(description="Creates a new instance (next free number) with a copy of the "
-                                             "{} of “{}”.".format(what, source["name"]))
+                                             "{} of “{}”.".format(what, GLib.markup_escape_text(source["name"])))
         page.add(g)
         self.name_row = Adw.EntryRow(title="Name")
         self.name_row.set_text("{} (copy)".format(source["name"]))
@@ -566,7 +587,7 @@ class CloneDialog(Dialog):
         g.add(self.count_row)
         if source.get("state") in ACTIVE:
             note = Adw.PreferencesGroup()
-            row = Adw.ActionRow(title="“{}” is running".format(source["name"]),
+            row = Adw.ActionRow(title="“{}” is running".format(GLib.markup_escape_text(source["name"])),
                                 subtitle="It will be stopped before copying.")
             row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
             note.add(row)
@@ -578,21 +599,37 @@ class CloneDialog(Dialog):
         name = self.name_row.get_text().strip()
         if name:
             values["name"] = name
-        self.on_submit(self.source, values)
-        self.close()
+        self._hand_over(lambda: self.on_submit(self.source, values))
 
 
-def save_settings(backend, before: dict, values: dict, ok: Callable[[bool], None], fail: Callable) -> None:
-    """SetConfig, then rename the app grid entry; ok(restart): whether a changed setting needs a restart."""
+def split_admin(values: dict, before: Optional[dict] = None) -> tuple:
+    """(what the daemon takes from the user, the settings to turn on as root: rootcmd.turn_on)."""
+    admin = sorted(k for k in ADMIN_SETTINGS if values.get(k) == "true" and (before or {}).get(k) != "true")
+    return {k: v for k, v in values.items() if k not in admin}, admin
+
+
+def save_settings(backend, before: dict, values: dict, ok: Callable[[bool, str], None], fail: Callable) -> None:
+    """SetConfig, then rename the app grid entry and turn on what only root may. ok(restart, refused):
+    whether a changed setting needs a restart, and why root's weren't turned on ("": they were)."""
     iid = before["id"]
-    # the dialog sends every field: only what it changed may need a restart
-    restart = any(k in RESTART_SETTINGS or k.startswith("prop:") for k, v in values.items() if before.get(k, "") != v)
+    values, admin = split_admin(values, before)
 
-    def done(*_):
+    def done(refused=""):
+        changed = [k for k, v in values.items() if before.get(k, "") != v] + ([] if refused else admin)
+        ok(any(k in RESTART_SETTINGS or k.startswith("prop:") for k in changed), refused)
+
+    def saved(*_):
         if "name" in values and os.path.exists(desktop.launcher_path(iid)):
             desktop.write_launcher(iid, values["name"])
-        ok(restart)
-    backend.call("SetConfig", iid, values, ok=done, fail=fail, timeout=60)
+        if admin:
+            turn_on([iid], admin, done)
+        else:
+            done()
+    if values:
+        # it waits for what the device is doing: a start that downloads Android, an app's install
+        backend.call("SetConfig", iid, values, ok=saved, fail=fail)
+    else:
+        saved()
 
 
 def restart_dialog(name: str, on_restart: Callable[[], None], on_later: Callable[[], None] = None) -> Adw.AlertDialog:

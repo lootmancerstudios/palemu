@@ -29,14 +29,15 @@ class CommandError(RuntimeError):
 
 def run(cmd: list, check: bool = True, env: Optional[dict] = None, input: Optional[str] = None,
         timeout: float = 300) -> subprocess.CompletedProcess:
-    """Run a command, capture output, log it. Returns CompletedProcess."""
+    """Run a command, capture output, log it. Returns CompletedProcess. Output that isn't UTF-8 (a
+    file name, say) is no reason to fail."""
     log.debug("run: %s", " ".join(cmd))
     full_env = None
     if env:
         full_env = dict(os.environ)
         full_env.update(env)
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, env=full_env, input=input,
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=full_env, input=input,
                            timeout=timeout, stdin=None if input is not None else subprocess.DEVNULL)
     except subprocess.TimeoutExpired as e:
         raise CommandError("{} timed out".format(cmd[0])) from e

@@ -121,6 +121,7 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         self.clipboards = clipboard.Announcer()     # the PC's text made Android's own copy
         self.picked = set()      # ids starting whose CPUs are picked (see cpus_busy)
         self.known = {}          # id -> last observed state
+        self.broken = {}         # id -> why its settings can't be read, as last logged
         self.reboots = {}        # id -> monotonic times of its recent Android reboots
         self.syncing = threading.Event()   # an automatic image sync is running (_auto_sync)
         self.sessions = {}       # id -> dict(sender, pid, uid, watch, session)
@@ -186,7 +187,14 @@ class Manager(CoreMixin, StatusMixin, LifecycleMixin, CreateMixin, HelperMixin, 
         """The caller's instances (root: everyone's)."""
         uid = self.caller(sender)
         self.ensure_stock_instance(uid)
-        return [self.info(i) for i in self.all_instances() if uid == 0 or i.owner_uid == uid]
+        out = []
+        for inst in self.all_instances():
+            if uid == 0 or inst.owner_uid == uid:
+                try:
+                    out.append(self.info(inst))
+                except Exception:  # noqa: BLE001 - one device's trouble must not hide the others
+                    log.exception("%s: left out of the list", inst.id)
+        return out
 
     @_method("s", "a{ss}")
     def Get(self, iid, sender):

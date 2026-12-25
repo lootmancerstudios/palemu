@@ -13,6 +13,13 @@ from typing import Optional
 from . import paths
 
 LONG_TIMEOUT = 3600
+# What D-Bus itself says when the daemon doesn't answer, in our words
+NO_SUCH_SERVICE = ("org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner")
+NO_ANSWER = {"org.freedesktop.DBus.Error.NoReply": "Palemu's daemon didn't answer (it may have been restarted, "
+                                                   "or still be at work)",
+             "org.freedesktop.DBus.Error.Timeout": "Palemu's daemon didn't answer in time",
+             "org.freedesktop.DBus.Error.Disconnected": "the connection to the system's D-Bus was lost"}
+NO_ANSWER.update(dict.fromkeys(NO_SUCH_SERVICE, "Palemu's daemon isn't running"))
 
 
 class DaemonError(RuntimeError):
@@ -33,7 +40,9 @@ def daemon_command(action: str) -> Optional[list]:
 
 def error_text(e: Exception) -> str:
     """What went wrong, in one line: for a D-Bus error, the last line of the daemon's own message
-    (without the traceback)."""
+    (without the traceback), or why it said nothing."""
+    if isinstance(e, dbus.DBusException) and e.get_dbus_name() in NO_ANSWER:
+        return NO_ANSWER[e.get_dbus_name()]
     msg = (e.get_dbus_message() if isinstance(e, dbus.DBusException) else None) or str(e)
     return msg.strip().splitlines()[-1] if msg.strip() else str(e)
 
@@ -52,6 +61,9 @@ class Daemon:
 
     def __init__(self, bus: Optional[dbus.Bus] = None):
         self.bus = bus or dbus.SystemBus()
+        self._connect()
+
+    def _connect(self) -> None:
         try:
             obj = self.bus.get_object(paths.DBUS_NAME, paths.DBUS_PATH)
         except dbus.DBusException as e:
@@ -60,7 +72,15 @@ class Daemon:
 
     def call(self, method: str, *args, timeout: float = LONG_TIMEOUT):
         try:
-            return getattr(self.iface, method)(*args, timeout=timeout)
+            try:
+                return getattr(self.iface, method)(*args, timeout=timeout)
+            except dbus.DBusException as e:
+                if e.get_dbus_name() not in NO_SUCH_SERVICE:
+                    raise
+                # the proxy names the daemon that ran when it was made; an update restarts it.
+                # The call reached nobody, so it can go to the new one
+                self._connect()
+                return getattr(self.iface, method)(*args, timeout=timeout)
         except dbus.DBusException as e:
             raise DaemonError(error_text(e))
 
@@ -104,7 +124,8 @@ class Daemon:
         self.call("Delete", iid)
 
     def set_config(self, iid: str, values: dict) -> None:
-        self.call("SetConfig", iid, dbus.Dictionary(values, signature="ss"), timeout=60)
+        # it waits for what the device is doing: a start that downloads Android, an app's install
+        self.call("SetConfig", iid, dbus.Dictionary(values, signature="ss"))
 
     def prepare_gpu(self, iid: str) -> dict:
         """{"mode", "renderer"}: see the daemon's PrepareGpu (may download NVIDIA's binaries)."""

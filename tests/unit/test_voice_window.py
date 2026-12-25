@@ -2,6 +2,8 @@
 """Voice typing in the device window (session/proxy/voice.py, session/voice.py): the mic button
 held, the pill, and the typing."""
 import os
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -212,10 +214,39 @@ class SessionSideTest(unittest.TestCase):
         s = type("S", (sv.VoiceMixin,), {})()
         got = []
         s._voice_type = lambda text, enter, sync: got.append((text, enter, sync))
-        with mock.patch.object(sv.threading, "Thread", lambda target, args, **kw: mock.Mock(start=lambda: target(*args))):
-            s.type_line("action type {} 1".format(sv.b64("hi there")))
-            s.type_line("action type !!! 1")
+        s.type_line("action type {} 1".format(sv.b64("hi there")))
+        s.type_line("action type !!! 1")
+        self.typed(s)
         self.assertEqual(got, [("hi there", True, False)])
+
+    def typed(self, s):
+        """Wait until all that came so far is typed."""
+        done, typing = threading.Event(), s._voice_type
+        s._voice_type = lambda text, *job: typing(text, *job) if text else done.set()
+        s._voice_queue("", False, False)
+        self.assertTrue(done.wait(5))
+        s.voice_close()
+
+    def test_one_text_is_typed_after_the_other(self):
+        s = type("S", (sv.VoiceMixin,), {})()
+        s.voice_cfg, log = {"enter": False, "sync": False}, []
+
+        def typing(text, _enter, _sync):
+            log.append("start " + text)
+            time.sleep(0.02)
+            log.append("end " + text)
+            if text == "b":
+                raise RuntimeError("adb went away")
+        s._voice_type = typing
+        with self.assertLogs(sv.log, "ERROR"):
+            for text in "abc":
+                s.type_line("action type {} 0".format(sv.b64(text)))
+            s._voice_heard({"final": "d"})
+            deadline = time.monotonic() + 5
+            while len(log) < 8 and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertEqual(log, [w + t for t in "abcd" for w in ("start ", "end ")])
+        self.typed(s)
 
 
 class TypeLineTest(unittest.TestCase):

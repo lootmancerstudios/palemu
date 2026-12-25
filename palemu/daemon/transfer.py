@@ -47,6 +47,7 @@ ZSTD_MAGIC, GZIP_MAGIC = b"\x28\xb5\x2f\xfd", b"\x1f\x8b"
 COPY_BUF = 1 << 20
 MAX_ENTRIES = 4_000_000                 # a device's /data holds some hundreds of thousands
 MAX_DEPTH = 256
+TAIL_MAX = 1 << 20                      # after the archive's end: zeros up to a full block
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -300,6 +301,19 @@ def extra_name_ok(name: str) -> bool:
 
 # -- reading ----------------------------------------------------------------------------------
 
+class _Entry(tarfile.TarInfo):
+    """tarfile ends quietly where the data does, even half-way through the archive: this notes
+    whether the end came with the block of zeros that closes one."""
+
+    @classmethod
+    def fromtarfile(cls, tf):
+        try:
+            return super().fromtarfile(tf)
+        except tarfile.EOFHeaderError:
+            tf.closed_properly = True
+            raise
+
+
 class Reader:
     """A device file opened for reading: its manifest first, then its members, streamed."""
 
@@ -318,7 +332,7 @@ class Reader:
             raise TransferError("not a Palemu device file")
         self.stream = stream
         try:
-            self.tf = tarfile.open(fileobj=stream, mode=mode)
+            self.tf = tarfile.open(fileobj=stream, mode=mode, tarinfo=_Entry)
             first = self.tf.next()
         except tarfile.TarError:
             self.close()
@@ -333,10 +347,17 @@ class Reader:
             while True:
                 m = self.tf.next()
                 if m is None:
-                    return
+                    break
                 yield m
         except tarfile.TarError as e:
             raise TransferError("the device file is damaged ({})".format(e)) from None
+        if not getattr(self.tf, "closed_properly", False):
+            raise TransferError("the device file is damaged (its end is missing: copy or download it again)")
+        if self.proc:
+            # what fills up the last block; zstd then says whether all of it was sound
+            rest = self.stream.read(TAIL_MAX + 1)
+            if len(rest) > TAIL_MAX or self.proc.wait() != 0:
+                raise TransferError("the device file is damaged (zstd can't read all of it)")
 
     def close(self) -> None:
         try:
@@ -433,7 +454,10 @@ class Extractor:
 
     def _copy(self, src, out) -> None:
         while True:
-            chunk = src.read(COPY_BUF)
+            try:
+                chunk = src.read(COPY_BUF)
+            except tarfile.TarError as e:       # cut short in the middle of a file
+                raise TransferError("the device file is damaged ({})".format(e)) from None
             if not chunk:
                 return
             self.written += len(chunk)

@@ -89,7 +89,8 @@ class RequestsMixin:
         elif interface == "wl_data_device_manager":
             self.dnd_version = version
         elif interface == "wl_output":
-            self.outputs.setdefault(new, {})
+            self.outputs[new] = {}
+            self.watch_output(new)
         elif interface == "wl_compositor":
             self.comp_version = version
         return None
@@ -127,6 +128,8 @@ class RequestsMixin:
             return None
         new = r.n()
         self.objs[new] = kind
+        if kind == "wl_pointer":
+            self.pointer_gone()                         # an earlier one's, if there was one
         setattr(self, kind[len("wl_"):], new)           # self.pointer, .keyboard, .touch
         if op == P.WL_SEAT_GET_TOUCH and self.fake_touch:
             # the compositor has no touch to give: this one is ours and never goes upstream
