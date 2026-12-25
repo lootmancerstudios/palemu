@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.21
 
 **Devices**
 - A device whose settings file is damaged (after a power cut, say) no longer hides the other
